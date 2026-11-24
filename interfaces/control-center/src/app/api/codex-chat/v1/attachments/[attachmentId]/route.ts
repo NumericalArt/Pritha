@@ -25,7 +25,7 @@ export async function GET(_request: Request, context: Context) {
       "Content-Disposition": `${view.kind === "image" ? "inline" : "attachment"}; filename="attachment"; filename*=UTF-8''${encodeURIComponent(view.name)}`,
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Content-Security-Policy": "default-src 'none'; sandbox; frame-ancestors 'none'",
       "Cross-Origin-Resource-Policy": "same-origin",
     } });
   } catch (error) { return apiError(error); }

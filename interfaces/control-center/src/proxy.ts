@@ -1,15 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { evaluateApiRequestGuard } from "@/lib/security/api-guard";
+import { evaluateRequestGuard, isApiPath } from "@/lib/security/api-guard";
 
 export function proxy(request: NextRequest) {
-  const decision = evaluateApiRequestGuard({
+  const decision = evaluateRequestGuard({
     url: request.url,
     method: request.method,
     headers: request.headers,
   });
 
   if (decision.action === "deny") {
-    return NextResponse.json({ ok: false, error: decision.error }, { status: 403 });
+    if (isApiPath(request.url)) return NextResponse.json({ ok: false, error: decision.error }, { status: 403 });
+    // A page request from an untrusted Host learns nothing about the instance.
+    return new NextResponse("Forbidden\n", { status: 403, headers: { "Content-Type": "text/plain; charset=utf-8" } });
   }
 
   if (decision.requestHeaders) {
@@ -19,4 +21,5 @@ export function proxy(request: NextRequest) {
   return NextResponse.next();
 }
 
-export const config = { matcher: ["/api/:path*"] };
+// Pages and API routes. Build assets under /_next/static hold no instance data.
+export const config = { matcher: ["/((?!_next/static/).*)"] };

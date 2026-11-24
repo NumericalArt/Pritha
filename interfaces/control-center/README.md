@@ -71,6 +71,13 @@ while failing to hydrate React event handlers behind HTTPS proxying; production
 `build` + `start` keeps filters, credentials drawers, Voice controls and the
 Three.js web active.
 
+Every page and API route answers only when the request's `Host` is loopback or
+a trusted tailnet name; a tailnet request also needs an allowed Tailscale
+identity. Other hosts receive `403`, which stops a web page from reading the
+operator UI through DNS rebinding. Responses forbid framing by other sites
+(`frame-ancestors 'none'`, `X-Frame-Options: DENY`). Build assets under
+`/_next/static` are exempt because they hold no instance data.
+
 Never stop a process merely because it listens on an expected port. The runtime
 manager verifies the instance, checkout, state-root, port, process group,
 launchd label and health identity before a lifecycle mutation.

@@ -90,9 +90,25 @@ function deny(error: string): ApiGuardDecision {
   return { action: "deny", error };
 }
 
-export function evaluateApiRequestGuard(input: ApiGuardInput): ApiGuardDecision {
-  if (!pathnameOf(input.url).startsWith("/api/")) return { action: "allow" };
+export function isApiPath(url: string) {
+  return pathnameOf(url).startsWith("/api/");
+}
 
+export function evaluateApiRequestGuard(input: ApiGuardInput): ApiGuardDecision {
+  if (!isApiPath(input.url)) return { action: "allow" };
+  return evaluateTrustedRequest(input);
+}
+
+/**
+ * Guard for every route the proxy matches, pages included. Pages render
+ * private instance status on the server, so a request with an untrusted Host
+ * (DNS rebinding) must not receive them. The rules are the same as for the API.
+ */
+export function evaluateRequestGuard(input: ApiGuardInput): ApiGuardDecision {
+  return evaluateTrustedRequest(input);
+}
+
+function evaluateTrustedRequest(input: ApiGuardInput): ApiGuardDecision {
   const env = input.env || process.env;
   const hostHeader = input.headers.get("host");
   const host = normalizedHost(hostHeader);
