@@ -6,6 +6,19 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
 
+  # The Control Center holds the runtime dependencies (next, react, undici,
+  # the sandbox runtime). The root package has none.
+  - package-ecosystem: npm
+    directory: /interfaces/control-center
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      control-center-minor-and-patch:
+        update-types:
+          - minor
+          - patch
+
   - package-ecosystem: pip
     directory: /
     schedule:
