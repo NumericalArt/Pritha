@@ -8,6 +8,7 @@ import { parseFrontmatterData } from "./lib/frontmatter.mjs";
 import { checkOutgoingDistribution, checkPublicDistribution } from "./check-public-distribution.mjs";
 import { CHILD_AGENT_TYPES, isRetiredChildPath } from "./lib/child-agent-artifacts.mjs";
 import { containsForbiddenText, isForbiddenRawPath, isMemorySnapshotPath, isPrivacyTextTarget } from "./lib/privacy.mjs";
+import { checkRepositorySecrets } from "./lib/secret-scan.mjs";
 
 const ROOT = resolvePrithaRoot();
 const args = new Set(process.argv.slice(2));
@@ -199,9 +200,11 @@ const privacyContentMatches = files.flatMap((file) => {
 });
 
 const optionalScanners = {
-  gitleaks: commandExists("gitleaks"),
   trufflehog: commandExists("trufflehog"),
 };
+// When gitleaks is installed it runs: a self-check that it can find a planted
+// credential with this repository's configuration, then a scan of the history.
+const secretScan = checkRepositorySecrets({ root: ROOT });
 
 function distributionCheck() {
   const id = "public-distribution";
@@ -306,8 +309,8 @@ const checks = [
   },
   {
     id: "gitleaks",
-    status: optionalScanners.gitleaks ? "available" : "missing",
-    detail: optionalScanners.gitleaks || "install locally for one-time release scan",
+    status: secretScan.status,
+    detail: secretScan.detail,
   },
   {
     id: "trufflehog",

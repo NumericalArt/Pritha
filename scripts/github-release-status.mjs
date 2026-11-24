@@ -115,6 +115,7 @@ const workflows = filesExist([
   ".github/workflows/quality-gate.yml",
   ".github/workflows/memory-validate.yml",
   ".github/workflows/setup-wizard-smoke.yml",
+  ".github/workflows/secret-scan.yml",
   ".github/dependabot.yml",
 ]);
 checks.push(check(

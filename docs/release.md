@@ -52,7 +52,18 @@ npm test --silent
 node scripts/quality-gate.mjs
 node scripts/golden-checks.mjs --with-embeddings
 node scripts/pre-push-audit.mjs --strict
+node scripts/secret-scan.mjs
 ```
+
+`secret-scan.mjs` runs gitleaks over the whole history with the default rules.
+It first proves that the scanner reports a planted credential with this
+repository's `.gitleaks.toml`; a configuration without
+`[extend] useDefault = true` loads no rules and would report any repository as
+clean. The pre-push audit runs the same check when gitleaks is installed, and
+the `Secret Scan` workflow runs it in CI with a pinned, checksum-verified
+gitleaks release. A reviewed false positive goes into `.gitleaksignore` with
+its reason; a new synthetic value in a test gets an inline `gitleaks:allow`
+comment.
 
 Then perform a manual review of:
 
@@ -71,8 +82,9 @@ Optional one-time local scanners:
 trufflehog filesystem .
 ```
 
-If these tools are not installed, do not add them as project dependencies just
-for CI. Run them locally or through a separate security workstation.
+TruffleHog stays a local tool: do not add it as a project dependency. gitleaks
+is not a project dependency either; CI downloads one pinned release for the
+scan job.
 
 On this Mac mini, release helper tools were installed into `~/.local/bin`:
 `gh`, `gitleaks`, `trufflehog`, `rg` and an `ffmpeg` wrapper backed by

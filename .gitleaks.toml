@@ -1,3 +1,10 @@
+title = "Pritha secret scanning"
+
+# Start from the built-in rule set. A configuration file without this block
+# loads no rules at all, and the scanner then reports every repository as clean.
+[extend]
+useDefault = true
+
 [allowlist]
 description = "Allow generated memory SQL content hashes"
 paths = [
