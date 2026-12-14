@@ -1,6 +1,6 @@
 ---
 id: fespa26-voice-control-reference-readme
-type: agent-operations-report
+type: reference-implementation
 status: active
 created: 2026-05-30
 updated: 2026-05-30
@@ -17,8 +17,6 @@ related:
     - 04_standards/realtime-voice-control-for-codex-agents.md
   workflows:
     - 07_workflows/realtime-voice-control-kit.md
-  reports:
-    - 11_agents/reports/2026-05-29-fespa26-voice-control-and-feed-memory-update.md
 supersedes: []
 superseded_by: []
 ---

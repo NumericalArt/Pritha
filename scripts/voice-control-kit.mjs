@@ -17,7 +17,7 @@ import path from "node:path";
 import { resolvePrithaAgentParent, resolvePrithaRoot } from "./lib/paths.mjs";
 
 const ROOT = resolvePrithaRoot();
-const KIT_REL = "11_agents/reference-implementations/fespa26-voice-control";
+const KIT_REL = "interfaces/voice-control-kit";
 const KIT_DIR = path.join(ROOT, KIT_REL);
 const MANIFEST_PATH = path.join(KIT_DIR, "manifest.json");
 

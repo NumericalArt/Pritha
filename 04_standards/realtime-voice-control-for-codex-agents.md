@@ -60,7 +60,7 @@ sources:
   - 11_agents/reports/2026-05-29-funny-teacher-pritha-reference-example.md
   - 11_agents/reports/2026-05-29-fespa26-agent-test-report.md
   - 11_agents/reports/2026-05-29-fespa26-voice-control-and-feed-memory-update.md
-  - 11_agents/reference-implementations/fespa26-voice-control/manifest.json
+  - interfaces/voice-control-kit/manifest.json
   - 07_workflows/realtime-voice-control-kit.md
   - 11_agents/reports/2026-05-30-fespa26-voice-control-pattern-ingestion-report.md
   - 05_decisions/2026-05-29-realtime-voice-control-universal-pattern.md
@@ -111,7 +111,7 @@ Companion patterns are intentionally separate:
 - `04_standards/realtime-voice-control-ui.md` defines the first reusable voice UI control surface.
 - `04_standards/tailscale-private-device-access-for-local-agents.md` defines private phone/device access for local agents.
 
-Pritha carries the source-level FESPA26 reference pack at `11_agents/reference-implementations/fespa26-voice-control/`. Use `node scripts/voice-control-kit.mjs plan` for discovery and `node scripts/voice-control-kit.mjs copy --target sibling:child-agent` only when the descendant contract explicitly selects browser Realtime voice plus Codex deep-task transport. The logical `sibling:` target resolves through `PRITHA_AGENT_PARENT`.
+Pritha carries the source-level FESPA26 reference pack at `interfaces/voice-control-kit/`. Use `node scripts/voice-control-kit.mjs plan` for discovery and `node scripts/voice-control-kit.mjs copy --target sibling:child-agent` only when the descendant contract explicitly selects browser Realtime voice plus Codex deep-task transport. The logical `sibling:` target resolves through `PRITHA_AGENT_PARENT`.
 
 ## Use When
 

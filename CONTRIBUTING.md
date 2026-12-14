@@ -15,6 +15,7 @@ Pritha uses a Markdown-first, evidence-first workflow.
 Before opening a pull request:
 
 ```sh
+node scripts/check-public-distribution.mjs
 node scripts/quality-gate.mjs
 npm test --silent
 ```
@@ -35,6 +36,9 @@ node scripts/golden-checks.mjs --with-embeddings
 - Mark reusable patterns as `AM-CANDIDATE`; do not promote them to standards without evidence.
 - Do not commit `.env*`, `.queue/`, `.memory/*.sqlite`, `.logs/`, local paths, tokens or credentials.
 - Keep generated databases and embeddings rebuildable from Markdown.
+- Keep each installation's agent projects, registry, contracts and history private.
+  The public checkout contains one reviewed example. Check outgoing commits before
+  sending a branch. [Publication workflow](docs/github-publish-and-push.md)
 - Add declarations where Control Center TypeScript imports a JavaScript module;
   broad declaration coverage belongs in a separate change.
 

@@ -21,6 +21,32 @@ function directory(file){const stat=fs.lstatSync(file);if(!stat.isDirectory()||s
 function canonicalFuture(file){const suffix=[];let current=path.resolve(file);while(absent(current)){suffix.unshift(path.basename(current));current=path.dirname(current);}return path.join(fs.realpathSync(current),...suffix);}
 function exclusive(file,text){const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);try{fs.writeFileSync(fd,text);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
 
+export const briefDeskMemoryFiles = new Set([
+  'agent-memory/contracts/brief-desk-nd.md',
+  'agent-memory/outcome-specs/brief-desk-nd.md',
+  'agent-memory/profiles/brief-desk-nd.md',
+]);
+
+export function validateBriefDeskInventory(manifest) {
+  const files = manifest?.files;
+  const invalid = () => fail('brief_desk_invalid_inventory');
+  if (manifest?.schema !== 'pritha-bundled-example-v1' || !Array.isArray(files) || files.length > 100) invalid();
+  const seen = new Set();
+  for (const entry of files) {
+    const relative = entry?.path;
+    if (typeof relative !== 'string' || !/^(?:project|agent-memory)\/[A-Za-z0-9_./-]+$/.test(relative)
+        || relative.split('/').some(part => !part || part === '.' || part === '..')
+        || seen.has(relative) || !/^[a-f0-9]{64}$/.test(entry.target_sha256)) invalid();
+    if (relative.startsWith('agent-memory/') && !briefDeskMemoryFiles.has(relative)) invalid();
+    if (/^project\/.+\/(?:AGENTS\.md|package\.json)$/i.test(relative)) invalid();
+    seen.add(relative);
+  }
+  for (const required of [...briefDeskMemoryFiles, 'project/AGENTS.md', 'project/server.mjs']) {
+    if (!seen.has(required)) invalid();
+  }
+  return files;
+}
+
 export function briefDeskPlan(options={}){
   const instance=prithaInstanceConfig(options),root=fs.realpathSync(instance.codeRoot);
   const stateRoot=canonicalFuture(instance.stateRoot),agentParent=canonicalFuture(instance.agentParent);
@@ -30,12 +56,8 @@ export function briefDeskPlan(options={}){
   const target=path.join(agentParent,id),instanceKey=agentInstanceKey(stateRoot);
   if(target===root || target.startsWith(root+path.sep))fail('brief_desk_target_inside_pritha');
   const manifest=JSON.parse(regular(path.join(root,inventory)));
-  if(manifest.schema!=='pritha-bundled-example-v1'||!Array.isArray(manifest.files)||!manifest.files.length||manifest.files.length>100)fail('brief_desk_invalid_inventory');
-  const seen=new Set();
-  const files=manifest.files.map(entry=>{
+  const files=validateBriefDeskInventory(manifest).map(entry=>{
     const relative=entry.path;
-    if(typeof relative!=='string'||! /^(project|agent-memory)\/[A-Za-z0-9_./-]+$/.test(relative)||relative.split('/').some(x=>!x||x==='.'||x==='..')||seen.has(relative))fail('brief_desk_invalid_inventory');
-    seen.add(relative);
     const file=path.join(source,relative);directory(source);
     let parent=path.dirname(file);while(parent!==source){directory(parent);parent=path.dirname(parent);}
     const bytes=regular(file);if(hash(bytes)!==entry.target_sha256)fail('brief_desk_source_changed');return {path:relative,bytes};
@@ -46,8 +68,6 @@ export function briefDeskPlan(options={}){
     'agent-memory/outcome-specs/brief-desk-nd.md':path.join(memory,'contracts',`${id}-outcome-spec.md`),
     'agent-memory/profiles/brief-desk-nd.md':path.join(memory,'profiles',`${id}.md`),
   };
-  for(const name of Object.keys(artifactPaths))if(!seen.has(name))fail('brief_desk_invalid_inventory');
-  if(!seen.has('project/AGENTS.md')||!seen.has('project/server.mjs'))fail('brief_desk_invalid_inventory');
   return {root,source,target,memory,instanceKey,stateRoot,agentParent,
     receipt:path.join(memory,'imports',`${id}.json`),files,artifactPaths,contract,
     bundleHash:hash(JSON.stringify(manifest.files)),sourcePin:manifest.source_pin};

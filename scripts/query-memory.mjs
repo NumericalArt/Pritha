@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { resolvePrithaMemoryDatabase } from "./lib/state-files.mjs";
+import { runMemorySql } from "./lib/memory-sqlite.mjs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { loadPrithaRuntimeEnv } from "./lib/env.mjs";
@@ -25,17 +26,11 @@ function ftsQuery(value) {
 }
 
 function runSql(sql) {
-  return execFileSync("sqlite3", ["-readonly", "-header", "-column", DB_PATH, sql], {
-    encoding: "utf8",
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+  return runMemorySql(DB_PATH, sql, "table");
 }
 
 function runScalarSql(sql) {
-  return execFileSync("sqlite3", ["-readonly", "-noheader", DB_PATH, sql], {
-    encoding: "utf8",
-    stdio: ["pipe", "pipe", "pipe"],
-  }).trim();
+  return runMemorySql(DB_PATH, sql, "scalar").trim();
 }
 
 function tableExists(tableName) {

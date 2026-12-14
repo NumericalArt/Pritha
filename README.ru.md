@@ -1,12 +1,36 @@
 # Pritha
 
-Текущий код, команды и конфигурация используют имя Pritha. Исторические env-имена и точки входа остаются совместимыми aliases; существующие файлы состояния читаются без переноса. Для перехода предусмотрена [offline миграция с восстановлением](docs/pritha-state-filename-migration.md).
+## Скачать и запустить
 
-[Первый CLI-агент: русская инструкция](docs/getting-started.ru.md) — подготовка,
-контракт и Outcome, проверки, продолжение работы и handoff.
+[Скачать Приту с GitHub (ZIP)](https://github.com/NumericalArt/Pritha/archive/refs/heads/main.zip) · [канонический README](README.md)
 
-[канонический README](README.md) описывает Pritha, Control Center, Voice и
-опциональные интерфейсы. Полная публичная документация также доступна на английском.
+1. Установите [Node.js 24 или новее](https://nodejs.org/en/download) на macOS или Linux.
+2. Распакуйте ZIP (на macOS — двойным щелчком в Finder) и откройте терминал в папке с `package.json`.
+3. Подготовьте базу и попробуйте поиск.
+
+```sh
+npm start
+npm run search -- bootstrap
+```
+
+Поиск покажет фрагменты и пути к Markdown-файлам. После загрузки он работает
+офлайн. Для этого режима достаточно Node.js с npm, без Git, Python, Codex, Claude
+или API-ключа. Базу знаний можно читать прямо на GitHub.
+[Тематические обзоры](02_briefs/) · [Стандарты](04_standards/)
+Чтобы скачать конкретную ветку на GitHub, выберите её и нажмите **Code → Download ZIP**.
+
+Для работы через Git скачайте проект этими командами и выполните те же две
+команды запуска.
+
+```sh
+git clone --depth 1 https://github.com/NumericalArt/Pritha.git
+cd Pritha
+```
+
+В поставке один готовый пример — Brief Desk. Новые агенты, их контракты,
+реестр и рабочая история хранятся у владельца экземпляра. Для семантического
+поиска, веб-интерфейса и задач с моделью выберите соответствующий профиль.
+[Профили установки](START_HERE.md) · [Первый CLI-агент](docs/getting-started.ru.md) · [Пример Brief Desk](examples/brief-desk-nd/project/README.md)
 
 ## Назначение
 

@@ -43,7 +43,9 @@ or bootstrap Pritha.
 
 ## Goal
 
-Bring the repository to a usable local state with minimal assumptions:
+The public ZIP supports offline full-text search with Node.js 24+ and npm.
+Run `npm start` and `npm run search -- bootstrap` for the minimal profile.
+The following workflow also covers interactive Codex and provider installations.
 
 - Codex thread is the default interface.
 - Optional connectors are explicit opt-in.

@@ -2,7 +2,7 @@
 
 import { resolvePrithaMemoryDatabase } from "./lib/state-files.mjs";
 import { createHash, randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { runMemorySql } from "./lib/memory-sqlite.mjs";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { loadPrithaRuntimeEnv } from "./lib/env.mjs";
@@ -73,12 +73,7 @@ function sqlNumber(value) {
 }
 
 function runSql(sql) {
-  execFileSync("sqlite3", [DB_PATH], {
-    input: sql,
-    encoding: "utf8",
-    stdio: ["pipe", "pipe", "pipe"],
-    maxBuffer: 50 * 1024 * 1024,
-  });
+  runMemorySql(DB_PATH, sql, "write");
 }
 
 function listMarkdownFiles(dir) {

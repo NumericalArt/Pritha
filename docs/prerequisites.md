@@ -42,23 +42,19 @@ temporal_status: current
 
 # Pritha Prerequisites
 
-This file records the external runtime dependencies needed to bootstrap Pritha
-from a GitHub clone. Markdown remains the canonical authored knowledge;
-`.memory/` is a committed portable snapshot of SQLite, FTS, relations and
-embeddings that can also be rebuilt when these dependencies are present.
+## Search the knowledge base
 
-## Required
+Install Node.js 24+ with npm on macOS or Linux. Extract the GitHub ZIP and run
+`npm start` followed by `npm run search -- bootstrap`. Node includes SQLite for
+this path. Git is optional for downloading updates from a remote. The public
+sources are Markdown and the schema. Each instance builds its own index.
 
-- Node.js 20 or newer.
-- `npm`, installed with Node.js.
-- Git CLI.
-- `sqlite3` CLI.
-- Python 3.10 or newer is the preferred baseline for new installs.
+## Semantic memory and agent work
 
-Current compatibility note: the existing Mac mini environment still runs the
-Python scripts successfully on Apple Command Line Tools Python 3.9.6. `env-doctor`
-therefore treats Python 3.9 as a temporary compatibility floor and emits a
-warning below 3.10. New setups should use Python 3.10+.
+Install Git, the `sqlite3` CLI and Python 3.10+ for new installations.
+Python 3.9 is a compatibility floor for existing environments. Agent work uses
+the runtime and credentials for the selected provider.
+[Profiles and provider requirements](../START_HERE.md)
 
 ## Bootstrap Profiles
 
@@ -73,7 +69,7 @@ node scripts/bootstrap.mjs verify --profile control-center
 
 Profiles:
 
-- `minimal`: prerequisite and memory validation checks only.
+- `minimal`: local setup, SQLite indexing, full-text search and validation.
 - `local`: local setup state plus portable Python packages.
 - `control-center`: Control Center lockfile install, typecheck and build.
 - `control-center-tailscale`: Tailscale readiness detection only.

@@ -358,7 +358,7 @@ test("contract-aware GitHub research reaches scaffold through verified gates wit
     );
     assert.ok(missingTopicDecision.reasons.includes("external_research_topics_pattern_pack_mismatch"));
 
-    const outputDir = path.join(root, "children", "e2e-repository-agent");
+    const outputDir = path.join(root, ".private", "children", "e2e-repository-agent");
     assert.throws(
       () => run(root, ["scaffold", contractPath, "--output", outputDir]),
       /repository_research_fixture_not_authoritative_for_selected_module/,

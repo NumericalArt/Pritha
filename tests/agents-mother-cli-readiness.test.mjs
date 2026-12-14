@@ -10,6 +10,7 @@ import { researchMarkdown } from '../scripts/agents-mother/index.mjs';
 import { patternPackMarkdown } from '../scripts/agents-mother/pattern-research.mjs';
 import { researchGateDecisionForReport } from '../scripts/agents-mother/research-gate.mjs';
 import { createOutcomeSpec, validateOutcomeSpecText, approveOutcomeSpec, compileOutcomeSpec } from '../scripts/agents-mother/outcome-spec.mjs';
+import { checkPublicDistribution } from '../scripts/check-public-distribution.mjs';
 import { FunctionBuildExecutor } from '../scripts/agents-mother/build-executors.mjs';
 import { runDeliveryLoop, acceptDelivery } from '../scripts/agents-mother/delivery-loop.mjs';
 import { prepareAuthoredHandoff } from '../scripts/agents-mother/authored-handoff.mjs';
@@ -21,6 +22,7 @@ test('clean headless path passes its research gate, separate Outcome approval, i
  const contracts=path.join(stateRoot,'agents/contracts'),researchDir=path.join(stateRoot,'agents/research');
  for(const folder of [root,agentParent,contracts,researchDir])mkdirSync(folder,{recursive:true});
  const previousState=process.env.PRITHA_STATE_ROOT;process.env.PRITHA_STATE_ROOT=stateRoot;t.after(()=>{if(previousState===undefined)delete process.env.PRITHA_STATE_ROOT;else process.env.PRITHA_STATE_ROOT=previousState;});
+ git(root,['init','-q']);
  const options={root,stateRoot,agentParent,projectPath:project};
  const contract=path.join(contracts,'sum-contract.md');
  let source=readFileSync('tests/fixtures/contracts/valid-agent-contract.md','utf8').replace('status: accepted','status: accepted\ncontract_schema_version: 2\nagent_id: synthetic-sum\nagent_kind: one-shot-cli');
@@ -36,6 +38,9 @@ test('clean headless path passes its research gate, separate Outcome approval, i
  const gate=researchGateDecisionForReport(data,report);assert.equal(gate.ok,true,JSON.stringify(gate.reasons));
  writeFileSync(path.join(researchDir,'synthetic-research.md'),report);
  const env={...process.env,TECHSCOPE_ROOT:root,PRITHA_STATE_ROOT:stateRoot,PRITHA_AGENT_PARENT:agentParent};
+ const misplaced=path.join(root,'exports','sum-cli');
+ assert.throws(()=>execFileSync(process.execPath,['scripts/pritha.mjs','scaffold',contract,'--output',misplaced],{env,stdio:'pipe'}),/outside the shared Pritha checkout/);
+ assert.equal(existsSync(path.dirname(misplaced)),false);
  const scaffold=execFileSync(process.execPath,['scripts/pritha.mjs','scaffold',contract],{encoding:'utf8',env,timeout:30000});assert.doesNotMatch(scaffold,/experimental scaffold overrides/);
  // The fixture owns its Git identity; a clean runner has no operator profile.
  git(project,['config','user.name','Pritha Test']);
@@ -58,4 +63,10 @@ test('clean headless path passes its research gate, separate Outcome approval, i
  const accepted=acceptDelivery(compiled.runId,{...options,acceptedBy:'user'});assert.equal(accepted.state.status,'accepted');
  const handoff=prepareAuthoredHandoff(project,options);assert.match(readFileSync(handoff.reportPath,'utf8'),/2 3/);assert.equal(handoff.readiness.verification.status,'verified');assert.equal(handoff.readiness.acceptance.status,'accepted');
  assert.equal(git(project,['status','--porcelain']),'');
+ // Stage the mother checkout exactly as a contributor might after delivery.
+ git(root,['add','-A']);
+ assert.equal(git(root,['ls-files']), '');
+ assert.deepEqual(checkPublicDistribution(root).violations, []);
+ assert.ok(existsSync(path.join(project,'delivery','outcome-lineage.json')));
+
 });

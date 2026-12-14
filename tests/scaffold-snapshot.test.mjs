@@ -242,7 +242,7 @@ test("Agents Mother scaffold output matches the frozen file-list snapshot", () =
   const contractPath = path.join(contractDir, "valid-agent-contract.md");
   cpSync("tests/fixtures/contracts/valid-agent-contract.md", contractPath);
   writeFixtureResearch(root, contractPath);
-  const outputDir = path.join(root, "out");
+  const outputDir = path.join(root, ".private", "out");
 
   const output = execFileSync("node", [
     path.resolve("scripts/agents-mother.mjs"),
@@ -459,7 +459,7 @@ test("scaffold command blocks draft contracts unless explicitly allowed", () => 
     "scaffold",
     contractPath,
     "--output",
-    path.join(root, "allowed"),
+    path.join(root, ".private", "allowed"),
     "--allow-draft-scaffold",
   ], {
     encoding: "utf8",
@@ -508,7 +508,7 @@ test("scaffold selects an older exact-fingerprint report over a newer stale cont
       "scaffold",
       contractPath,
       "--output",
-      path.join(root, "generated"),
+      path.join(root, ".private", "generated"),
     ], {
       encoding: "utf8",
       env: { ...process.env, TECHSCOPE_ROOT: root },
@@ -695,7 +695,7 @@ test("scaffold blocks pending external research unless explicitly overridden", (
     "scaffold",
     contractPath,
     "--output",
-    path.join(root, "allowed"),
+    path.join(root, ".private", "allowed"),
     "--allow-pending-external-verification",
   ], {
     encoding: "utf8",

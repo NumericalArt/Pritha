@@ -55,7 +55,7 @@ node scripts/pritha.mjs voice-kit plan
 ```
 
 The pack lives at
-`11_agents/reference-implementations/fespa26-voice-control/` and includes
+`interfaces/voice-control-kit/` and includes
 Realtime session/call routes, browser data-channel handling, tool schemas,
 instructions, Codex App/CLI/session adapters and tests. Treat it as an
 adaptation source, not a blind copy.

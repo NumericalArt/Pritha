@@ -1,0 +1,54 @@
+name: Public download
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  distribution:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Check published files and outgoing commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TIP: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          node scripts/check-public-distribution.mjs
+          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then BASE=origin/main; fi
+          node scripts/check-public-distribution.mjs --outgoing "$TIP" "$BASE"
+
+  first-search:
+    needs: distribution
+    strategy:
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Prepare and search a source ZIP with only Node on PATH
+        shell: bash
+        run: |
+          git archive --format=zip --prefix=Pritha/ -o "$RUNNER_TEMP/Pritha.zip" HEAD
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            ditto -x -k "$RUNNER_TEMP/Pritha.zip" "$RUNNER_TEMP"
+          else
+            unzip -q "$RUNNER_TEMP/Pritha.zip" -d "$RUNNER_TEMP"
+          fi
+          mkdir "$RUNNER_TEMP/bin"
+          ln -s "$(command -v node)" "$RUNNER_TEMP/bin/node"
+          cd "$RUNNER_TEMP/Pritha"
+          PATH="$RUNNER_TEMP/bin" node scripts/bootstrap.mjs prepare --profile minimal
+          PATH="$RUNNER_TEMP/bin" node scripts/query-memory.mjs search bootstrap > "$RUNNER_TEMP/results"
+          grep -q '\.md' "$RUNNER_TEMP/results"
+          npm start
+          npm run search -- bootstrap

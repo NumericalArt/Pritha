@@ -7,8 +7,8 @@ updated: 2026-07-13
 topics: [voice-control, realtime, agent-scaffold, pritha, codex-sidecar]
 tools: [OpenAI Realtime API, Codex App, Codex CLI, Next.js, WebRTC]
 sources:
-  - 11_agents/reference-implementations/fespa26-voice-control/README.md
-  - 11_agents/reference-implementations/fespa26-voice-control/manifest.json
+  - interfaces/voice-control-kit/README.md
+  - interfaces/voice-control-kit/manifest.json
   - 04_standards/realtime-voice-control-for-codex-agents.md
   - 04_standards/realtime-voice-control-ui.md
   - 04_standards/tailscale-private-device-access-for-local-agents.md

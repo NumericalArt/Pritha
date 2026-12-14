@@ -25,12 +25,6 @@ sources:
   - 04_standards/agent-environment-compatibility.md
   - 04_standards/agent-tool-integration-selection.md
   - 04_standards/realtime-voice-control-for-codex-agents.md
-  - 11_agents/contracts/2026-05-25-fespa26-agent-contract.md
-  - 11_agents/reports/2026-05-25-fespa26-agent-post-creation-review.md
-  - 11_agents/reports/2026-05-29-fespa26-voice-control-and-feed-memory-update.md
-  - 11_agents/reports/2026-05-26-funny-teacher-v1-agent-post-creation-review.md
-  - 11_agents/reports/2026-05-26-funny-teacher-agent-user-interaction-review.md
-  - 11_agents/reports/2026-05-29-funny-teacher-pritha-reference-example.md
   - 05_decisions/2026-05-29-realtime-voice-control-universal-pattern.md
   - 03_reviews/2026-05-26-openclaw-hacked-agent-security-assessment.md
   - 04_standards/agent-runtime-placement.md
@@ -106,15 +100,9 @@ architecture also upgrades the reusable voice-control pattern to `Realtime
 dispatcher + deterministic server tools + Codex App/thread transport + Codex
 CLI/queue fallback`.
 
-Funny Teacher is the first successful language-learning voice agent. It adds
-evidence for `Realtime teacher + durable SQLite lesson memory + semantic
-retrieval + explicit selected-memory-focus/reset controls`.
-
-Funny Teacher is also the canonical Pritha feedback-loop example: the useful
-agent shape emerged through user corrections, mobile testing, memory UX
-questions, idempotency fixes and version fixation, not from the initial scaffold
-alone. Use `11_agents/reports/2026-05-29-funny-teacher-pritha-reference-example.md`
-when comparing a future voice or learning agent against proven lineage evidence.
+The public download carries Brief Desk as its single runnable example. For a
+new project, select patterns from the shared standards and use evidence from
+the current instance’s own private records. [Brief Desk](../examples/brief-desk-nd/project/README.md)
 
 ## Core rule
 
@@ -134,7 +122,7 @@ may be scaffolded only with an explicit experimental
 For Voice Control and Predictive Voice Control creation tasks, a visible Agents
 card is part of the minimum successful outcome. The card can show explicit
 runtime blockers, but creation is not complete while the agent is missing from
-`11_agents/registry.md` or the Control Center Agents model.
+the instance’s private registry or the Control Center Agents model.
 
 ## Workflow
 
@@ -344,24 +332,24 @@ runtime blockers, but creation is not complete while the agent is missing from
 ```sh
 node scripts/pritha.mjs questions
 node scripts/pritha.mjs init --name "agent-name" --mission "mission"
-node scripts/pritha.mjs outcome init 11_agents/contracts/YYYY-MM-DD-agent-name-agent-contract.md
-node scripts/pritha.mjs outcome validate 11_agents/contracts/YYYY-MM-DD-agent-name-agent-outcome-spec.md
-node scripts/pritha.mjs outcome revise 11_agents/contracts/YYYY-MM-DD-agent-name-agent-outcome-spec.md
-node scripts/pritha.mjs outcome approve 11_agents/contracts/YYYY-MM-DD-agent-name-agent-outcome-spec.md --approved-by user
-node scripts/pritha.mjs outcome compile 11_agents/contracts/YYYY-MM-DD-agent-name-agent-outcome-spec.md
+node scripts/pritha.mjs outcome init "<contract-path>"
+node scripts/pritha.mjs outcome validate "<outcome-spec-path>"
+node scripts/pritha.mjs outcome revise "<outcome-spec-path>"
+node scripts/pritha.mjs outcome approve "<outcome-spec-path>" --approved-by user
+node scripts/pritha.mjs outcome compile "<outcome-spec-path>"
 node scripts/pritha.mjs create --name "agent-name" --mission "mission"
-node scripts/pritha.mjs research 11_agents/contracts/YYYY-MM-DD-agent-name-agent-contract.md --github-mode auto --github-limit 5
-node scripts/pritha.mjs create 11_agents/contracts/YYYY-MM-DD-agent-name-agent-contract.md
+node scripts/pritha.mjs research "<contract-path>" --github-mode auto --github-limit 5
+node scripts/pritha.mjs create "<contract-path>"
 node scripts/pritha.mjs skills status
-node scripts/pritha.mjs skills select 11_agents/contracts/YYYY-MM-DD-agent-name-agent-contract.md
+node scripts/pritha.mjs skills select "<contract-path>"
 node scripts/pritha.mjs skills audit ../existing-or-generated-agent
 node scripts/pritha.mjs test ../existing-or-generated-agent
 node scripts/pritha.mjs publish ../existing-or-generated-agent
 node scripts/pritha.mjs lineage
 node scripts/pritha.mjs registry
 node scripts/pritha.mjs card-readiness agent-name
-node scripts/pritha.mjs trial run 11_agents/contracts/YYYY-MM-DD-agent-name-agent-outcome-spec.md --project ../agent-name
-node scripts/pritha.mjs deliver 11_agents/contracts/YYYY-MM-DD-agent-name-agent-outcome-spec.md --project ../agent-name
+node scripts/pritha.mjs trial run "<outcome-spec-path>" --project ../agent-name
+node scripts/pritha.mjs deliver "<outcome-spec-path>" --project ../agent-name
 node scripts/pritha.mjs delivery status <run-id>
 node scripts/pritha.mjs delivery resume <run-id> --answer <option-id>
 node scripts/pritha.mjs delivery accept <run-id> --accepted-by user
@@ -370,12 +358,12 @@ node scripts/pritha.mjs delivery accept <run-id> --accepted-by user
 node scripts/agents-mother.mjs questions
 node scripts/agents-mother.mjs interview
 node scripts/agents-mother.mjs init --name "agent-name" --mission "mission"
-node scripts/agents-mother.mjs outcome init 11_agents/contracts/YYYY-MM-DD-agent-name-agent-contract.md
-node scripts/agents-mother.mjs outcome validate 11_agents/contracts/YYYY-MM-DD-agent-name-agent-outcome-spec.md
-node scripts/agents-mother.mjs outcome revise 11_agents/contracts/YYYY-MM-DD-agent-name-agent-outcome-spec.md
-node scripts/agents-mother.mjs outcome approve 11_agents/contracts/YYYY-MM-DD-agent-name-agent-outcome-spec.md --approved-by user
-node scripts/agents-mother.mjs research 11_agents/contracts/YYYY-MM-DD-agent-name-agent-contract.md
-node scripts/agents-mother.mjs scaffold 11_agents/contracts/YYYY-MM-DD-agent-name-agent-contract.md
+node scripts/agents-mother.mjs outcome init "<contract-path>"
+node scripts/agents-mother.mjs outcome validate "<outcome-spec-path>"
+node scripts/agents-mother.mjs outcome revise "<outcome-spec-path>"
+node scripts/agents-mother.mjs outcome approve "<outcome-spec-path>" --approved-by user
+node scripts/agents-mother.mjs research "<contract-path>"
+node scripts/agents-mother.mjs scaffold "<contract-path>"
 node scripts/agents-mother.mjs test ../existing-or-generated-agent
 node scripts/agents-mother.mjs handoff ../existing-or-generated-agent
 node scripts/agents-mother.mjs operations ../existing-or-generated-agent
@@ -383,11 +371,11 @@ node scripts/agents-mother.mjs deploy ../existing-or-generated-agent plan
 node scripts/agents-mother.mjs evolve ../existing-or-generated-agent --notes "lessons"
 node scripts/agents-mother.mjs registry
 node scripts/agents-mother.mjs card-readiness agent-name
-node scripts/agents-mother.mjs deliver 11_agents/contracts/YYYY-MM-DD-agent-name-agent-outcome-spec.md --project ../agent-name
+node scripts/agents-mother.mjs deliver "<outcome-spec-path>" --project ../agent-name
 node scripts/agents-mother.mjs delivery status <run-id>
 node scripts/agents-mother.mjs delivery resume <run-id> --answer <option-id>
 node scripts/agents-mother.mjs delivery accept <run-id> --accepted-by user
-node scripts/agents-mother.mjs validate 11_agents/contracts/YYYY-MM-DD-agent-name-agent-contract.md
+node scripts/agents-mother.mjs validate "<contract-path>"
 node scripts/agents-mother.mjs list
 ```
 
@@ -425,9 +413,9 @@ curated GitHub registry.
 Experimental scaffold overrides:
 
 ```sh
-node scripts/pritha.mjs create 11_agents/contracts/YYYY-MM-DD-agent-name-agent-contract.md --allow-draft-scaffold
-node scripts/pritha.mjs create 11_agents/contracts/YYYY-MM-DD-agent-name-agent-contract.md --allow-missing-research
-node scripts/pritha.mjs create 11_agents/contracts/YYYY-MM-DD-agent-name-agent-contract.md --allow-pending-external-verification
+node scripts/pritha.mjs create "<contract-path>" --allow-draft-scaffold
+node scripts/pritha.mjs create "<contract-path>" --allow-missing-research
+node scripts/pritha.mjs create "<contract-path>" --allow-pending-external-verification
 ```
 
 Use these only for explicit experiments, not production descendant readiness.

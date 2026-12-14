@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { prithaEnvValue } from "./lib/pritha-env.mjs";
+import { hasNativeMemorySqlite } from "./lib/memory-sqlite.mjs";
 import { runSyncProbe } from "./lib/sync-probe.mjs";
 
 import { existsSync, readFileSync } from "node:fs";
@@ -269,17 +270,16 @@ checkCommand(
   "git",
   ["--version"],
   /^git version \d+\.\d+/,
-  "Install Git. On macOS, `xcode-select --install` installs Apple Command Line Tools.",
+  "Install Git for cloning, updates and agent delivery.",
+  profile === "minimal" ? "warning" : "critical",
 );
-checkCommand(
-  "sqlite3",
-  "sqlite3 CLI",
-  "sqlite3",
-  ["--version"],
-  /^\d+\.\d+\.\d+/,
-  "Install sqlite3 CLI. On macOS it is usually available with Command Line Tools or Homebrew.",
-);
-checkPython();
+if (profile === "minimal" && hasNativeMemorySqlite()) {
+  add("sqlite3", "SQLite with full-text search", "critical", true, "available in Node.js");
+} else {
+  checkCommand("sqlite3", "sqlite3 CLI", "sqlite3", ["--version"], /^\d+\.\d+\.\d+/,
+    "Install sqlite3 CLI or use Node.js 24+ for the minimal profile.");
+}
+if (profile !== "minimal") checkPython();
 if (profileConfig[profile].pythonPackages) {
   checkPythonPackage(
     "sentence-transformers",

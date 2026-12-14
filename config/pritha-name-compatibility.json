@@ -710,6 +710,24 @@
       "sha256": "c31a4a53cec204626de64b9e7e73d474697de8cae0671d13aa91dc91cafbd87e",
       "count": 1,
       "reason": "Unset the legacy root alias in unit-test child processes so each fixture controls its own checkout."
+    },
+    {
+      "path": ".githooks/pre-push",
+      "sha256": "a5064d5f83a797cb25cbe970ad03be6fe40344226a6b7b4c475b2f8474520f98",
+      "count": 1,
+      "reason": "Select the outgoing Git checkout for both supported root environment names."
+    },
+    {
+      "path": "scripts/check-public-distribution.mjs",
+      "sha256": "f63699f7165d338fa1a346c8700b6abdc2ef213bdf0d68c0263d439767625482",
+      "count": 1,
+      "reason": "Exclude persisted legacy setup files from public Git trees."
+    },
+    {
+      "path": "scripts/lib/child-agent-artifacts.mjs",
+      "sha256": "0b7cde40b174ceb82cda39ce99e49a1b401d0a95c283940b4a47cbbcf15ca9bb",
+      "count": 1,
+      "reason": "Identify historical platform reports written under the former project name."
     }
   ]
 }

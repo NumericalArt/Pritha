@@ -25,12 +25,25 @@ One checkout supports Codex, NeuralDeep, Claude Code, OpenRouter and an owned
 offline Local model process. Provider selection does not move existing task
 history or change the provider/model of an existing conversation.
 
-## Prepare an instance
+## First search
 
-Use Node.js 24+, Git, SQLite CLI and Python 3.10+ for new installations (3.9 is a
-transitional compatibility floor). Bootstrap selects an installed supported
-interpreter for a fresh venv; `PRITHA_PYTHON` selects one explicitly. An existing
-instance venv is preserved. The reviewed external CLI isolation currently
+Download the ZIP, extract it, and open the extracted folder in a terminal.
+Install Node.js 24+ with npm. On macOS and Linux, the minimal profile can use
+Node’s built-in SQLite. It builds the local keyword index from shared Markdown.
+
+```sh
+npm start
+npm run search -- bootstrap
+```
+
+The equivalent setup command is `node scripts/bootstrap.mjs prepare --profile minimal`.
+A fresh instance starts with an empty agent directory. The sole bundled example is
+available for import. [Download ZIP](https://github.com/NumericalArt/Pritha/archive/refs/heads/main.zip) · [Brief Desk](examples/brief-desk-nd/project/README.md)
+
+## Prepare a model or the Control Center
+
+For the larger profiles, install Node.js 24+, Git, the SQLite CLI and Python
+3.10+ (`PRITHA_PYTHON` can select an interpreter). The reviewed external CLI isolation currently
 requires macOS. NeuralDeep/OpenRouter/Local need the compatible installed Codex
 CLI; Claude requires the compatible Claude Code CLI. Readiness reports an
 unsupported version instead of executing with weaker isolation.
@@ -53,8 +66,8 @@ node scripts/bootstrap.mjs prepare --profile neuraldeep
 
 `--provider-profile codex|neuraldeep|claude|openrouter|local` selects a connector
 independently of the installation size. The established `local` installation
-profile keeps its meaning. Preparation creates an instance-local Python venv,
-installs declared dependencies, rebuilds local indexes and verifies the chosen
+profile keeps its meaning. Profiles that use semantic memory create an instance-local Python venv,
+install declared dependencies, rebuild local indexes and verify the chosen
 components. It stops after a required failure; fix the cause and repeat.
 
 Fresh instances keep state and sibling agents outside the checkout. The private,

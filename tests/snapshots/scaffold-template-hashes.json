@@ -1393,13 +1393,13 @@
       },
       {
         "path": "interfaces/realtime-voice/FESPA26_REFERENCE.md",
-        "bytes": 1039,
-        "sha256": "aca4e61af0030d33912d3351b6f4b7b440c90278996209a5bb6174e80dd73623"
+        "bytes": 1010,
+        "sha256": "13b777cd57fcfe603b50780c68e455f7fb23591bdc27fad313edf0bd623b101f"
       },
       {
         "path": "interfaces/realtime-voice/pattern-manifest.json",
-        "bytes": 650,
-        "sha256": "c1df99b0de398f5100a267a0a370ebf2bc06b3bd7ac5696b8ec53a87030ac597"
+        "bytes": 621,
+        "sha256": "b0e0781ab9628f24bb3063c8f41dd99351f1cb5618792b689617997fac25303b"
       },
       {
         "path": "interfaces/realtime-voice/README.md",

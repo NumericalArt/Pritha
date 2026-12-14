@@ -45,9 +45,10 @@ jobs:
       - name: Install Control Center dependencies from lockfile
         run: npm --prefix interfaces/control-center ci --ignore-scripts
 
-      - name: Bootstrap plan and verify
+      - name: Bootstrap plan, prepare and verify
         run: |
           node scripts/bootstrap.mjs plan --profile minimal --json
+          node scripts/bootstrap.mjs prepare --profile minimal --json
           node scripts/bootstrap.mjs verify --profile minimal --json
 
       - name: Run setup wizard in a clean temp state

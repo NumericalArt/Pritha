@@ -1,25 +1,46 @@
 # Pritha
 
-Current code, commands and configuration use Pritha. Historical environment names and entrypoints remain compatibility aliases; existing state files stay readable. See [state migration and recovery](docs/pritha-state-filename-migration.md) for the optional offline transition.
-
 <p align="center">
   <img src="docs/assets/pritha-logo.png" alt="Pritha logo" width="220">
 </p>
 
 **A local-first, Codex-native agent foundry and knowledge OS.**
 
-Pritha turns an idea, project, dataset, or workflow into a reviewed, testable
-specialist-agent project. It combines a contract-driven agent lifecycle with a
-curated Markdown knowledge base, so agent-building decisions remain inspectable
-and reusable.
+## Download and search
+
+[Download Pritha (ZIP)](https://github.com/NumericalArt/Pritha/archive/refs/heads/main.zip) · [Инструкция на русском](README.ru.md) · [Setup profiles and providers](START_HERE.md)
+
+1. Install [Node.js 24 or later](https://nodejs.org/en/download) for macOS or Linux.
+2. Extract the ZIP (double-click it in Finder on macOS) and open a terminal in the folder containing `package.json`.
+3. Prepare the local knowledge index and try a search.
+
+```sh
+npm start
+npm run search -- bootstrap
+```
+
+Search returns matching passages with their Markdown paths. The minimal setup uses
+SQLite on your device and works offline after download. It needs no package install,
+Python, Git, Codex, Claude or API key. To read the knowledge in your browser,
+open the [briefs](02_briefs/) or [standards](04_standards/).
+To download a particular branch on GitHub, select that branch and choose **Code → Download ZIP**.
+
+To work with Git, start with the following commands and then run the same setup.
+
+```sh
+git clone --depth 1 https://github.com/NumericalArt/Pritha.git
+cd Pritha
+```
+
+The download contains shared platform knowledge and one reviewed example. New
+agent projects, contracts, registry and history belong to each local installation.
+[Brief Desk example](examples/brief-desk-nd/project/README.md) · [Storage and updates](docs/memory.md)
+
+## Start In Codex
 
 The primary workbench is a Codex task opened on this repository. The local
 Control Center and its Voice interface are active, functional operator surfaces,
-but they are optional: you do not need either one to start using Pritha.
-
-Pritha is local-first and currently in active beta.
-
-## Start In Codex
+and they are optional.
 
 1. Download or clone this repository.
 2. Open the Pritha folder in Codex.
@@ -44,6 +65,10 @@ and embeddings from tracked Markdown, and verifies semantic memory. It does not
 install credentials, Tailscale, launchd, cron, or another durable service.
 
 ## What Pritha Is
+
+Pritha is in active beta. It turns an idea, project, dataset, or workflow into
+a reviewed, testable specialist-agent project. The curated Markdown knowledge
+base keeps those decisions available to future projects.
 
 Pritha has two connected jobs:
 
