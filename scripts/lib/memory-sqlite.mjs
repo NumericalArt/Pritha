@@ -1,4 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+
+const ftsProbe = "CREATE VIRTUAL TABLE probe USING fts5(text)";
+let backend;
 
 function nativeDatabase() {
   return process.getBuiltinModule?.("node:sqlite")?.DatabaseSync;
@@ -9,7 +12,7 @@ export function hasNativeMemorySqlite() {
   if (!Database) return false;
   const db = new Database(":memory:");
   try {
-    db.exec("CREATE VIRTUAL TABLE probe USING fts5(text)");
+    db.exec(ftsProbe);
     return true;
   } catch {
     return false;
@@ -18,22 +21,28 @@ export function hasNativeMemorySqlite() {
   }
 }
 
-// Keep the CLI output used by existing installations. A source ZIP on a fresh
-// machine can use the SQLite bundled with Node for the same database and SQL.
+function memoryBackend() {
+  if (backend) return backend;
+  // Some macOS sqlite3 binaries lack FTS5. Probe an empty database before
+  // opening the index so a failed CLI rebuild cannot affect existing data.
+  const cli = spawnSync("sqlite3", [":memory:", ftsProbe], { stdio: "ignore", timeout: 5000 });
+  if (cli.status === 0) backend = "cli";
+  else if (hasNativeMemorySqlite()) backend = "node";
+  else throw new Error("Install Node.js 24+ or a sqlite3 CLI with FTS5 for local knowledge search.");
+  return backend;
+}
+
 export function runMemorySql(file, sql, mode) {
   const write = mode === "write";
-  const args = write ? [file] : ["-readonly", ...(mode === "table" ? ["-header", "-column"] : ["-noheader"]), file, sql];
-  try {
+  if (memoryBackend() === "cli") {
+    const args = write ? ["-bail", file] : ["-readonly", ...(mode === "table" ? ["-header", "-column"] : ["-noheader"]), file, sql];
     return execFileSync("sqlite3", args, {
       input: write ? sql : undefined, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"],
       maxBuffer: 50 * 1024 * 1024,
     });
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
   }
 
   const Database = nativeDatabase();
-  if (!Database) throw new Error("Install Node.js 24+ or the sqlite3 CLI for local knowledge search.");
   const db = new Database(file, { readOnly: !write });
   try {
     if (write) {
