@@ -28,5 +28,5 @@
     "10_wiki",
     "11_agents"
   ],
-  "raw_material_policy": "01_sources/raw text, JSON, transcripts, PDFs and small supporting images are part of the portable Git snapshot. Heavy audio/video media are local-only until a Git LFS/archive policy is selected. Raw material is not treated as curated source of truth until summarized into notes, signals, briefs or assessments."
+  "raw_material_policy": "Keep raw intake, transcripts, downloads and media in private local processing. Publish reviewed Markdown with neutral metadata."
 }

@@ -16,15 +16,16 @@ and trial checks decide whether the result is ready for handoff.
 node scripts/pritha.mjs help
 node scripts/pritha.mjs questions
 node scripts/pritha.mjs create --name "agent-name" --mission "mission"
-node scripts/pritha.mjs research 11_agents/contracts/YYYY-MM-DD-agent-name-agent-contract.md --github-mode auto --github-limit 5
-node scripts/pritha.mjs create 11_agents/contracts/YYYY-MM-DD-agent-name-agent-contract.md
+node scripts/pritha.mjs research "<contract-path>" --github-mode auto --github-limit 5
+node scripts/pritha.mjs create "<contract-path>"
 node scripts/pritha.mjs lineage
 ```
 
 New contracts use the logical target `sibling of Pritha`. When scaffold runs
 without `--output`, that target resolves through `PRITHA_AGENT_PARENT` (or the
 legacy parent of the checkout when the variable is unset). Use `--output` only
-for an explicit per-contract override. For later `test`, `publish`, handoff or
+for a per-contract project location outside the shared checkout. Use the
+contract path printed by the interview in the commands above. For later `test`, `publish`, handoff or
 operations commands, pass the actual scaffold path printed by Pritha instead of
 assuming `../agent-name` in an isolated instance.
 
@@ -102,7 +103,7 @@ The pipeline is registry-first:
    `01_sources/registries/github-agent-building-repos.md` registry.
 3. Optionally run bounded public GitHub discovery.
 4. Normalize, merge and deduplicate the shortlist in the matching
-   `11_agents/research/` artifact.
+   private `agents/research/` artifact.
 5. Leave the registry unchanged.
 
 Repository metadata, README files, issues, pull requests, manifests and scripts

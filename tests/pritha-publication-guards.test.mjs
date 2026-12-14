@@ -135,15 +135,16 @@ process.exit(result.status ?? 1);
   }
 });
 
-test("pre-push audit permits a known base and rejects untracked and deleted child artifacts", () => {
+test("pre-push audit distinguishes historical child data, untracked changes and an intentional staged removal", () => {
   const fixture = publicationFixture();
   try {
     git(fixture.root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
     write(path.join(fixture.root, "03_reviews", "portable.md"), "---\nid: portable\ntype: assessment\n---\n\n# Portable\n");
     git(fixture.root, ["add", "03_reviews"]);
     const clean = audit(fixture.root);
-    assert.equal(clean.result.status, 0);
     assert.equal(clean.guard.status, "pass");
+    assert.equal(clean.result.status, 1);
+    assert.equal(clean.payload.checks.find(item => item.id === "public-distribution").status, "fail");
 
     const added = path.join(fixture.root, "11_agents", "contracts", "new.md");
     write(added, "---\nid: new\ntype: agent-contract\n---\n\n# New\n");
@@ -158,6 +159,8 @@ test("pre-push audit permits a known base and rejects untracked and deleted chil
     assert.equal(deleted.result.status, 1);
     assert.equal(deleted.guard.status, "fail");
     assert.match(deleted.guard.detail, /contracts\/historical\.md/);
+    git(fixture.root, ["add", "-u"]);
+    assert.equal(audit(fixture.root).result.status, 0);
   } finally {
     fixture.cleanup();
   }

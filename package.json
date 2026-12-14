@@ -9,6 +9,8 @@
     "node": ">=20"
   },
   "scripts": {
+    "start": "node scripts/bootstrap.mjs prepare --profile minimal",
+    "search": "node scripts/query-memory.mjs search",
     "smoke": "node scripts/smoke-test.mjs",
     "test": "npm run check && npm run test:unit",
     "test:unit": "node --test --test-concurrency=1 tests/*.test.mjs tests/**/*.test.mjs",

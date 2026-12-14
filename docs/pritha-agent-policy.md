@@ -231,6 +231,10 @@ node scripts/good-state-alignment.mjs --scope "<affected surface>" --limit 3
 
 ## Форматы артефактов
 
+`<agent-memory>` обозначает каталог `agents/` выбранного внешнего state-root
+или локальный fallback `.private/agents/`. Общие отчёты о платформе и её
+точках восстановления хранятся в `11_agents/reports/`.
+
 - Входящие тексты: `00_inbox/texts/YYYY-MM-DD-short-title.md`.
 - Входящие ссылки: `00_inbox/links/YYYY-MM-DD-short-title.md`.
 - Заметки по источникам: `01_sources/notes/`.
@@ -240,18 +244,18 @@ node scripts/good-state-alignment.mjs --scope "<affected surface>" --limit 3
 - Сравнительные обзоры: `03_reviews/YYYY-MM-DD-topic.md`.
 - Технологические стандарты: `04_standards/topic.md`.
 - Решения: `05_decisions/YYYY-MM-DD-topic.md`.
-- Контракты новых агентов: `11_agents/contracts/YYYY-MM-DD-agent-name-agent-contract.md`.
-- Спецификации конечного результата: `11_agents/contracts/YYYY-MM-DD-agent-name-agent-outcome-spec.md`.
-- Отчеты о создании агентов: `11_agents/reports/YYYY-MM-DD-agent-name-scaffold-report.md`.
-- Отчеты outcome-driven delivery: `11_agents/reports/YYYY-MM-DD-agent-name-agent-delivery-report.md`.
-- Отчеты о тестировании агентов и существующих проектов: `11_agents/reports/YYYY-MM-DD-project-name-agent-test-report.md`.
-- Отчеты о передаче агента пользователю: `11_agents/reports/YYYY-MM-DD-project-name-agent-handoff-report.md`.
-- Операционные отчеты агентов: `11_agents/reports/YYYY-MM-DD-project-name-agent-operations-report.md`.
-- Отчеты о deployment-действиях агентов: `11_agents/reports/YYYY-MM-DD-project-name-agent-deployment-report.md`.
-- Post-creation reviews агентов: `11_agents/reports/YYYY-MM-DD-project-name-agent-post-creation-review.md`.
+- Контракты новых агентов: `<agent-memory>/contracts/YYYY-MM-DD-agent-name-agent-contract.md`.
+- Спецификации конечного результата: `<agent-memory>/contracts/YYYY-MM-DD-agent-name-agent-outcome-spec.md`.
+- Отчеты о создании агентов: `<agent-memory>/reports/YYYY-MM-DD-agent-name-scaffold-report.md`.
+- Отчеты outcome-driven delivery: `<agent-memory>/reports/YYYY-MM-DD-agent-name-agent-delivery-report.md`.
+- Отчеты о тестировании агентов и существующих проектов: `<agent-memory>/reports/YYYY-MM-DD-project-name-agent-test-report.md`.
+- Отчеты о передаче агента пользователю: `<agent-memory>/reports/YYYY-MM-DD-project-name-agent-handoff-report.md`.
+- Операционные отчеты агентов: `<agent-memory>/reports/YYYY-MM-DD-project-name-agent-operations-report.md`.
+- Отчеты о deployment-действиях агентов: `<agent-memory>/reports/YYYY-MM-DD-project-name-agent-deployment-report.md`.
+- Post-creation reviews агентов: `<agent-memory>/reports/YYYY-MM-DD-project-name-agent-post-creation-review.md`.
 - Good State Baseline для принятых пользователем состояний Pritha или child agents: `11_agents/reports/YYYY-MM-DD-pritha-good-state-baseline-short-title.md`.
-- Профили child agents: `11_agents/profiles/agent-id.md`.
-- Реестр созданных агентов: `11_agents/registry.md`.
+- Профили child agents: `<agent-memory>/profiles/agent-id.md`.
+- Реестр созданных агентов: `<agent-memory>/registry.md`.
 - Маркетинговые тексты Pritha: `12_marketing/pritha/*.md`.
 
 Каждый новый Markdown-артефакт должен начинаться с YAML frontmatter по шаблонам из `08_templates/`. Минимальные поля:
@@ -445,9 +449,9 @@ credential UI child agent или `.env.example` placeholders.
 
 Deployment должен быть максимально автоматизирован, но отделен от scaffold. Агент с выбранными service operations получает `scripts/deploy-service.mjs` с командами `plan`, `status`, `install`, `uninstall`. Headless CLI без service/autostart/schedule не получает ненужные Control Center/service заготовки. До записи файлов проверять runtime/interface/operations capability; принятый runtime не переписывать ради существующего adapter. `plan` и `status` являются read-only. `install` и `uninstall` требуют явный флаг `--yes`; install допустим только если контракт и `operations/manifest.json` выбрали `service_mode: launchd` и `autostart: launchd-on-approval`. После deployment-команд создавать `agent-deployment-report`.
 
-После создания, тестирования, handoff, operations или deployment нового агента нужно фиксировать обратную связь через `agent-post-creation-review` и обновлять `11_agents/registry.md`. Удачные scaffold/deployment/proactivity patterns не становятся стандартами автоматически: сначала нужен evidence в lifecycle reports и post-creation review, затем отдельное решение о промоции в `04_standards/`.
+После создания, тестирования, handoff, operations или deployment нового агента нужно фиксировать обратную связь через `agent-post-creation-review` и обновлять `<agent-memory>/registry.md`. Удачные scaffold/deployment/proactivity patterns не становятся стандартами автоматически: сначала нужен evidence в lifecycle reports и post-creation review, затем отдельное решение о промоции в `04_standards/`.
 
-После первой реально рабочей версии нового агента обязательно сохранять review взаимодействия с пользователем: исходный запрос, уточняющие вопросы, пользовательские коррекции, изменения по результатам тестов, провалившиеся предположения и продуктовые решения, которые не очевидны из финального кода. Для небольшого агента это может быть секция внутри `agent-post-creation-review`; для существенного агента создавать отдельный report в `11_agents/reports/` с `type: agent-post-creation-review`.
+После первой реально рабочей версии нового агента обязательно сохранять review взаимодействия с пользователем: исходный запрос, уточняющие вопросы, пользовательские коррекции, изменения по результатам тестов, провалившиеся предположения и продуктовые решения, которые не очевидны из финального кода. Для небольшого агента это может быть секция внутри `agent-post-creation-review`; для существенного агента создавать отдельный report в `<agent-memory>/reports/` с `type: agent-post-creation-review`.
 
 Agents Mother может работать и с уже существующей папкой проекта. При проверке существующего проекта она должна определить, есть ли там агентный harness (`AGENTS.md`, manifest-файлы, scripts, Telegram adapter и другие сигналы). Если harness отсутствует, следующий шаг - обсудить с пользователем, какого агента добавить, и оформить `agent-contract`. Если harness есть, следующий шаг - тестировать, фиксировать `agent-test-report` и обсуждать улучшения.
 

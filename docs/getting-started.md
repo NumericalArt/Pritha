@@ -7,9 +7,23 @@ approved product is implemented. See the complete synthetic path in
 `tests/agents-mother-cli-readiness.test.mjs`; it uses a deterministic executor,
 not a model benchmark.
 
+## First search from a download
+
+Download Pritha and unzip it, then open its folder in a terminal. On macOS or
+Linux with Node.js 24+ and npm installed, run:
+
+```sh
+npm start
+npm run search -- bootstrap
+```
+
+The minimal profile builds a searchable SQLite index and prints matching passages
+with source paths. Local task history and agent projects live outside the shared
+download. [Download ZIP](https://github.com/NumericalArt/Pritha/archive/refs/heads/main.zip) · [Additional profiles](../START_HERE.md)
+
 ## Core: Start In Codex
 
-The simplest path is to use Codex as the Pritha workbench and installer:
+For the Codex workbench, follow these steps.
 
 1. Download or clone the repository.
 2. Open the project folder in Codex.
@@ -47,8 +61,8 @@ state, rebuilds SQLite and embeddings from tracked Markdown, and verifies the
 result. See [Prerequisites](prerequisites.md) for the supported Node.js, Python,
 Git, and SQLite versions.
 
-By default, local configuration is written to `.env.local` and non-secret setup
-state to `.pritha-setup.json`; both are ignored by Git. Existing installations
+Fresh installations save configuration in the external state directory under
+`config/runtime.env` and `setup/setup.json`. Existing installations
 keep reading `.techscope-setup.json` until an explicit migration. When
 `PRITHA_STATE_ROOT` is configured, generated and private runtime state belongs
 under that external state root instead of the checkout.

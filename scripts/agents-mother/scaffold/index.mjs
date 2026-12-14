@@ -362,6 +362,14 @@ function resolveTargetPath(data, options = {}) {
   return path.resolve(ROOT, contractTarget);
 }
 
+function assertPrivateProjectLocation(physicalTarget) {
+  const relative = path.relative(realpathSync(ROOT), physicalTarget);
+  const first = relative.split(path.sep)[0];
+  if (!path.isAbsolute(relative) && first !== ".." && first !== ".private") {
+    throw new Error("Choose a child project folder outside the shared Pritha checkout. Use the instance agent parent or a private working directory.");
+  }
+}
+
 function ensureWritableTarget(targetPath) {
   const requested = path.resolve(targetPath);
   if (existsSync(targetPath)) {
@@ -369,6 +377,7 @@ function ensureWritableTarget(targetPath) {
     if (!targetStat.isDirectory() || targetStat.isSymbolicLink()) {
       throw new Error(`Target folder must be a regular directory and not a symlink: ${targetPath}`);
     }
+    assertPrivateProjectLocation(realpathSync(requested));
     const entries = readdirSync(targetPath).filter((entry) => entry !== ".DS_Store");
     if (entries.length > 0) {
       throw new Error(`Target folder is not empty: ${targetPath}`);
@@ -384,13 +393,16 @@ function ensureWritableTarget(targetPath) {
     if (!ancestorStat.isDirectory() || ancestorStat.isSymbolicLink()) {
       throw new Error(`Target folder has an unsafe nearest existing ancestor: ${ancestor}`);
     }
+    assertPrivateProjectLocation(path.resolve(realpathSync(ancestor), path.relative(ancestor, requested)));
     mkdirSync(requested, { recursive: true });
   }
   const createdStat = lstatSync(requested);
   if (!createdStat.isDirectory() || createdStat.isSymbolicLink()) {
     throw new Error(`Target folder must remain a regular directory and not a symlink: ${targetPath}`);
   }
-  return realpathSync(requested);
+  const canonical = realpathSync(requested);
+  assertPrivateProjectLocation(canonical);
+  return canonical;
 }
 
 function writeProjectFile(projectRoot, relPath, content) {
@@ -859,7 +871,7 @@ LOG_LEVEL=info
         profile: "realtime-voice-codex",
         status: "documented-placeholder",
         selected_by_contract: true,
-        pritha_reference: "11_agents/reference-implementations/fespa26-voice-control",
+        pritha_reference: "interfaces/voice-control-kit",
         workflow: "07_workflows/realtime-voice-control-kit.md",
         standard: "04_standards/realtime-voice-control-for-codex-agents.md",
         copy_command_from_pritha_root: voiceCopyCommand,

@@ -1,22 +1,25 @@
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
+import { prithaRootEnvironment } from "../scripts/lib/paths.mjs";
 
 const entrypoint = path.resolve("scripts/pritha.mjs");
 
 function run(root, stateRoot, args) {
   return spawnSync(process.execPath, [entrypoint, ...args], {
     encoding: "utf8",
-    env: { ...process.env, TECHSCOPE_ROOT: root, PRITHA_STATE_ROOT: stateRoot },
+    env: { ...process.env, ...prithaRootEnvironment(root), PRITHA_STATE_ROOT: stateRoot, PRITHA_AGENT_PARENT: path.join(path.dirname(root), "agents") },
   });
 }
 
-test("CLI carries an accepted contract through Outcome approval, scaffold, verification and user acceptance", () => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "pritha-delivery-cli-root-"));
-  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "pritha-delivery-cli-state-"));
+test("CLI carries an accepted contract through Outcome approval, scaffold, verification and user acceptance", t => {
+  const instance = mkdtempSync(path.join(os.tmpdir(), "pritha-delivery-cli-"));
+  t.after(() => rmSync(instance, { recursive: true, force: true }));
+  const root = path.join(instance, "source");
+  const stateRoot = path.join(instance, "state");
   const contractDir = path.join(root, "11_agents", "contracts");
   const contractPath = path.join(contractDir, "fixture-agent-contract.md");
   mkdirSync(contractDir, { recursive: true });
@@ -32,7 +35,7 @@ test("CLI carries an accepted contract through Outcome approval, scaffold, verif
   const approved = run(root, stateRoot, ["outcome", "approve", specPath, "--approved-by", "user"]);
   assert.equal(approved.status, 0, `${approved.stdout}\n${approved.stderr}`);
 
-  const projectPath = path.join(root, "generated-agent");
+  const projectPath = path.join(instance, "agents", "generated-agent");
   const scaffolded = run(root, stateRoot, [
     "scaffold",
     contractPath,

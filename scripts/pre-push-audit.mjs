@@ -5,7 +5,8 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { resolvePrithaRoot } from "./lib/paths.mjs";
 import { parseFrontmatterData } from "./lib/frontmatter.mjs";
-import { CHILD_AGENT_TYPES } from "./lib/child-agent-artifacts.mjs";
+import { checkOutgoingDistribution, checkPublicDistribution } from "./check-public-distribution.mjs";
+import { CHILD_AGENT_TYPES, isRetiredChildPath } from "./lib/child-agent-artifacts.mjs";
 import { containsForbiddenText, isForbiddenRawPath, isMemorySnapshotPath, isPrivacyTextTarget } from "./lib/privacy.mjs";
 
 const ROOT = resolvePrithaRoot();
@@ -64,9 +65,11 @@ function changedAgentArtifacts() {
 }
 
 function prohibitedChildAgentChanges() {
+  const indexed = new Set(trackedFiles());
   return changedAgentArtifacts().filter((relPath) => {
     const fullPath = path.join(ROOT, relPath);
-    if (!existsSync(fullPath)) return true;
+    // A staged removal of a retired collection keeps it out of the public tree.
+    if (!existsSync(fullPath)) return indexed.has(relPath) || !isRetiredChildPath(relPath);
     try {
       const metadata = parseFrontmatterData(readFileSync(fullPath, "utf8")) || {};
       return String(metadata.subject?.kind || "") === "child-agent"
@@ -200,8 +203,23 @@ const optionalScanners = {
   trufflehog: commandExists("trufflehog"),
 };
 
+function distributionCheck() {
+  const id = "public-distribution";
+  try {
+    const { violations } = checkPublicDistribution(ROOT);
+    if (violations.length) return { id, status: "fail", detail: violations.join("\n") };
+    // The staged tree can retire legacy files at the current published base.
+    // Check every commit that would actually be sent, even if its tip is clean.
+    const count = checkOutgoingDistribution(ROOT, "HEAD", publicationBase(), { includeTip: false });
+    return { id, status: "pass", detail: `Public index, example inventory and ${count} outgoing revision(s) verified` };
+  } catch (error) {
+    return { id, status: "fail", detail: error.message };
+  }
+}
+
 const checks = [
   childAgentPublication,
+  distributionCheck(),
   {
     id: "secret-history",
     status: secretHistory.stdout.trim() ? "fail" : "pass",

@@ -35,7 +35,7 @@ config_surfaces:
 portability: adapter-needed
 sources:
   - 04_standards/realtime-voice-control-for-codex-agents.md
-  - 11_agents/reference-implementations/fespa26-voice-control/source/hooks/use-realtime-call.ts
+  - interfaces/voice-control-kit/source/hooks/use-realtime-call.ts
   - 11_agents/reports/2026-05-29-fespa26-voice-control-and-feed-memory-update.md
   - 11_agents/reports/2026-05-26-funny-teacher-v1-agent-post-creation-review.md
   - 11_agents/reports/2026-05-29-funny-teacher-pritha-reference-example.md

@@ -57,12 +57,10 @@ node scripts/pre-push-audit.mjs --strict
 Then perform a manual review of:
 
 - `.env.example` contains no real secrets.
-- `.memory/` is tracked as the portable memory snapshot, including SQLite,
-  FTS/relations, embeddings, schema, rebuild SQL and the self-test baseline.
-  except an empty placeholder when needed.
-- `.env`, `.env.local`, `.queue/`, `.logs/`, `.tools/` and
-  `secure-handoffs/` are not tracked.
-  media and incoming-material provenance are not tracked.
+- Shared Markdown, `.memory/schema.sql` and `.memory/README.md` are tracked.
+- Run `node scripts/check-public-distribution.mjs` on the staged checkout.
+  Brief Desk is the only bundled agent project. Generated databases, child
+  lifecycle records, voice sessions and private runtime data stay local.
 - No local absolute paths or private identifiers remain in the public snapshot.
 - `LICENSE`, `README.md`, `CONTRIBUTING.md`, `SECURITY.md` and `CHANGELOG.md`
   are present.

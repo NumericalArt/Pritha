@@ -367,6 +367,9 @@ function printHuman(payload) {
       if (item.error) console.log(`  error: ${item.error}`);
     }
   }
+  if (payload.profile === "minimal" && payload.phases.includes("install") && payload.status.startsWith("pass")) {
+    console.log("Search your local knowledge with npm run search -- bootstrap");
+  }
 }
 
 async function main() {

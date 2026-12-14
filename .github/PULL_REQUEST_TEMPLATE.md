@@ -10,8 +10,8 @@
 - [ ] `npm test --silent` passes.
 - [ ] Phase/report artifact added when applicable.
 - [ ] AM-CANDIDATE patterns marked when applicable.
-- [ ] `.memory/` portable snapshot is current when memory changed.
-- [ ] Raw text/JSON/transcripts/small supporting files are included when relevant; raw audio/video media is not committed.
+- [ ] Shared Markdown and schema changes pass memory validation and local index rebuild.
+- [ ] The public distribution check passes for the staged tree and outgoing commits. The checkout contains the reviewed example and shared material only.
 - [ ] No `.env*`, `.queue/`, `.logs/`, `.tools/`, tokens, secure handoffs or local-only paths committed.
 
 ## Verification

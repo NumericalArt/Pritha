@@ -32,6 +32,16 @@ test("public install docs use bootstrap as the fresh-clone entrypoint", () => {
   }
 });
 
+test("both READMEs lead to the same downloadable ZIP and working search commands", () => {
+  for (const name of ["README.md", "README.ru.md"]) {
+    const body = text(name);
+    assert.ok(body.includes("https://github.com/NumericalArt/Pritha/archive/refs/heads/main.zip"));
+    assert.match(body, /npm start\s+npm run search -- bootstrap/);
+    assert.match(body, /brief-desk-nd\/project\/README\.md/);
+  }
+  assert.equal(JSON.parse(text("package.json")).scripts.start, "node scripts/bootstrap.mjs prepare --profile minimal");
+});
+
 test("README presents the Codex-first core before optional operator surfaces", () => {
   const body = text("README.md");
   const startPosition = body.indexOf("## Start In Codex");
