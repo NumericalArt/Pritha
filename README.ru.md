@@ -6,9 +6,9 @@
 
 | Компьютер | Скачать | Как открыть |
 | --- | --- | --- |
-| Mac с чипом Apple M-серии | [Прита для Apple silicon](https://github.com/NumericalArt/Pritha/releases/download/v0.2.0/Pritha-mac-arm64.dmg) | Откройте DMG, перетащите Pritha в «Программы» и откройте приложение. |
-| Mac с процессором Intel | [Прита для Intel Mac](https://github.com/NumericalArt/Pritha/releases/download/v0.2.0/Pritha-mac-x64.dmg) | Откройте DMG, перетащите Pritha в «Программы» и откройте приложение. |
-| Windows x64 | [Прита для Windows](https://github.com/NumericalArt/Pritha/releases/download/v0.2.0/Pritha-win-x64.exe) | Откройте установщик. Прита появится в меню «Пуск». |
+| macOS 13.5+ с чипом Apple M-серии | [Прита для Apple silicon](https://github.com/NumericalArt/Pritha/releases/download/v0.2.0/Pritha-mac-arm64.dmg) | Откройте DMG, перетащите Pritha в «Программы» и откройте приложение. |
+| macOS 13.5+ с процессором Intel | [Прита для Intel Mac](https://github.com/NumericalArt/Pritha/releases/download/v0.2.0/Pritha-mac-x64.dmg) | Откройте DMG, перетащите Pritha в «Программы» и откройте приложение. |
+| Windows 10/11 x64 | [Прита для Windows](https://github.com/NumericalArt/Pritha/releases/download/v0.2.0/Pritha-win-x64.exe) | Откройте установщик. Прита появится в меню «Пуск». |
 | Ubuntu / Debian x64 | [Прита для Linux](https://github.com/NumericalArt/Pritha/releases/download/v0.2.0/Pritha-linux-x64.deb) | Откройте пакет в установщике программ, нажмите «Установить» и запустите Приту. |
 
 При первом запуске откроется **Agents**. В разделе **Knowledge** введите `bootstrap` и откройте найденный документ. Поиск работает офлайн. Для переписки с моделью откройте **OpenRouter chat** и введите свой ключ OpenRouter и идентификатор модели. Для этого чата отдельные приложения не нужны. Для агентских задач в **Task Chat** и для **Voice** действуют требования выбранного провайдера.

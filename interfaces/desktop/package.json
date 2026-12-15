@@ -41,7 +41,8 @@
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Pritha uses your microphone when you start a voice session."
       },
-      "identity": "-"
+      "identity": "-",
+      "minimumSystemVersion": "13.5.0"
     },
     "win": {
       "target": "nsis",
