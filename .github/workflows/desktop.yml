@@ -1,0 +1,75 @@
+name: Desktop installers
+
+on:
+  pull_request:
+    paths:
+      - "interfaces/desktop/**"
+      - "interfaces/control-center/**"
+      - "scripts/**"
+      - ".github/workflows/desktop.yml"
+  push:
+    branches: [main]
+    paths:
+      - "interfaces/desktop/**"
+      - "interfaces/control-center/**"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Desktop / ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: mac-arm64, ext: dmg }
+          - { os: macos-15-intel, target: mac-x64, ext: dmg }
+          - { os: windows-2025, target: win-x64, ext: exe }
+          - { os: ubuntu-24.04, target: linux-x64, ext: deb }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.24.0"
+      - run: npm --prefix interfaces/desktop ci --ignore-scripts --no-audit
+      - run: npm --prefix interfaces/control-center ci --ignore-scripts --no-audit
+      - run: npm --prefix interfaces/desktop run prepare:bundle
+      - run: npm --prefix interfaces/desktop run package
+      - name: Open the application from the Mac disk image
+        if: runner.os == 'macOS'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          volume="$RUNNER_TEMP/Pritha Volume"
+          mkdir "$volume"
+          hdiutil attach -nobrowse -readonly -mountpoint "$volume" "interfaces/desktop/out/Pritha-$TARGET.dmg"
+          trap 'hdiutil detach "$volume"' EXIT
+          node interfaces/desktop/smoke.mjs "$volume/Pritha.app/Contents/MacOS/Pritha"
+      - name: Install and open the Windows application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Resolve-Path 'interfaces/desktop/out/Pritha-win-x64.exe'
+          $installDir = Join-Path $env:RUNNER_TEMP 'PrithaInstalled'
+          $process = Start-Process $installer -ArgumentList "/S /D=$installDir" -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "Installer exited with $($process.ExitCode)" }
+          node interfaces/desktop/smoke.mjs (Join-Path $installDir 'Pritha.exe')
+      - name: Install and open the Debian package
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ./interfaces/desktop/out/Pritha-linux-x64.deb xvfb
+          xvfb-run -a node interfaces/desktop/smoke.mjs /opt/Pritha/pritha
+      - name: Keep the tested installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: Pritha-${{ matrix.target }}
+          path: interfaces/desktop/out/Pritha-${{ matrix.target }}.${{ matrix.ext }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

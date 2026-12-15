@@ -6,6 +6,21 @@
 
 **A local-first, Codex-native agent foundry and knowledge OS.**
 
+## Download the desktop app
+
+Download the installer for your computer and open **Pritha**. It starts the full Control Center in its own window and prepares your private workspace. Node.js and the interface are included. The first run works offline.
+
+| Computer | Download | Open |
+| --- | --- | --- |
+| Mac with Apple silicon (M-series) | [Pritha for Apple silicon](https://github.com/NumericalArt/Pritha/releases/download/v0.2.0/Pritha-mac-arm64.dmg) | Open the disk image, drag Pritha to Applications and open it. |
+| Mac with Intel | [Pritha for Intel Mac](https://github.com/NumericalArt/Pritha/releases/download/v0.2.0/Pritha-mac-x64.dmg) | Open the disk image, drag Pritha to Applications and open it. |
+| Windows x64 | [Pritha for Windows](https://github.com/NumericalArt/Pritha/releases/download/v0.2.0/Pritha-win-x64.exe) | Open the installer, then launch Pritha from Start. |
+| Ubuntu / Debian x64 | [Pritha for Linux](https://github.com/NumericalArt/Pritha/releases/download/v0.2.0/Pritha-linux-x64.deb) | Open the package with your software installer, click Install and launch Pritha. |
+
+In **Knowledge**, search for `bootstrap` and open a result. **Direct chat** accepts your own OpenRouter key and model ID for a text conversation without Codex or Claude. **Agents**, **Task Chat**, **Voice** and **Settings** use the existing Control Center workflows. Tool execution and live voice have their own provider and platform requirements. [Desktop guide](docs/desktop.md) · [Инструкция на русском](README.ru.md)
+
+The v0.2.0 Mac and Windows downloads do not have a publisher certificate. macOS Gatekeeper or Windows SmartScreen may stop the first launch. [Release details](https://github.com/NumericalArt/Pritha/releases/tag/v0.2.0)
+
 ## Download and search
 
 [Download Pritha (ZIP)](https://github.com/NumericalArt/Pritha/archive/refs/heads/main.zip) · [Инструкция на русском](README.ru.md) · [Setup profiles and providers](START_HERE.md)

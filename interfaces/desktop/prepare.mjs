@@ -2,7 +2,7 @@
 // .env files, child projects or developer .next/node_modules are build inputs.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,11 +25,13 @@ try {
   const archive = path.join(temp, "public.tar");
   execFileSync("git", ["archive", "--format=tar", "-o", archive, commit], { cwd: root });
   execFileSync("tar", ["-xf", archive, "-C", source]);
-  for (const name of ["server.mjs", "workspace.mjs"]) await cp(path.join(source, "interfaces/desktop", name), path.join(stage, name));
+  for (const name of ["server.mjs", "workspace.mjs", "direct-chat.mjs"]) await cp(path.join(source, "interfaces/desktop", name), path.join(stage, name));
   await rm(path.join(source, "interfaces/desktop"), { recursive: true });
   const files = {};
   async function inventory(relative = "") {
     for (const entry of await readdir(path.join(source, relative), { withFileTypes: true })) {
+      // Git's empty-directory placeholders are omitted by the native packager.
+      if (entry.name === ".gitkeep") continue;
       const file = path.posix.join(relative, entry.name);
       if (entry.isDirectory()) await inventory(file);
       else if (entry.isFile()) files[file] = createHash("sha256").update(await readFile(path.join(source, file))).digest("hex");
@@ -62,6 +64,10 @@ try {
   if (manifest.config) delete manifest.config.outputFileTracingRoot;
   await writeFile(required, JSON.stringify(manifest));
   await rm(path.join(ui, ".next/required-server-files.js"), { force: true });
+  // Next can rewrite tracked TypeScript declarations. Restore every shipped
+  // source byte from the reviewed archive after building the generated assets.
+  execFileSync("tar", ["-xf", archive, "-C", source]);
+  await rm(path.join(source, "interfaces/desktop"), { recursive: true });
   const buildId = (await readFile(path.join(ui, ".next/BUILD_ID"), "utf8")).trim();
   await writeFile(path.join(stage, "release.json"), JSON.stringify({ commit, buildId, files }) + "\n");
   const destination = path.join(desktop, "stage");

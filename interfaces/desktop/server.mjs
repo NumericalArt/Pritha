@@ -7,6 +7,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { directChat } from "./direct-chat.mjs";
+import { childProviderConfiguration, requestChildModel } from "./Pritha/scripts/lib/child-model-client.mjs";
 import { prepareWorkspace } from "./workspace.mjs";
 import { prithaRootEnvironment, resolvePrithaStateRoot, resolvePrithaAgentParent } from "./Pritha/scripts/lib/paths.mjs";
 import { resolvePrithaMemoryDatabase } from "./Pritha/scripts/lib/state-files.mjs";
@@ -44,16 +46,27 @@ const server = createServer((req, res) => {
     return;
   }
   delete req.headers["x-pritha-desktop"];
+  if (req.url === "/api/desktop/direct-chat") {
+    void directChat(req, res, origin, { configure: childProviderConfiguration, requestModel: requestChildModel });
+    return;
+  }
   handle(req, res);
 });
 server.on("upgrade", (_req, socket) => socket.destroy());
-// Binding port zero on the actual HTTP server makes a separate live instance
-// or a second app unable to claim the port between selection and startup.
-await new Promise((resolve, reject) => {
-  server.once("error", reject);
-  server.listen(0, "127.0.0.1", resolve);
-});
+// A stable origin keeps browser preferences across visits. If the saved port
+// now belongs to another program, bind a new port on our own server.
+const portFile = path.join(state, "desktop-port");
+const preferred = existsSync(portFile) ? Number(readFileSync(portFile, "utf8")) : 0;
+function listen(port) {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => { server.removeListener("error", reject); resolve(); });
+  });
+}
+try { await listen(Number.isInteger(preferred) && preferred >= 1024 && preferred <= 65535 ? preferred : 0); }
+catch (error) { if (!["EADDRINUSE", "EACCES"].includes(error.code)) throw error; await listen(0); }
 const port = server.address().port;
+writeFileSync(portFile, String(port), { mode: 0o600 });
 origin = "http://127.0.0.1:" + port;
 process.env.PRITHA_CONTROL_CENTER_PORT = String(port);
 const app = next({ dev: false, dir, hostname: "127.0.0.1", port });

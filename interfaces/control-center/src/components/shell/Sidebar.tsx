@@ -108,9 +108,9 @@ export function Sidebar({ desktop = false }: { desktop?: boolean }) {
       </div>
 
       <nav className="sidebar-nav" aria-label="Primary">
-        {desktopNavItems.filter(item => desktop || item.href !== "/knowledge").map((item) => {
+        {desktopNavItems.filter(item => desktop || (item.href !== "/knowledge" && item.href !== "/task-chat/direct")).map((item) => {
           const Icon = item.icon;
-          const active = pathname === item.href || (item.href !== "/agents" && pathname.startsWith(item.href));
+          const active = pathname === item.href || (item.href !== "/agents" && !(item.href === "/task-chat" && pathname === "/task-chat/direct") && pathname.startsWith(item.href));
           return (
             <Link href={item.href} className={`nav-item ${active ? "active" : ""}`} key={item.href}>
               <span className="nav-icon">
