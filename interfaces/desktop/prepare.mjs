@@ -2,7 +2,7 @@
 // .env files, child projects or developer .next/node_modules are build inputs.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,6 +59,21 @@ try {
   run(["node_modules/next/dist/bin/next", "build"]);
   run(["scripts/write-execution-protocol.mjs"]);
   run([npmCli, "prune", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"]);
+  // Turbopack links external packages under .next/node_modules. Windows
+  // junctions point into the temporary build and break when the app is moved.
+  const dependencies = await realpath(path.join(ui, "node_modules"));
+  const externals = path.join(ui, ".next/node_modules");
+  for (const entry of await readdir(externals, { recursive: true, withFileTypes: true })) {
+    if (!entry.isSymbolicLink()) continue;
+    const link = path.join(entry.parentPath, entry.name);
+    const target = await realpath(link);
+    const relative = path.relative(dependencies, target);
+    if (!relative || relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
+      throw new Error("Unbundled Next.js dependency: " + entry.name);
+    }
+    await unlink(link);
+    await cp(target, link, { recursive: true, dereference: true });
+  }
   for (const entry of ["cache", "dev", "diagnostics", "trace", "trace-build", "types", "turbopack"]) {
     await rm(path.join(ui, ".next", entry), { recursive: true, force: true });
   }
