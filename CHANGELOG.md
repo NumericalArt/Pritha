@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format follows Keep a Changelog, and this project uses semantic versioning for public releases.
 
+## 0.2.0 — Desktop Control Center
+
+- Added native installers with the full Control Center and bundled Node.js for Apple silicon, Intel Mac, Windows x64 and Debian/Ubuntu x64.
+- Added first-run local knowledge search and a direct text chat using the operator’s OpenRouter account. Desktop workspaces retain personal edits, history and agents across application updates.
+
 ## 2026-09-07 — Cleanup completion
 
 - Restored all 33 configured Playwright cases in an isolated instance, with no skipped tests; retained live services and private settings.

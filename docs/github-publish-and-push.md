@@ -1,6 +1,6 @@
 # Publishing Pritha to GitHub
 
-Users can download the public source ZIP or clone the default branch. The
+Users can download a desktop installer, download the source ZIP or clone the default branch. The
 installation walkthrough is in the [English README](../README.md) and
 [Russian README](../README.ru.md).
 
@@ -65,3 +65,12 @@ with only Node.js on the executable search path.
 A merge and a release are separate operations. When an operator approves a
 release, follow the version, tag, verification and release notes workflow.
 [Release checklist](release.md)
+
+For a desktop release, select a successful **Desktop installers** run on the
+exact main commit to be tagged. Its four artifacts contain the installers that
+were opened on each target OS. Download them, record a SHA-256 for each, and
+attach the installers and `SHA256SUMS.txt` to the release. Verify that the
+anonymous download links in both READMEs return those same files. The v0.2.0
+Mac packages use local ad-hoc signatures for bundle integrity. Publisher
+verification on macOS requires Developer ID signing and Apple notarization.
+[Desktop packaging](desktop.md)

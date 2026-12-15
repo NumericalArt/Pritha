@@ -3,7 +3,7 @@ id: pritha-start-here
 type: workflow
 status: active
 created: 2026-11-01
-updated: 2026-11-02
+updated: 2026-12-15
 topics: [pritha, setup, providers, distribution]
 tools: [Pritha, Node.js, Python, Codex, NeuralDeep, Claude Code, OpenRouter]
 sources:
@@ -24,6 +24,10 @@ confidence: medium
 One checkout supports Codex, NeuralDeep, Claude Code, OpenRouter and an owned
 offline Local model process. Provider selection does not move existing task
 history or change the provider/model of an existing conversation.
+
+## Open the desktop Control Center
+
+Choose the installer for your computer, open Pritha, then select **Knowledge** to search the local library. For a text conversation, choose **OpenRouter chat** and enter your OpenRouter model and key. The installer includes Node.js. [Download Pritha](README.md#download-the-desktop-app) · [Desktop guide](docs/desktop.md)
 
 ## First search
 

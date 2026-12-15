@@ -7,6 +7,8 @@ the maintained Voice interface, settings and diagnostics in one Control Center.
 It is an optional layer: Pritha's core workflow remains available directly in
 Codex without running a web server.
 
+Use the native installer to open this interface on a clean computer. [Desktop downloads](../../README.md#download-the-desktop-app)
+
 ## Routes
 
 - `/agents` - child agents overview.

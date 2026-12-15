@@ -370,6 +370,10 @@ function canonicalTailscaleServeConfigured(dnsName: string, serveStatus: string)
 }
 
 async function accessLinks(fresh = false): Promise<AccessLinkState> {
+  if (process.env.PRITHA_DESKTOP === "1") {
+    return { localhost: `http://127.0.0.1:${APP_PORT}`, lanReady: false, lanBindHost: "127.0.0.1",
+      lanReason: "This instance is available inside the Pritha desktop window.", tailscaleServeConfigured: false, tailscaleServeStatusJson: null };
+  }
   const cacheKey = `${APP_PORT}:${process.env.PRITHA_CONTROL_CENTER_TAILSCALE_HOST || "auto"}`;
   return accessLinksCache.get(cacheKey, async () => {
   const lanIp = firstLanIPv4();
@@ -401,7 +405,7 @@ async function accessLinks(fresh = false): Promise<AccessLinkState> {
 function appStatus() {
   const pkg = readJson<{ version?: string }>(path.join(process.cwd(), "package.json"));
   return {
-    version: pkg?.version ? `v${pkg.version}` : "v?",
+    version: normalizeVersion(process.env.PRITHA_DESKTOP_VERSION) || (pkg?.version ? `v${pkg.version}` : "v?"),
     startedAt: APP_STARTED_AT.toISOString(),
     uptimeSeconds: Math.max(0, Math.floor((Date.now() - APP_STARTED_AT.getTime()) / 1000)),
   };
@@ -454,24 +458,23 @@ function emptyMemoryStats(): MemoryStats {
 async function sqliteMemoryStats(root: string): Promise<MemoryStats | null> {
   const databasePath = resolvePrithaMemoryDatabase({root});
   if (!existsSync(databasePath)) return null;
-  const result = await runAsyncProbe(
-    "sqlite3",
-    [
-      "-readonly",
-      "-json",
-      databasePath,
-      `
+  const query = `
 SELECT 'documents' AS name, COUNT(*) AS count FROM documents
 UNION ALL SELECT 'chunks', COUNT(*) FROM chunks
 UNION ALL SELECT 'entities', COUNT(*) FROM entities
 UNION ALL SELECT 'relations', COUNT(*) FROM relations
-UNION ALL SELECT 'embeddings', COUNT(*) FROM embeddings;
-`,
-    ],
-    {
-      policy: "workspaceRead",
-    },
-  );
+UNION ALL SELECT 'embeddings', COUNT(*) FROM embeddings;`;
+  const desktop = process.env.PRITHA_DESKTOP === "1";
+  // Keep the bounded asynchronous probe on hosts without a sqlite3 executable.
+  const readCounts = `
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(process.argv[1], { readOnly: true });
+    try { console.log(JSON.stringify(db.prepare(process.argv[2]).all())); }
+    finally { db.close(); }
+  `;
+  const result = await runAsyncProbe(desktop ? process.execPath : "sqlite3",
+    desktop ? ["-e", readCounts, databasePath, query] : ["-readonly", "-json", databasePath, query],
+    { policy: "workspaceRead" });
   if (result.status !== 0 || !result.stdout.trim()) return null;
   try {
     const rows = JSON.parse(result.stdout) as Array<{ name?: string; count?: number }>;

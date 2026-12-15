@@ -81,7 +81,7 @@ function accessView(status: ControlCenterStatus | null): AccessView {
   };
 }
 
-export function Sidebar() {
+export function Sidebar({ desktop = false }: { desktop?: boolean }) {
   const pathname = usePathname();
   const { status } = useControlCenterStatus();
   const [accessOpen, setAccessOpen] = useState(false);
@@ -108,9 +108,9 @@ export function Sidebar() {
       </div>
 
       <nav className="sidebar-nav" aria-label="Primary">
-        {desktopNavItems.map((item) => {
+        {desktopNavItems.filter(item => desktop || (item.href !== "/knowledge" && item.href !== "/task-chat/direct")).map((item) => {
           const Icon = item.icon;
-          const active = pathname === item.href || (item.href !== "/agents" && pathname.startsWith(item.href));
+          const active = pathname === item.href || (item.href !== "/agents" && !(item.href === "/task-chat" && pathname === "/task-chat/direct") && pathname.startsWith(item.href));
           return (
             <Link href={item.href} className={`nav-item ${active ? "active" : ""}`} key={item.href}>
               <span className="nav-icon">
@@ -136,11 +136,11 @@ export function Sidebar() {
           <span>{access.mode}</span>
           <span className={`connected-pill ${access.dot}`}>{access.state}</span>
         </div>
-        <p title={access.url}>{access.url}</p>
-        <button className="secondary-button" type="button" onClick={() => setAccessOpen(true)} disabled={!access.voiceUrl}>
+        <p title={desktop ? undefined : access.url}>{desktop ? "This computer" : access.url}</p>
+        {!desktop && <button className="secondary-button" type="button" onClick={() => setAccessOpen(true)} disabled={!access.voiceUrl}>
           Voice Link
           <Link2 size={15} />
-        </button>
+        </button>}
       </div>
 
       <div className="sidebar-version">
