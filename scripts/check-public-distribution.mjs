@@ -23,7 +23,7 @@ function git(root, args, options = {}) {
   return execFileSync("git", args, { cwd: root, maxBuffer: 96 * 1024 * 1024, ...options });
 }
 
-function readSnapshot(root, commit) {
+export function readGitSnapshot(root, commit, { allContents = false } = {}) {
   const args = commit ? ["ls-tree", "-r", "-z", commit] : ["ls-files", "--stage", "-z"];
   const entries = git(root, args).toString().split("\0").filter(Boolean).map(record => {
     const tab = record.indexOf("\t");
@@ -32,7 +32,7 @@ function readSnapshot(root, commit) {
     return { file: record.slice(tab + 1), mode, oid: commit ? third : second };
   });
   const ids = [...new Set(entries.filter(({ file, mode }) => mode.startsWith("100") &&
-    (/\.(?:md|json)$/i.test(file) || file.startsWith(example))).map(entry => entry.oid))];
+    (allContents || /\.(?:md|json)$/i.test(file) || file.startsWith(example))).map(entry => entry.oid))];
   const blobs = new Map();
   if (ids.length) {
     const batch = git(root, ["cat-file", "--batch"], { input: ids.join("\n") + "\n" });
@@ -76,8 +76,7 @@ function isChildDocument(file, data, bundledMemory) {
   return CHILD_AGENT_TYPES.has(data.type);
 }
 
-export function checkPublicDistribution(root, commit) {
-  const index = readSnapshot(root, commit);
+export function auditPublicSnapshot(index) {
   const errors = new Set();
   const reviewedExample = checkExample(index, errors);
   for (const [file, { mode, bytes }] of index) {
@@ -97,6 +96,10 @@ export function checkPublicDistribution(root, commit) {
     if (file.toLowerCase().endsWith(".json") && /"schema"\s*:\s*"pritha-(?:child-outcome-lineage|instance|example-import)-v1"/.test(bytes.toString())) errors.add(file);
   }
   return { files: index.size, exampleFiles: reviewedExample.size, violations: [...errors].sort() };
+}
+
+export function checkPublicDistribution(root, commit) {
+  return auditPublicSnapshot(readGitSnapshot(root, commit));
 }
 
 function resolveCommit(root, ref) {

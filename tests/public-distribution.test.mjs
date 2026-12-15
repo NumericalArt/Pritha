@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { checkPublicDistribution } from "../scripts/check-public-distribution.mjs";
+import { auditPublicSnapshot, checkPublicDistribution, readGitSnapshot } from "../scripts/check-public-distribution.mjs";
 
 const script = fileURLToPath(new URL("../scripts/check-public-distribution.mjs", import.meta.url));
 
@@ -25,6 +25,22 @@ function fixture(t) {
   git("commit", "--quiet", "-m", "Shared baseline");
   return { root, git, write };
 }
+
+test("the full desktop snapshot preserves committed Unicode paths and binary contents", t => {
+  const { root, git, write } = fixture(t);
+  const file = "docs/справка/знания.bin";
+  const bytes = Buffer.from([0, 10, 13, 128, 255]);
+  write(file, bytes);
+  git("add", "--", file);
+  git("commit", "--quiet", "-m", "Shared binary");
+  write(file, "unpublished replacement");
+  write("untracked.md", "unpublished document");
+
+  const snapshot = readGitSnapshot(root, "HEAD", { allContents: true });
+  assert.deepEqual(snapshot.get(file).bytes, bytes);
+  assert.equal(snapshot.has("untracked.md"), false);
+  assert.deepEqual(auditPublicSnapshot(snapshot), checkPublicDistribution(root, "HEAD"));
+});
 
 test("ordinary staging keeps legacy registries, child reports and assistant worktrees out of the index", t => {
   const { root, git, write } = fixture(t);

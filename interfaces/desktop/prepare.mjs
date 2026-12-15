@@ -2,17 +2,18 @@
 // .env files, child projects or developer .next/node_modules are build inputs.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkPublicDistribution } from "../../scripts/check-public-distribution.mjs";
+import { auditPublicSnapshot, readGitSnapshot } from "../../scripts/check-public-distribution.mjs";
 import { bundleNode } from "./bundled-node.mjs";
 
 const desktop = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(desktop, "../..");
 const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-const audit = checkPublicDistribution(root, commit);
+const snapshot = readGitSnapshot(root, commit, { allContents: true });
+const audit = auditPublicSnapshot(snapshot);
 if (audit.violations.length || !audit.exampleFiles) throw new Error("Public source inventory failed: " + audit.violations.join(", "));
 const temp = await mkdtemp(path.join(os.tmpdir(), "pritha-desktop-"));
 const stage = path.join(temp, "stage");
@@ -22,24 +23,26 @@ const npmCli = process.env.npm_execpath;
 if (!npmCli) throw new Error("Run npm --prefix interfaces/desktop run prepare:bundle");
 try {
   await mkdir(source, { recursive: true });
-  const archive = path.join(temp, "public.tar");
-  execFileSync("git", ["archive", "--format=tar", "-o", archive, commit], { cwd: root });
-  execFileSync("tar", ["-xf", archive, "-C", source]);
-  for (const name of ["server.mjs", "workspace.mjs", "direct-chat.mjs"]) await cp(path.join(source, "interfaces/desktop", name), path.join(stage, name));
-  await rm(path.join(source, "interfaces/desktop"), { recursive: true });
+  // Raw Git paths and blobs preserve Unicode names on all three platforms.
+  // Windows tar may drop non-ASCII names under its system locale.
+  const sourceFiles = [...snapshot].filter(([file]) => !file.startsWith("interfaces/desktop/"));
   const files = {};
   const emptyDirectories = [];
-  async function inventory(relative = "") {
-    for (const entry of await readdir(path.join(source, relative), { withFileTypes: true })) {
-      // Git's empty-directory placeholders are omitted by the native packager.
-      if (entry.name === ".gitkeep") { emptyDirectories.push(relative); continue; }
-      const file = path.posix.join(relative, entry.name);
-      if (entry.isDirectory()) await inventory(file);
-      else if (entry.isFile()) files[file] = createHash("sha256").update(await readFile(path.join(source, file))).digest("hex");
-      else throw new Error("Unexpected file in audited source: " + file);
+  for (const [file, { bytes }] of sourceFiles) {
+    if (path.posix.basename(file) === ".gitkeep") emptyDirectories.push(path.posix.dirname(file));
+    else files[file] = createHash("sha256").update(bytes).digest("hex");
+  }
+  async function writeSources() {
+    for (const [file, { bytes, mode }] of sourceFiles) {
+      const target = path.join(source, file);
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, bytes, { mode: mode === "100755" ? 0o755 : 0o644 });
     }
   }
-  await inventory();
+  for (const name of ["server.mjs", "workspace.mjs", "direct-chat.mjs"]) {
+    await writeFile(path.join(stage, name), snapshot.get("interfaces/desktop/" + name).bytes);
+  }
+  await writeSources();
   await bundleNode(stage, temp);
   const node = path.join(stage, "bin", process.platform === "win32" ? "node.exe" : "node");
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -69,9 +72,8 @@ try {
   await writeFile(required, JSON.stringify(manifest));
   await rm(path.join(ui, ".next/required-server-files.js"), { force: true });
   // Next can rewrite tracked TypeScript declarations. Restore every shipped
-  // source byte from the reviewed archive after building the generated assets.
-  execFileSync("tar", ["-xf", archive, "-C", source]);
-  await rm(path.join(source, "interfaces/desktop"), { recursive: true });
+  // source byte from the reviewed commit after building the generated assets.
+  await writeSources();
   const buildId = (await readFile(path.join(ui, ".next/BUILD_ID"), "utf8")).trim();
   await writeFile(path.join(stage, "release.json"), JSON.stringify({ commit, buildId, files, emptyDirectories }) + "\n");
   const destination = path.join(desktop, "stage");
