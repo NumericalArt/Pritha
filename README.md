@@ -17,7 +17,7 @@ Download the installer for your computer and open **Pritha**. It starts the full
 | Windows x64 | [Pritha for Windows](https://github.com/NumericalArt/Pritha/releases/download/v0.2.0/Pritha-win-x64.exe) | Open the installer, then launch Pritha from Start. |
 | Ubuntu / Debian x64 | [Pritha for Linux](https://github.com/NumericalArt/Pritha/releases/download/v0.2.0/Pritha-linux-x64.deb) | Open the package with your software installer, click Install and launch Pritha. |
 
-In **Knowledge**, search for `bootstrap` and open a result. **Direct chat** accepts your own OpenRouter key and model ID for a text conversation without Codex or Claude. **Agents**, **Task Chat**, **Voice** and **Settings** use the existing Control Center workflows. Tool execution and live voice have their own provider and platform requirements. [Desktop guide](docs/desktop.md) · [Инструкция на русском](README.ru.md)
+In **Knowledge**, search for `bootstrap` and open a result. **OpenRouter chat** accepts your own OpenRouter key and model ID for a text conversation without Codex or Claude. **Agents**, **Task Chat**, **Voice** and **Settings** use the existing Control Center workflows. Tool execution and live voice have their own provider and platform requirements. [Desktop guide](docs/desktop.md) · [Инструкция на русском](README.ru.md)
 
 The v0.2.0 Mac and Windows downloads do not have a publisher certificate. macOS Gatekeeper or Windows SmartScreen may stop the first launch. [Release details](https://github.com/NumericalArt/Pritha/releases/tag/v0.2.0)
 

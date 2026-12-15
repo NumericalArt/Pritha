@@ -6,7 +6,7 @@ export async function directChat(req, res, origin, { configure, requestModel }) 
     res.end(JSON.stringify(data));
   };
   if (req.method !== "POST" || req.headers.origin !== origin || !/^application\/json\b/i.test(req.headers["content-type"] || "")) {
-    return send(403, { error: "Open Direct chat in Pritha to send a message." });
+    return send(403, { error: "Open OpenRouter chat in Pritha to send a message." });
   }
   const abort = new AbortController();
   res.once("close", () => abort.abort());

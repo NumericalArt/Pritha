@@ -27,7 +27,7 @@ history or change the provider/model of an existing conversation.
 
 ## Open the desktop Control Center
 
-Choose the installer for your computer, open Pritha, then select **Knowledge** to search the local library. For a text conversation, choose **Direct chat** and enter your OpenRouter model and key. The installer includes Node.js. [Download Pritha](README.md#download-the-desktop-app) · [Desktop guide](docs/desktop.md)
+Choose the installer for your computer, open Pritha, then select **Knowledge** to search the local library. For a text conversation, choose **OpenRouter chat** and enter your OpenRouter model and key. The installer includes Node.js. [Download Pritha](README.md#download-the-desktop-app) · [Desktop guide](docs/desktop.md)
 
 ## First search
 

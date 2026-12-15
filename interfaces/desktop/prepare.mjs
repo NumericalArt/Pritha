@@ -28,10 +28,11 @@ try {
   for (const name of ["server.mjs", "workspace.mjs", "direct-chat.mjs"]) await cp(path.join(source, "interfaces/desktop", name), path.join(stage, name));
   await rm(path.join(source, "interfaces/desktop"), { recursive: true });
   const files = {};
+  const emptyDirectories = [];
   async function inventory(relative = "") {
     for (const entry of await readdir(path.join(source, relative), { withFileTypes: true })) {
       // Git's empty-directory placeholders are omitted by the native packager.
-      if (entry.name === ".gitkeep") continue;
+      if (entry.name === ".gitkeep") { emptyDirectories.push(relative); continue; }
       const file = path.posix.join(relative, entry.name);
       if (entry.isDirectory()) await inventory(file);
       else if (entry.isFile()) files[file] = createHash("sha256").update(await readFile(path.join(source, file))).digest("hex");
@@ -72,7 +73,7 @@ try {
   execFileSync("tar", ["-xf", archive, "-C", source]);
   await rm(path.join(source, "interfaces/desktop"), { recursive: true });
   const buildId = (await readFile(path.join(ui, ".next/BUILD_ID"), "utf8")).trim();
-  await writeFile(path.join(stage, "release.json"), JSON.stringify({ commit, buildId, files }) + "\n");
+  await writeFile(path.join(stage, "release.json"), JSON.stringify({ commit, buildId, files, emptyDirectories }) + "\n");
   const destination = path.join(desktop, "stage");
   await rm(destination, { recursive: true, force: true });
   // temp and the checkout may be on different volumes.

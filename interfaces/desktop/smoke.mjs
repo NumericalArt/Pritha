@@ -22,7 +22,7 @@ try {
     application = await electron.launch({ executablePath: executable, args: ["--user-data-dir=" + profile],
       timeout: 90_000, env: Object.fromEntries(Object.entries(process.env).filter(([key]) =>
         /^(path|systemroot|windir|comspec|pathext|temp|tmp|tmpdir|home|userprofile|localappdata|appdata|lang|display|xauthority|xdg_runtime_dir|dbus_session_bus_address)$/i.test(key))) });
-    assert.equal(await application.evaluate(({ app }) => app.getPath("userData")), profile);
+    assert.equal(await realpath(await application.evaluate(({ app }) => app.getPath("userData"))), profile);
     const page = await application.firstWindow();
     await page.waitForURL(/\/agents(?:\?|$)/, { timeout: 240_000, waitUntil: "domcontentloaded" });
     if (visit === 1) origin = new URL(page.url()).origin;
@@ -58,7 +58,7 @@ try {
         return chunks.size;
       });
       console.log("Verified eight Control Center pages and " + checked + " packaged JavaScript chunks.");
-      await page.getByRole("navigation", { name: "Primary", exact: true }).getByText("Direct chat", { exact: true }).click();
+      await page.getByRole("navigation", { name: "Primary", exact: true }).getByText("OpenRouter chat", { exact: true }).click();
       await page.getByLabel("OpenRouter model ID").fill("invalid");
       await page.getByLabel("OpenRouter API key").fill("synthetic-value");
       await page.getByLabel("Message", { exact: true }).fill("An offline validation check.");

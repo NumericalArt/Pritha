@@ -30,6 +30,9 @@ export function prepareWorkspace(bundle, profile, release) {
   const receipt = path.join(state, "workspace-release.json");
   const previous = existsSync(receipt) ? JSON.parse(readFileSync(receipt, "utf8")) : { files: {} };
   if (previous.commit === release.commit) return { workspace, state, agents };
+  for (const dir of release.emptyDirectories || []) {
+    mkdirSync(path.dirname(localFile(workspace, dir + "/.gitkeep")), { recursive: true, mode: 0o700 });
+  }
   for (const [file, digest] of Object.entries(release.files)) {
     if (previous.files[file] === digest) continue;
     const target = localFile(workspace, file);

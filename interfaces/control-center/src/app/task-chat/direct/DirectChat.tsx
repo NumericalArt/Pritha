@@ -44,7 +44,7 @@ export function DirectChat() {
     } finally { active.current = null; setBusy(false); }
   }
   return <section className={styles.chat}>
-    <h1>Direct chat</h1>
+    <h1>OpenRouter chat</h1>
     <p>Send this conversation to a model on OpenRouter. Your API key is held for this visit. Your workspace files stay on your device.</p>
     <form onSubmit={send} className={styles.form}>
       <label>OpenRouter model ID<input required maxLength={192} placeholder="provider/model" value={model}

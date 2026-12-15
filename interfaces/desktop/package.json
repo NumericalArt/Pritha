@@ -40,7 +40,8 @@
       "icon": "stage/Pritha/docs/assets/pritha-logo.png",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Pritha uses your microphone when you start a voice session."
-      }
+      },
+      "identity": "-"
     },
     "win": {
       "target": "nsis",

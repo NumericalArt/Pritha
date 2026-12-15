@@ -33,6 +33,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: "24.24.0"
@@ -40,6 +42,9 @@ jobs:
       - run: npm --prefix interfaces/control-center ci --ignore-scripts --no-audit
       - run: npm --prefix interfaces/desktop run prepare:bundle
       - run: npm --prefix interfaces/desktop run package
+        env:
+          # Mac PR builds use the public ad-hoc identity. This job has no signing credentials.
+          CSC_FOR_PULL_REQUEST: "true"
       - name: Open the application from the Mac disk image
         if: runner.os == 'macOS'
         env:
@@ -49,6 +54,7 @@ jobs:
           mkdir "$volume"
           hdiutil attach -nobrowse -readonly -mountpoint "$volume" "interfaces/desktop/out/Pritha-$TARGET.dmg"
           trap 'hdiutil detach "$volume"' EXIT
+          codesign --verify --deep --strict "$volume/Pritha.app"
           node interfaces/desktop/smoke.mjs "$volume/Pritha.app/Contents/MacOS/Pritha"
       - name: Install and open the Windows application
         if: runner.os == 'Windows'

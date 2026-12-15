@@ -2,7 +2,7 @@
 
 [Download an installer](../README.md#download-the-desktop-app) and open Pritha. The first window opens the Agents catalog. Choose **Knowledge**, search for a word such as `bootstrap`, then open a title to read the indexed passages. This works offline with a fresh installation. The public edition includes one optional Brief Desk example. The agent directory starts empty.
 
-**Direct chat** sends the conversation you type to the OpenRouter model you choose. Paste your OpenRouter model ID and personal API key, then click **Send**. Sending a message uses your provider account. The conversation is saved on this computer. **Clear conversation** removes the saved exchange. Leaving the page clears the key from the form. Direct chat has no access to workspace files, tools or agent permissions.
+**OpenRouter chat** sends the conversation you type to the OpenRouter model you choose. Paste your OpenRouter model ID and personal API key, then click **Send**. Sending a message uses your provider account. The conversation is saved on this computer. **Clear conversation** removes the saved exchange. Leaving the page clears the key from the form. OpenRouter chat has no access to workspace files, tools or agent permissions.
 
 **Task Chat**, **Voice**, **Agents**, **Settings** and **Dev** open the same screens as the source edition. A live voice session needs compatible audio hardware and a configured voice provider. Agentic task providers retain their existing executor, authentication and sandbox requirements. Select the relevant provider in Settings to see its readiness. [Provider setup](../START_HERE.md)
 
