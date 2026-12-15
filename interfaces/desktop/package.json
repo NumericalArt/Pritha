@@ -56,7 +56,8 @@
       "category": "Utility",
       "icon": "stage/Pritha/docs/assets/pritha-logo.png",
       "maintainer": "NumericalArt <202489334+NumericalArt@users.noreply.github.com>",
-      "executableName": "pritha"
+      "executableName": "pritha",
+      "artifactName": "Pritha-linux-x64.${ext}"
     }
   }
 }

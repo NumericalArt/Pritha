@@ -2,7 +2,7 @@
 // maintainer dependency in Control Center; the end user's computer needs neither.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,7 @@ const desktop = path.dirname(fileURLToPath(import.meta.url));
 const binaries = { darwin: "mac-" + process.arch + "/Pritha.app/Contents/MacOS/Pritha",
   win32: "win-unpacked/Pritha.exe", linux: "linux-unpacked/pritha" };
 const executable = path.resolve(process.argv[2] || path.join(desktop, "out", binaries[process.platform]));
-const profile = await mkdtemp(path.join(os.tmpdir(), "Pritha Desktop QA "));
+const profile = await realpath(await mkdtemp(path.join(os.tmpdir(), "Pritha Desktop QA ")));
 let application;
 let origin;
 try {
@@ -42,7 +42,7 @@ try {
       assert.equal(threads.status, 200);
       const checked = await page.evaluate(async () => {
         const chunks = new Set();
-        for (const pathname of ["/agents", "/voice", "/settings", "/task-chat", "/codex", "/knowledge", "/dev"]) {
+        for (const pathname of ["/agents", "/voice", "/settings", "/task-chat", "/codex", "/knowledge", "/task-chat/direct", "/dev"]) {
           const response = await fetch(pathname);
           if (!response.ok) throw new Error("Page failed: " + pathname);
           const html = new DOMParser().parseFromString(await response.text(), "text/html");
@@ -57,7 +57,13 @@ try {
         }
         return chunks.size;
       });
-      console.log("Verified seven Control Center pages and " + checked + " packaged JavaScript chunks.");
+      console.log("Verified eight Control Center pages and " + checked + " packaged JavaScript chunks.");
+      await page.getByRole("navigation", { name: "Primary", exact: true }).getByText("Direct chat", { exact: true }).click();
+      await page.getByLabel("OpenRouter model ID").fill("invalid");
+      await page.getByLabel("OpenRouter API key").fill("synthetic-value");
+      await page.getByLabel("Message", { exact: true }).fill("An offline validation check.");
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      await page.getByRole("alert").filter({ hasText: "full OpenRouter model ID" }).waitFor();
       await writeFile(path.join(profile, "Workspace", "my-note.md"), "A private first-run note.");
       await page.evaluate(() => localStorage.setItem("desktop-smoke", "saved"));
     } else {
@@ -83,7 +89,7 @@ try {
   console.log("Packaged first run, offline knowledge, relaunch, private data and shutdown passed.");
 } catch (error) {
   // The smoke profile is newly allocated and contains only synthetic data.
-  try { console.error((await readFile(path.join(profile, "desktop-startup.log"), "utf8")).slice(-4000)); } catch {}
+  try { console.error((await readFile(path.join(profile, "State", "logs", "desktop-startup.log"), "utf8")).slice(-4000)); } catch {}
   throw error;
 } finally {
   if (application) await application.close().catch(() => {});

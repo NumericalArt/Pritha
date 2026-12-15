@@ -61,7 +61,10 @@ try {
   const manifest = JSON.parse(await readFile(required, "utf8"));
   manifest.appDir = ".";
   if (manifest.config?.turbopack) delete manifest.config.turbopack.root;
-  if (manifest.config) delete manifest.config.outputFileTracingRoot;
+  if (manifest.config) {
+    delete manifest.config.outputFileTracingRoot;
+    delete manifest.config.repoRoot;
+  }
   await writeFile(required, JSON.stringify(manifest));
   await rm(path.join(ui, ".next/required-server-files.js"), { force: true });
   // Next can rewrite tracked TypeScript declarations. Restore every shipped

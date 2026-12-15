@@ -63,7 +63,10 @@ async function start() {
   env.PATH = bin + path.delimiter + (process.env.PATH || "");
   env.NODE_PATH = path.join(bundle, "Pritha/interfaces/control-center/node_modules");
   env.CODEX_HOME = path.join(profile, "State", "private", "codex");
-  const log = fs.openSync(path.join(profile, "desktop-startup.log"), "w", 0o600);
+  fs.mkdirSync(env.CODEX_HOME, { recursive: true, mode: 0o700 });
+  const logDir = path.join(profile, "State", "logs");
+  fs.mkdirSync(logDir, { recursive: true, mode: 0o700 });
+  const log = fs.openSync(path.join(logDir, "desktop-startup.log"), "w", 0o600);
   try {
     backend = spawn(node, [path.join(bundle, "server.mjs"), profile], {
       env, cwd: bundle, windowsHide: true, stdio: ["ignore", log, log, "ipc"],
@@ -91,12 +94,15 @@ async function start() {
 
 function failed(error) {
   if (closing) return;
-  dialog.showErrorBox("Pritha could not open Control Center", error.message + "\n\nStartup details: " + path.join(app.getPath("userData"), "desktop-startup.log"));
+  dialog.showErrorBox("Pritha could not open Control Center", error.message + "\n\nStartup details: " + path.join(app.getPath("userData"), "State", "logs", "desktop-startup.log"));
   app.quit();
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
+  const browserData = path.join(app.getPath("userData"), "State", "browser");
+  fs.mkdirSync(browserData, { recursive: true, mode: 0o700 });
+  app.setPath("sessionData", browserData);
   app.on("second-instance", focusWindow);
   app.on("before-quit", () => { closing = true; if (backend?.connected) backend.disconnect(); });
   app.on("window-all-closed", () => app.quit());

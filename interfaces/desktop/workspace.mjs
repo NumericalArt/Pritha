@@ -27,7 +27,7 @@ export function prepareWorkspace(bundle, profile, release) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     if (!lstatSync(dir).isDirectory()) throw new Error("Expected a private desktop directory");
   }
-  const receipt = path.join(profile, "workspace-release.json");
+  const receipt = path.join(state, "workspace-release.json");
   const previous = existsSync(receipt) ? JSON.parse(readFileSync(receipt, "utf8")) : { files: {} };
   if (previous.commit === release.commit) return { workspace, state, agents };
   for (const [file, digest] of Object.entries(release.files)) {

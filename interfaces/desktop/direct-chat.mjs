@@ -18,7 +18,12 @@ export async function directChat(req, res, origin, { configure, requestModel }) 
       if (size > 256 * 1024) return send(413, { error: "The conversation is too long. Start a new chat." });
       chunks.push(chunk);
     }
-    const { model, key, messages } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    let body;
+    try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch {}
+    if (!body || !Array.isArray(body.messages) || body.messages.at(-1)?.role !== "user") {
+      return send(400, { error: "Enter a message to send." });
+    }
+    const { model, key, messages } = body;
     const configuration = configure({ childModelProvider: "openrouter", childModelId: model });
     const answer = await requestModel(configuration, { messages }, { apiKey: key, signal: abort.signal });
     return send(200, { text: answer.content[0].text });
