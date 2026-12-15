@@ -52,6 +52,9 @@ async function start() {
     ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
     { label: "File", submenu: [{ label: "Open workspace folder", click: () => shell.openPath(path.join(profile, "Workspace")) },
       { type: "separator" }, { role: "quit" }] }, { role: "editMenu" },
+    { label: "Go", submenu: [["Agents", "/agents"], ["Knowledge", "/knowledge"], ["OpenRouter chat", "/task-chat/direct"],
+      ["Task Chat", "/task-chat"], ["Voice", "/voice"], ["Settings", "/settings"]].map(([label, route]) =>
+      ({ label, click: () => { if (origin) void window.loadURL(origin + route); } })) },
     { label: "View", submenu: [{ role: "reload" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { role: "togglefullscreen" }] },
   ]));
   await window.loadFile(path.join(__dirname, "loading.html"));
@@ -61,6 +64,7 @@ async function start() {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     /^(systemroot|windir|comspec|pathext|temp|tmp|tmpdir|home|userprofile|localappdata|appdata|lang|lc_all|display|wayland_display|xdg_runtime_dir)$/i.test(key)));
   env.PATH = bin + path.delimiter + (process.env.PATH || "");
+  env.PRITHA_DESKTOP_VERSION = app.getVersion();
   env.NODE_PATH = path.join(bundle, "Pritha/interfaces/control-center/node_modules");
   env.CODEX_HOME = path.join(profile, "State", "private", "codex");
   fs.mkdirSync(env.CODEX_HOME, { recursive: true, mode: 0o700 });

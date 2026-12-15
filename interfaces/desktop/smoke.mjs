@@ -34,6 +34,9 @@ try {
     assert.equal(health.body.execution.runtimeReady, true);
     assert.equal((await api("/api/codex-chat/v1/activity")).body.data.admissionEnabled, true);
     assert.deepEqual((await api("/api/agents")).body.agents, []);
+    const status = (await api("/api/status")).body;
+    assert.ok(status.selfTest.memoryStats.documents > 0, "fresh desktop must show the built-in knowledge index");
+    assert.equal(status.app.version, "v" + await application.evaluate(({ app }) => app.getVersion()));
     if (visit === 1) {
       const runtime = await api("/api/codex-chat/v1/runtime");
       assert.equal(runtime.body.data.connectorId, "local");
