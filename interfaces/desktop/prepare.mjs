@@ -34,7 +34,10 @@ try {
   }
   async function writeSources() {
     for (const [file, { bytes, mode }] of sourceFiles) {
-      const target = path.join(source, file);
+      // The Mac disk image stores decomposed names. Sign that same spelling
+      // before creating the image so its sealed resources still verify on mount.
+      const nativeFile = process.platform === "darwin" ? file.normalize("NFD") : file;
+      const target = path.join(source, nativeFile);
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, bytes, { mode: mode === "100755" ? 0o755 : 0o644 });
     }
