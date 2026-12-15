@@ -2,7 +2,7 @@
 // maintainer dependency in Control Center; the end user's computer needs neither.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,13 +15,18 @@ const binaries = { darwin: "mac-" + process.arch + "/Pritha.app/Contents/MacOS/P
   win32: "win-unpacked/Pritha.exe", linux: "linux-unpacked/pritha" };
 const executable = path.resolve(process.argv[2] || path.join(desktop, "out", binaries[process.platform]));
 const profile = await realpath(await mkdtemp(path.join(os.tmpdir(), "Pritha Desktop QA ")));
+// The GUI and its children must run without a host Node, npm, Git or model CLI.
+const emptyPath = path.join(profile, "empty-program-path");
+await mkdir(emptyPath);
+const appEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  /^(systemroot|windir|comspec|pathext|temp|tmp|tmpdir|home|userprofile|localappdata|appdata|lang|display|xauthority|xdg_runtime_dir|dbus_session_bus_address)$/i.test(key)));
+appEnv.PATH = emptyPath;
 let application;
 let origin;
 try {
   for (const visit of [1, 2]) {
     application = await electron.launch({ executablePath: executable, args: ["--user-data-dir=" + profile],
-      timeout: 90_000, env: Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-        /^(path|systemroot|windir|comspec|pathext|temp|tmp|tmpdir|home|userprofile|localappdata|appdata|lang|display|xauthority|xdg_runtime_dir|dbus_session_bus_address)$/i.test(key))) });
+      timeout: 90_000, env: appEnv });
     assert.equal(await realpath(await application.evaluate(({ app }) => app.getPath("userData"))), profile);
     const page = await application.firstWindow();
     await page.waitForURL(/\/agents(?:\?|$)/, { timeout: 240_000, waitUntil: "domcontentloaded" });
