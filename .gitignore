@@ -80,3 +80,7 @@ interfaces/control-center/test-results/
 .memory/last-rebuild.sql
 .memory/last-self-test.json
 .memory/exports/
+
+# Native installers and their audited build inputs
+/interfaces/desktop/stage/
+/interfaces/desktop/out/

@@ -1,10 +1,11 @@
-import { Bot, Code2, MessageSquareCode, Mic, Settings } from "lucide-react";
+import { BookOpen, Bot, Code2, MessageSquareCode, Mic, Settings } from "lucide-react";
 
 export const desktopNavItems = [
   { href: "/agents", label: "Agents", icon: Bot },
   { href: "/voice", label: "Voice", icon: Mic },
   { href: "/task-chat", label: "Task Chat", icon: MessageSquareCode },
   { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/knowledge", label: "Knowledge", icon: BookOpen },
   { href: "/dev", label: "Dev (Read-only)", icon: Code2 },
 ] as const;
 

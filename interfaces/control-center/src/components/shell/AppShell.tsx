@@ -11,7 +11,7 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
     <PrithaRealtimeProvider>
       <ControlCenterStatusProvider initialStatus={initialStatus}>
         <div className="app-shell">
-          <Sidebar />
+          <Sidebar desktop={process.env.PRITHA_DESKTOP === "1"} />
           <div className="content-shell">
             <MobileShell />
             <main className="app-main">{children}</main>

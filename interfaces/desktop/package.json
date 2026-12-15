@@ -1,0 +1,41 @@
+{
+  "name": "pritha-desktop",
+  "version": "0.2.0",
+  "description": "The local Pritha Control Center",
+  "author": "NumericalArt",
+  "homepage": "https://github.com/NumericalArt/Pritha",
+  "license": "MIT",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "prepare:bundle": "node prepare.mjs",
+    "package": "electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "art.numerical.pritha",
+    "productName": "Pritha",
+    "files": ["main.cjs", "loading.html"],
+    "extraResources": [{ "from": "stage", "to": "desktop" }],
+    "directories": { "output": "out" },
+    "npmRebuild": false,
+    "asar": true,
+    "artifactName": "Pritha-${os}-${arch}.${ext}",
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.productivity",
+      "icon": "stage/Pritha/docs/assets/pritha-logo.png",
+      "extendInfo": { "NSMicrophoneUsageDescription": "Pritha uses your microphone when you start a voice session." }
+    },
+    "win": { "target": "nsis", "icon": "stage/Pritha/docs/assets/pritha-logo.png" },
+    "nsis": { "oneClick": true, "perMachine": false, "deleteAppDataOnUninstall": false },
+    "linux": {
+      "target": "deb", "category": "Utility",
+      "icon": "stage/Pritha/docs/assets/pritha-logo.png",
+      "maintainer": "NumericalArt <202489334+NumericalArt@users.noreply.github.com>"
+    }
+  }
+}

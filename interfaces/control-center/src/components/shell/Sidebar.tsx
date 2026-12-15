@@ -81,7 +81,7 @@ function accessView(status: ControlCenterStatus | null): AccessView {
   };
 }
 
-export function Sidebar() {
+export function Sidebar({ desktop = false }: { desktop?: boolean }) {
   const pathname = usePathname();
   const { status } = useControlCenterStatus();
   const [accessOpen, setAccessOpen] = useState(false);
@@ -108,7 +108,7 @@ export function Sidebar() {
       </div>
 
       <nav className="sidebar-nav" aria-label="Primary">
-        {desktopNavItems.map((item) => {
+        {desktopNavItems.filter(item => desktop || item.href !== "/knowledge").map((item) => {
           const Icon = item.icon;
           const active = pathname === item.href || (item.href !== "/agents" && pathname.startsWith(item.href));
           return (
