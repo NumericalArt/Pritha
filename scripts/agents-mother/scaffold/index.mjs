@@ -19,6 +19,7 @@ import { writeLifecycleReport } from "../lifecycle-report.mjs";
 import { latestOutcomeSpecForContract, verifyOutcomeApproval, outcomeSpecFile } from "../outcome-spec.mjs";
 import { preparedTrialInputFiles } from "../prepared-trial-inputs.mjs";
 import { assertScaffoldCapability, scaffoldCapability } from "./capabilities.mjs";
+import { withFamilyMemory } from './family-memory.mjs';
 import { withChildTests } from "./tests.mjs";
 import { selectedScaffoldModules } from "./modules.mjs";
 import { headlessCliFiles } from "./headless-cli.mjs";
@@ -1212,7 +1213,7 @@ LOG_LEVEL=info
   });
   files.push({ path: "logs/.gitkeep", content: "" });
   const capability = scaffoldCapability(data);
-  const finish=list=>withChildTests(withChildProvider(list,data),capability);
+  const finish=list=>withChildTests(withFamilyMemory(withChildProvider(list,data),data),capability);
   if (capability.adapter === "headless-cli-v1") return finish(headlessCliFiles(files, data, capability, selected));
   if (capability.adapter === "api-process-v1") return finish(apiProcessFiles(files, data, capability, selected));
   if (capability.adapter === "hybrid-editor-process-v1") return finish(hybridProcessFiles(files, data, capability));

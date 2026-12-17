@@ -16,6 +16,7 @@ import {
   runDeliveryLoop,
 } from "../scripts/agents-mother/delivery-loop.mjs";
 import { TRIAL_PLAN_SCHEMA } from "../scripts/agents-mother/outcome-spec.mjs";
+import { goalContinuationFixture } from "./fixtures/codex-goal-continuation.mjs";
 
 function git(cwd, args) {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -554,6 +555,39 @@ test("unknown charged attempt blocks and resumes by recovering its receipt witho
   await runDeliveryLoop(request);
   assert.equal(readDeliveryLedger(runRoot).budget.tokens_used, 211);
   assert.equal(executions, 1);
+});
+
+test("delivery resume recovers an empty interrupted Goal continuation and verifies the existing worktree", async t => {
+  const project = repository();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "pritha-loop-empty-tail-"));
+  const runId = "run-empty-tail";
+  const runRoot = path.join(stateRoot, "builds", "fixture-agent", runId);
+  let native;
+  const firstBuild = {
+    name: "codex-app-server-build",
+    async probe() { return { backend: this.name, available: true, capabilities: { goal: true } }; },
+    async execute({ worktree, onCheckpoint }) {
+      native = goalContinuationFixture(t, { worktree, runId });
+      const lost = { ...native.saved, status: "dispatching", turn_status: "unknown", turn_id: null,
+        thread_cleanup: "pending", usage_status: "unknown", usage_source: "not-started", tokens_used: null };
+      await onCheckpoint(lost);
+      writeFileSync(path.join(worktree, "implementation.txt"), "ready\n");
+      throw new ExecutionBackendError("goal_usage_unavailable", "Lost dispatch acknowledgement", { executorResult: lost });
+    },
+  };
+  const request = { plan: plan(), projectPath: project, runRoot, runId, trialBackend: "local", reportDir: false };
+  const blocked = await runDeliveryLoop({ ...request, buildExecutor: firstBuild });
+  assert.equal(blocked.state.blockers[0].code, "goal_usage_unavailable");
+  assert.equal(blocked.state.budget.tokens_used, 0);
+  const result = await resumeDelivery(runId, { root: project, stateRoot, allowDraft: true, answer: "retry-accounting",
+    buildExecutor: native.executor, trialBackend: "local", reportDir: false });
+  assert.equal(result.state.status, "verified");
+  assert.equal(result.state.iteration, 1);
+  assert.equal(result.state.budget.unaccounted_attempts.length, 0);
+  assert.deepEqual(result.state.budget.accounted_turns.map(t => [t.turn_id, t.tokens_used]), [[native.primary.id, 70]]);
+  const again = await runDeliveryLoop({ ...request, buildExecutor: native.executor });
+  assert.equal(again.state.budget.tokens_used, 70);
+  assert.deepEqual(native.calls, ["initialize", "thread/read"]);
 });
 
 test("failed receipt recovery keeps unknown usage blocked without another build", async () => {

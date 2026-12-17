@@ -2,11 +2,12 @@
 import { slug } from "../lib/slug.mjs";
 import { parseBoundedJson } from '../lib/bounded-json.mjs';
 import { redactSensitiveText } from '../lib/redaction.mjs';
+import { familySelection } from '../family-memory/policy.mjs';
 
 export const INTERVIEW_BRIEF_SCHEMA_VERSION = 1;
 export const INTERVIEW_PRESETS = new Set(["generic", "local-feed", "llm-app"]);
 const technicalKeys = ["preset", "sourceFormat", "runtimeFamily", "serviceMode", "primaryInterface", "secondaryInterfaces", "cliEntrypoint", "childModelProvider", "childModelId", "runtimePlacementProfile", "repositoryResearchPolicy", "repositoryAdoptionMode", "repositoryResearchWaiverReason", "repositoryResearchTopics", "targetFolder", "port", "portVariable"];
-const designKeys = ["memoryModel", "storedData", "inputDataTypes", "sensitiveData", "riskNotes"];
+const designKeys = ["memoryModel", "storedData", "inputDataTypes", "sensitiveData", "riskNotes", "familyMemoryMode", "familyDictionary", "familyRole"];
 export const INTERVIEW_BRIEF_TEXT_FIELDS = Object.freeze({technical: Object.freeze(technicalKeys), design: Object.freeze(designKeys)});
 const clean = (value) => typeof value === "string" ? value.trim().replace(/\r\n?/g, "\n") : "";
 const items = (value) => Array.isArray(value) ? value.map(clean).filter(Boolean) : clean(value).split(/\n|;/).map((item) => item.replace(/^\s*(?:[-*]|\d+\.)\s+/, "").trim()).filter(Boolean);
@@ -57,6 +58,8 @@ export function validateInterviewBrief(value, { requireComplete = false } = {}) 
   let brief;
   try { brief = normalizeInterviewBrief(value); } catch (error) { return [error.message]; }
   const issues = [];
+  try { familySelection(brief.design.familyMemoryMode, brief.design.familyDictionary, brief.design.familyRole); }
+  catch { issues.push('Choose familyMemoryMode off, or create/reuse with a dictionary slug and role.'); }
   if (brief.identity.slug && !/^[a-z0-9][a-z0-9-]{0,95}$/.test(brief.identity.slug)) issues.push("Interview brief slug must be a bounded lowercase slug");
   if (brief.technical.preset && !INTERVIEW_PRESETS.has(brief.technical.preset)) issues.push("Interview brief preset must be generic, local-feed, or llm-app");
   if (brief.technical.sourceFormat && !["json", "rss", "atom", "mixed"].includes(brief.technical.sourceFormat)) issues.push("Interview brief sourceFormat must be json, rss, atom, or mixed");
@@ -174,6 +177,7 @@ export function interviewBriefOptions(value) {
     "repository-waiver": brief.technical.repositoryResearchWaiverReason, "repository-topics": brief.technical.repositoryResearchTopics,
     "target-folder": brief.technical.targetFolder, port:brief.technical.port, "port-variable":brief.technical.portVariable,
     memory: brief.design.memoryModel, stored: brief.design.storedData, inputs: brief.design.inputDataTypes,
+    'family-memory': brief.design.familyMemoryMode, 'family-dictionary': brief.design.familyDictionary, 'family-role': brief.design.familyRole,
     sensitive: brief.design.sensitiveData, risks: brief.design.riskNotes,
   };
   // A brief cannot inject Markdown fields, approval events or credentials into

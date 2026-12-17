@@ -8,14 +8,16 @@
 
 | Компьютер | Скачать | Как открыть |
 | --- | --- | --- |
-| macOS 13.5+ с чипом Apple M-серии | [Прита для Apple silicon](https://github.com/NumericalArt/Pritha/releases/download/v0.3.0/Pritha-mac-arm64.dmg) | Откройте DMG, перетащите Pritha в «Программы» и откройте приложение. |
-| macOS 13.5+ с процессором Intel | [Прита для Intel Mac](https://github.com/NumericalArt/Pritha/releases/download/v0.3.0/Pritha-mac-x64.dmg) | Откройте DMG, перетащите Pritha в «Программы» и откройте приложение. |
-| Windows 10/11 x64 | [Прита для Windows](https://github.com/NumericalArt/Pritha/releases/download/v0.3.0/Pritha-win-x64.exe) | Откройте установщик. Прита появится в меню «Пуск». |
-| Ubuntu / Debian x64 | [Прита для Linux](https://github.com/NumericalArt/Pritha/releases/download/v0.3.0/Pritha-linux-x64.deb) | Откройте пакет в установщике программ, нажмите «Установить» и запустите Приту. |
+| macOS 13.5+ с чипом Apple M-серии | [Прита для Apple silicon](https://github.com/NumericalArt/Pritha/releases/latest/download/Pritha-mac-arm64.dmg) | Откройте DMG, перетащите Pritha в «Программы» и откройте приложение. |
+| macOS 13.5+ с процессором Intel | [Прита для Intel Mac](https://github.com/NumericalArt/Pritha/releases/latest/download/Pritha-mac-x64.dmg) | Откройте DMG, перетащите Pritha в «Программы» и откройте приложение. |
+| Windows 10/11 x64 | [Прита для Windows](https://github.com/NumericalArt/Pritha/releases/latest/download/Pritha-win-x64.exe) | Откройте установщик. Прита появится в меню «Пуск». |
+| Ubuntu / Debian x64 | [Прита для Linux](https://github.com/NumericalArt/Pritha/releases/latest/download/Pritha-linux-x64.deb) | Откройте пакет в установщике программ, нажмите «Установить» и запустите Приту. |
 
 При первом запуске **Connect & chat** открывает офлайн-справочник на английском. Спросите, как выбрать бесплатную модель OpenRouter или подключить существующий ключ OpenAI, Anthropic или NeuralDeep. Для установленного Codex также доступен вход через браузер. Когда понадобятся файлы или инструменты, нажмите **Continue in Task Chat**, проверьте черновик, выберите готового провайдера задач и отправьте сообщение. **Knowledge** тоже работает офлайн. Попробуйте поиск `bootstrap`.
 
-У версии v0.3.0 для Mac и Windows пока нет сертификата издателя. При первом открытии Gatekeeper или SmartScreen может остановить запуск. [Страница выпуска](https://github.com/NumericalArt/Pritha/releases/tag/v0.3.0)
+Начиная с v0.3.0 Прита сама показывает новые стабильные релизы в Control Center. Нажмите **Review update**, чтобы прочитать изменения и скачать установщик, или **Remind me tomorrow**, чтобы вернуться через сутки. Для ручной проверки откройте **Settings → General → Pritha updates**. Если у вас v0.2.1 или старше, один раз скачайте новый установщик из таблицы выше.
+
+У сборок для Mac и Windows пока нет сертификата издателя. При первом открытии Gatekeeper или SmartScreen может остановить запуск. [Страница выпуска](https://github.com/NumericalArt/Pritha/releases/latest)
 
 ## Скачать исходники и запустить из терминала
 

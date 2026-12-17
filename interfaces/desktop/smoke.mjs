@@ -8,6 +8,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { issueFamilyConnection, reviewFamilyGrant, revokeFamilyConnection } from "../../scripts/family-memory/access.mjs";
+
 const require = createRequire(new URL("../control-center/package.json", import.meta.url));
 const { _electron: electron } = require("playwright");
 const desktop = path.dirname(fileURLToPath(import.meta.url));
@@ -18,9 +20,50 @@ const profile = await realpath(await mkdtemp(path.join(os.tmpdir(), "Pritha Desk
 // The GUI and its children must run without a host Node, npm, Git or model CLI.
 const emptyPath = path.join(profile, "empty-program-path");
 await mkdir(emptyPath);
+// A future release in the disposable profile exercises the real release API and
+// persistent reminder offline. No executable is downloaded during this smoke.
+const releaseCache = path.join(profile, "State", "private", "pritha-updates");
+await mkdir(releaseCache, { recursive: true });
+const releaseTag = "v99.1.0";
+const releaseAsset = { darwin: "Pritha-mac-" + process.arch + ".dmg", linux: "Pritha-linux-x64.deb", win32: "Pritha-win-x64.exe" }[process.platform];
+await writeFile(path.join(releaseCache, "check.json"), JSON.stringify({ checkedAt: Date.now(), failed: false,
+  release: { tag: releaseTag, notes: "Updated offline search.", assets: [releaseAsset] } }));
 const appEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   /^(systemroot|windir|comspec|pathext|temp|tmp|tmpdir|home|userprofile|localappdata|appdata|lang|display|xauthority|xdg_runtime_dir|dbus_session_bus_address)$/i.test(key)));
 appEnv.PATH = emptyPath;
+// A managed child connects outside Electron. Exercise the installed HTTP boundary
+// with an approved synthetic Contract, then revoke its connection before closing.
+async function checkChildDictionary(origin) {
+  const ctx = { root: path.join(profile, "Workspace"), stateRoot: path.join(profile, "State"), agentParent: path.join(profile, "Agents") };
+  const id = "desktop-dictionary-fixture";
+  const project = path.join(ctx.agentParent, id);
+  const contracts = path.join(ctx.stateRoot, "agents", "contracts");
+  const file = path.join(contracts, id + ".md");
+  await mkdir(project);
+  await mkdir(contracts, { recursive: true });
+  await writeFile(path.join(project, "AGENTS.md"), "# Disposable agent\n");
+  await writeFile(file, ["---", "id: desktop-dictionary-contract", "type: agent-contract", "agent_id: " + id,
+    "status: accepted", "---", "- Agent name: " + id, "- Target folder: " + project, "",
+    "## Shared family memory", "", "- Dictionary decision: create", "- Dictionary name: desktop-metrics", "- Dictionary role: curator", ""].join("\n"));
+  try {
+    const review = reviewFamilyGrant(ctx, id);
+    reviewFamilyGrant(ctx, id, review.contractHash);
+    const connection = issueFamilyConnection(ctx, id, project, Number(new URL(origin).port));
+    const headers = { authorization: "Bearer " + connection.PRITHA_FAMILY_MEMORY_TOKEN, "content-type": "application/json" };
+    const search = () => fetch(connection.PRITHA_FAMILY_MEMORY_URL, {
+      method: "POST", headers, body: JSON.stringify({ action: "search", query: "accounts" }),
+    });
+    const connected = await search();
+    assert.equal(connected.status, 200);
+    assert.deepEqual(await connected.json(), { matches: [] });
+    assert.equal((await fetch(origin + "/api/status", { headers })).status, 403);
+    revokeFamilyConnection(ctx, id, true);
+    assert.equal((await search()).status, 403);
+  } finally {
+    await rm(file, { force: true });
+    await rm(project, { recursive: true, force: true });
+  }
+}
 let application;
 let origin;
 try {
@@ -43,6 +86,26 @@ try {
     assert.equal(status.pritha.status, "ready", "an empty agent catalog permits a ready desktop");
     assert.ok(status.selfTest.memoryStats.documents > 0, "fresh desktop must show the built-in knowledge index");
     assert.equal(status.app.version, "v" + await application.evaluate(({ app }) => app.getVersion()));
+    const notice = page.getByRole("region", { name: "Pritha update available" });
+    const updates = await api("/api/pritha-release");
+    assert.equal(updates.body.release.tag, releaseTag);
+    if (visit === 1) {
+      await notice.getByRole("button", { name: "Review update" }).click();
+      const details = page.getByRole("dialog", { name: "Pritha " + releaseTag });
+      await details.getByText("Updated offline search.").waitFor();
+      assert.equal(await details.getByRole("link", { name: /Download for/ }).getAttribute("href"),
+        "https://github.com/NumericalArt/Pritha/releases/download/" + releaseTag + "/" + releaseAsset);
+      await details.getByRole("button", { name: "Remind me tomorrow" }).click();
+      await notice.waitFor({ state: "hidden" });
+      assert.ok((await api("/api/pritha-release")).body.snoozedUntil > Date.now());
+    } else {
+      assert.ok(updates.body.snoozedUntil > Date.now());
+      assert.equal(await notice.count(), 0);
+      await page.getByRole("navigation", { name: "Primary", exact: true }).getByText("Settings", { exact: true }).click();
+      const settings = page.getByRole("region", { name: "Pritha updates" });
+      await settings.getByRole("button", { name: "View release" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Close release details" }).click();
+    }
     if (visit === 1) {
       const runtime = await api("/api/codex-chat/v1/runtime");
       assert.equal(runtime.body.data.connectorId, "local");
@@ -227,6 +290,7 @@ try {
     await first.waitFor();
     await first.click();
     await page.getByRole("link", { name: "Back to results" }).waitFor();
+    if (visit === 2) await checkChildDictionary(origin);
     assert.deepEqual(await readdir(path.join(profile, "Agents")), []);
     await application.close(); application = null;
     let stopped = false;

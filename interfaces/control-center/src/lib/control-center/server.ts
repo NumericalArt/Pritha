@@ -1,4 +1,6 @@
 import { resolvePrithaMemoryDatabase } from "../pritha-paths";
+import { approvedFamilyContract, hasFamilyGrant, issueFamilyConnection, revokeFamilyConnection } from "../../../../../scripts/family-memory/access.mjs";
+import { installedPrithaVersion } from "./version";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -403,9 +405,8 @@ async function accessLinks(fresh = false): Promise<AccessLinkState> {
 }
 
 function appStatus() {
-  const pkg = readJson<{ version?: string }>(path.join(process.cwd(), "package.json"));
   return {
-    version: normalizeVersion(process.env.PRITHA_DESKTOP_VERSION) || (pkg?.version ? `v${pkg.version}` : "v?"),
+    version: installedPrithaVersion(),
     startedAt: APP_STARTED_AT.toISOString(),
     uptimeSeconds: Math.max(0, Math.floor((Date.now() - APP_STARTED_AT.getTime()) / 1000)),
   };
@@ -2484,6 +2485,12 @@ export function controlCenterStatusForClient(status: ControlCenterStatus): Contr
 function selectAgent(agents: ControlCenterAgent[], id: string) {
   const exact = agents.find((agent) => agent.id === id);
   if (exact) return exact;
+  // Factory results, reports and contracts name an agent by its authored ID,
+  // while the catalog route uses the instance-scoped API ID. Resolve the
+  // authored ID only when exactly one agent without an identity conflict owns it.
+  const authored = agents.filter((agent) => agent.identity?.agentId === id && agent.identity.status !== "conflict");
+  if (authored.length === 1) return authored[0];
+  if (authored.length > 1) return null;
   const legacy = agents.filter((agent) => agent.identity?.routeAliases.includes(id));
   return legacy.length === 1 ? legacy[0] : null;
 }
@@ -3130,14 +3137,21 @@ async function executeStructuredAgentCommand(params: {
   cwd: string;
   env: Record<string, string>;
   timeoutMs: number;
+  restrictedEnvironment?: boolean;
 }) {
   const argv = params.command.argv || [];
+  const inheritHost = !params.restrictedEnvironment && params.manifest?.agent_kind !== "tool-server";
+  const environment = { ...(inheritHost ? process.env : {}), ...params.env };
+  if (!params.restrictedEnvironment) {
+    delete environment.PRITHA_FAMILY_MEMORY_URL;
+    delete environment.PRITHA_FAMILY_MEMORY_TOKEN;
+  }
   const successExitCodes = Array.isArray(params.command.success_exit_codes) ? params.command.success_exit_codes : [0];
   if (params.command.background && params.action === "start") {
     const child = spawn(argv[0], argv.slice(1), {
       cwd: params.cwd,
       // Next augments ProcessEnv with NODE_ENV; a restricted child environment need not inherit it.
-      env: (params.manifest?.agent_kind === "tool-server" ? params.env : { ...process.env, ...params.env }) as NodeJS.ProcessEnv,
+      env: environment as NodeJS.ProcessEnv,
       detached: true,
       stdio: "ignore",
       shell: false,
@@ -3184,7 +3198,7 @@ async function executeStructuredAgentCommand(params: {
 
   const result = spawnSync(argv[0], argv.slice(1), {
     cwd: params.cwd,
-    env: (params.manifest?.agent_kind === "tool-server" ? params.env : { ...process.env, ...params.env }) as NodeJS.ProcessEnv,
+    env: environment as NodeJS.ProcessEnv,
     encoding: "utf8",
     timeout: params.timeoutMs,
     shell: false,
@@ -3284,19 +3298,41 @@ export async function runAgentRuntimeAction(
     return result;
   }
 
+  const context = { root: status.root, stateRoot: resolvePrithaStateRoot(status.root) };
+  const familyId = agent.identity?.agentId;
+  const usesDictionary = Boolean(familyId && ((action === "stop" && hasFamilyGrant(context, familyId)) || approvedFamilyContract(context, familyId)));
+  let connection: Record<string, string> = {};
   let execution: Awaited<ReturnType<typeof executeStructuredAgentCommand>>;
   try {
+    let environment = validation.env;
+    if (usesDictionary && familyId) {
+      if (action === "stop") revokeFamilyConnection(context, familyId);
+      else connection = issueFamilyConnection(context, familyId, folder.absolutePath, APP_PORT);
+      const base = manifest?.agent_kind === "tool-server" ? validation.env : {
+        ...Object.fromEntries(["PATH", "HOME", "LANG", "TMPDIR", "SystemRoot", "USERPROFILE", "TEMP"].filter(key => process.env[key]).map(key => [key, process.env[key]!])),
+        ...Object.fromEntries(Object.entries(validation.env).filter(([key]) => key.endsWith("_PORT"))),
+      };
+      environment = { ...base, ...connection };
+    }
     execution = await executeStructuredAgentCommand({
-      action,
-      manifest,
-      command: validation.command,
-      cwd: validation.cwd,
-      env: validation.env,
-      timeoutMs: validation.timeoutMs,
+      action, manifest, command: validation.command, cwd: validation.cwd,
+      env: environment, timeoutMs: validation.timeoutMs, restrictedEnvironment: usesDictionary,
     });
+    if (execution.status === "failed" && familyId && connection.PRITHA_FAMILY_MEMORY_TOKEN) {
+      revokeFamilyConnection(context, familyId, false, connection.PRITHA_FAMILY_MEMORY_TOKEN);
+    }
+  } catch (error) {
+    if (familyId && connection.PRITHA_FAMILY_MEMORY_TOKEN) revokeFamilyConnection(context, familyId, false, connection.PRITHA_FAMILY_MEMORY_TOKEN);
+    const code = (error as {code?: string})?.code;
+    if ((code === "family_grant_required" || code === "family_connection_limit") && familyId) {
+      const result = blockedOperatorActionResult({ status, agent, action, plan, generatedAt,
+        errors: [code === "family_connection_limit" ? "Stop the agent to clear its previous dictionary connections, then Start it again."
+          : "Review the shared dictionary grant for this Contract with node scripts/pritha.mjs family-memory grant --agent " + familyId] });
+      appendManualCheckAudit(status, result);
+      return result;
+    }
+    throw error;
   } finally {
-    // The UI refreshes immediately after an action, before the normal cache TTL.
-    // A failed command may also have changed the service's actual state.
     statusReadCache.invalidate(controlCenterStatusCacheKey(status.root));
   }
   const checks = plan.checks;

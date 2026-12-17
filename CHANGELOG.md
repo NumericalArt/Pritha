@@ -4,12 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format follows Keep a Changelog, and this project uses semantic versioning for public releases.
 
-## 0.3.0 — Offline setup and conversation handoff
+## 0.3.0 — Desktop updates, chat setup and agent dictionaries
 
+- See new stable GitHub releases inside Control Center and read the changes before downloading. Desktop offers the matching installer and the source edition offers the tagged ZIP.
+- Postpone a version for 24 hours or check again from Settings. Downloads start only when requested. Existing agent projects have a separate lifecycle.
 - On a fresh installation, the built-in setup guide answers questions in English before a provider key or internet connection is available.
 - Connect an existing OpenAI or Anthropic API key, or follow the guide to create a personal OpenRouter key. **Only free models** filters the OpenRouter catalog to specific `:free` models.
 - Choose **Continue in Task Chat** when a conversation needs files or tools. Review the conversation and your next message in an editable draft, choose a task provider and workspace, then send. Existing drafts and the original conversation stay available.
 - The desktop interface and Windows installer use English. Direct chat requests English replies by default, and the handoff preserves the original language of your messages.
+- Give selected child agents a shared metric dictionary. Review each connection and choose whether the agent can read or also publish definitions.
+- Recover a completed Codex build after an empty, interrupted automatic Goal turn when its archive and measured usage agree.
+- Compare saved document-grounded answers against the same evidence and review which questions each version gained or lost.
 
 ## 0.2.1 — First desktop conversation
 

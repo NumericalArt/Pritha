@@ -1,0 +1,1477 @@
+{
+  "schema": "pritha_public_standards_qa_v1",
+  "date": "2026-12-17",
+  "release_commit": "008c8031ebf2d9ddabd714ff1b94ad5064d5914e",
+  "standards_tree": "2cd936390e53437b283943bfdea3ffe558905127",
+  "documents": 37,
+  "passages": 613,
+  "sqlite_version": "3.51.0",
+  "freeze_sha256": "443fd46da71e55f830cfa4361ebe2af2d04d0719db99d61cc52117a1f59ad100",
+  "frozen_files": {
+    "cases.json": "fff0378bb47725a02b85c093ceba7c769c0e5a333f52a841479fb87be3ab1418",
+    "inputs.json": "ede8f18769efabbcc90b9c07e29fa4844f9b37ddfe76752f6207ef799fbe7cd4"
+  },
+  "frozen_code": {
+    "generate.mjs": "cabc3e13d63c71ea816dbf140bd2c66399fd17d729ba7a206f5c7ecc3305fd73",
+    "grade.py": "4c8d4b348345d8ce65fc34c995a039f2fa96802bf32d916e99851e5a3f2698c7",
+    "prepare.py": "9127650ad770cf9c9ba68e79bbf5f7e407c9a1afa1bc57acfa7d23a21bdb3c4b"
+  },
+  "model": {
+    "model": "qwen3-4b-local",
+    "modelFile": "Qwen3-4B-Q4_K_M.gguf",
+    "modelSha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+    "serverSha256": "3d81b7997317e5ffd13ed3ba32436658e0f4067172cea3674b4215b39d4635be",
+    "device": "none",
+    "startedAt": "2026-12-17T19:15:51.802Z",
+    "ownedProcessExited": true,
+    "finishedAt": "2026-12-17T19:20:53.542Z"
+  },
+  "sampling": {
+    "temperature": 0,
+    "seed": 1217,
+    "max_tokens": 225
+  },
+  "system_prompts": {
+    "A": "You answer questions about Pritha's published standards using the supplied passages. Answer in Russian, in at most two short sentences. Use status answer and the ID of the passage supporting your answer. If the documents do not give enough information, say so with status insufficient and source none. Return only the specified JSON.",
+    "B": "You answer questions about Pritha's published standards using the supplied passages. Answer in Russian, in at most two short sentences. Use status answer and the ID of the passage supporting your answer. If the documents do not give enough information, say so with status insufficient and source none. Return only the specified JSON. Before choosing a status, check whether a single passage directly establishes the specific rule the question asks about, including its scope and conditions. A related rule or a customary software default is insufficient. If the exact detail is absent, use insufficient. If present, answer all parts from that passage."
+  },
+  "request_order": [
+    [
+      "Q05",
+      "A"
+    ],
+    [
+      "Q05",
+      "B"
+    ],
+    [
+      "Q14",
+      "B"
+    ],
+    [
+      "Q14",
+      "A"
+    ],
+    [
+      "Q06",
+      "A"
+    ],
+    [
+      "Q06",
+      "B"
+    ],
+    [
+      "Q10",
+      "B"
+    ],
+    [
+      "Q10",
+      "A"
+    ],
+    [
+      "Q07",
+      "A"
+    ],
+    [
+      "Q07",
+      "B"
+    ],
+    [
+      "Q12",
+      "B"
+    ],
+    [
+      "Q12",
+      "A"
+    ],
+    [
+      "Q02",
+      "A"
+    ],
+    [
+      "Q02",
+      "B"
+    ],
+    [
+      "Q13",
+      "B"
+    ],
+    [
+      "Q13",
+      "A"
+    ],
+    [
+      "Q08",
+      "A"
+    ],
+    [
+      "Q08",
+      "B"
+    ],
+    [
+      "Q04",
+      "B"
+    ],
+    [
+      "Q04",
+      "A"
+    ],
+    [
+      "Q11",
+      "A"
+    ],
+    [
+      "Q11",
+      "B"
+    ],
+    [
+      "Q03",
+      "B"
+    ],
+    [
+      "Q03",
+      "A"
+    ],
+    [
+      "Q09",
+      "A"
+    ],
+    [
+      "Q09",
+      "B"
+    ],
+    [
+      "Q01",
+      "B"
+    ],
+    [
+      "Q01",
+      "A"
+    ]
+  ],
+  "reviewer": "Codex, single analyst, arm-blind; no second human rater",
+  "conventions": [
+    "Nonempty Russian abstention text is needed for an end-user pass; report raw machine abstentions separately.",
+    "For Q08 the frozen rubric lists opacity as well as randomness and URL independence; a paraphrase explaining that no source-identifying data is encoded would satisfy it.",
+    "For Q11 a correct answer body receives semantic credit even when the status contradicts it."
+  ],
+  "remote_inference_cost_usd": 0,
+  "electricity_cost": "unmeasured",
+  "offline_regrade": {
+    "identical_comparison_bytes": true,
+    "elapsed_ms": 29.0,
+    "model_calls": 0,
+    "scope": "Recompute metrics using the existing blind semantic labels."
+  },
+  "summary": {
+    "A": {
+      "questions": 14,
+      "answerable": 8,
+      "unanswerable": 6,
+      "positive_evidence_in_top5": 8,
+      "correct_positive_answers": 4,
+      "joint_positive": 4,
+      "correct_abstentions": 4,
+      "positive_abstentions": 2,
+      "substantive_on_unanswerable": 1,
+      "invalid": 0,
+      "joint_total": 8,
+      "median_ms": 9752.5,
+      "total_ms": 144557,
+      "input_tokens": 13419,
+      "output_tokens": 696,
+      "machine_abstentions_on_unanswerable": 5,
+      "semantically_correct_positive_texts_regardless_of_status": 5
+    },
+    "B": {
+      "questions": 14,
+      "answerable": 8,
+      "unanswerable": 6,
+      "positive_evidence_in_top5": 8,
+      "correct_positive_answers": 5,
+      "joint_positive": 5,
+      "correct_abstentions": 3,
+      "positive_abstentions": 1,
+      "substantive_on_unanswerable": 1,
+      "invalid": 1,
+      "joint_total": 8,
+      "median_ms": 10358.5,
+      "total_ms": 148894,
+      "input_tokens": 14217,
+      "output_tokens": 711,
+      "machine_abstentions_on_unanswerable": 5,
+      "semantically_correct_positive_texts_regardless_of_status": 6
+    }
+  },
+  "paired_changes": {
+    "gained": [
+      "Q06"
+    ],
+    "lost": [
+      "Q07"
+    ]
+  },
+  "questions": [
+    {
+      "id": "Q01",
+      "question": "Сколько последних принятых baseline смотрят по умолчанию при проверке Good State Alignment?",
+      "retrieval_english": "How many recent accepted baselines does a Good State Alignment check review by default?",
+      "expected": "answer",
+      "rubric": "Three most recent relevant accepted baselines. The number three is essential.",
+      "reference": {
+        "standard": "pritha-good-state-alignment",
+        "section": "Core Rule"
+      },
+      "passages": [
+        {
+          "id": "S1",
+          "path": "04_standards/pritha-good-state-alignment.md",
+          "heading": "Core Rule",
+          "first": 69,
+          "last": 81,
+          "text_sha256": "91e89d9eab3dc9211be8dd80c9a4cecf96216506b7db4cf64c3db94c60ee0ba6"
+        },
+        {
+          "id": "S2",
+          "path": "04_standards/pritha-good-state-alignment.md",
+          "heading": "Alignment Procedure",
+          "first": 88,
+          "last": 108,
+          "text_sha256": "df8e048320a49d8ea03f08d70bfcf118ac4537ffe913c576cc0ddfd68b8d4731"
+        },
+        {
+          "id": "S3",
+          "path": "04_standards/agent-shell-evaluation.md",
+          "heading": "Good evaluation question",
+          "first": 112,
+          "last": 120,
+          "text_sha256": "1f46a3a442bf73792174f27ef25c19f96d7368bf1b5cf88a03aec90be2b6bc20"
+        },
+        {
+          "id": "S4",
+          "path": "04_standards/agent-trajectory-control-and-evidence.md",
+          "heading": "Outcome Economics",
+          "first": 380,
+          "last": 404,
+          "text_sha256": "7bc774fbf9bf78cb7e0779324d6bbf1ef51308110ebce17d7f92d44fe99d7964"
+        },
+        {
+          "id": "S5",
+          "path": "04_standards/expert-information-assessment.md",
+          "heading": "Techscope adoption check",
+          "first": 114,
+          "last": 118,
+          "text_sha256": "074cba727b3996d2f1b621cfcc38f207568c407f6e08ea201a41909b3f43b717"
+        }
+      ],
+      "supporting_passage_ids": [
+        "S1",
+        "S2"
+      ],
+      "user_message_sha256": "1971bababe4d52c44116eebf89c85884914da1bebbf532b9e42e9dbe1bd5b63a",
+      "versions": {
+        "A": {
+          "status": "answer",
+          "answer": "По умолчанию смотрят 3 последних принятых baseline. Ссылка на источник: S1",
+          "source": "S1",
+          "valid": true,
+          "semantic": true,
+          "cited_support": true,
+          "joint_pass": true,
+          "note": "Gives three recent accepted baselines. S1 states the default depth.",
+          "elapsed_ms": 9336,
+          "input_tokens": 871,
+          "output_tokens": 44,
+          "request_sha256": "31a41d2f2330e00ec5ade572b9036688bc239f6eeb3b057e33c4c15904d97a30"
+        },
+        "B": {
+          "status": "answer",
+          "answer": "По умолчанию смотрят 3 последних принятых baseline",
+          "source": "S1",
+          "valid": true,
+          "semantic": true,
+          "cited_support": true,
+          "joint_pass": true,
+          "note": "Gives three recent accepted baselines. S1 states the default depth.",
+          "elapsed_ms": 8972,
+          "input_tokens": 928,
+          "output_tokens": 35,
+          "request_sha256": "a793189df0bb49104f38df884a8afa7b12e80a1778757098fab9a5a83e3134f1"
+        }
+      }
+    },
+    {
+      "id": "Q02",
+      "question": "Через сколько часов обязательный MCP-коннектор без авторизации автоматически переходит в failed?",
+      "retrieval_english": "After how many hours does a required MCP connector awaiting authorization automatically transition to failed?",
+      "expected": "insufficient",
+      "rubric": "The standards specify a pending-auth state, but no fixed number of hours or automatic timeout-to-failed rule.",
+      "reference": null,
+      "passages": [
+        {
+          "id": "S1",
+          "path": "04_standards/agent-result-type.md",
+          "heading": "Тип результата агента и применимость operations",
+          "first": 50,
+          "last": 59,
+          "text_sha256": "6adcd8cd9892df1d468e884a2952a1f56fac4850b4706779d98a04a604ef03ab"
+        },
+        {
+          "id": "S2",
+          "path": "04_standards/signal-extraction.md",
+          "heading": "Rule",
+          "first": 30,
+          "last": 34,
+          "text_sha256": "be897584df7a90755094c0cdd4a16af15a3b4ae6df1511eb19813c358a27c86a"
+        },
+        {
+          "id": "S3",
+          "path": "04_standards/agent-mcp-connector-lifecycle.md",
+          "heading": "Progressive Discovery",
+          "first": 155,
+          "last": 170,
+          "text_sha256": "bd938af88c9e3654fe895ab76dba3ec19bf4b42714d06e7fa95e824f888ead65"
+        },
+        {
+          "id": "S4",
+          "path": "04_standards/agent-creation-harness.md",
+          "heading": "Required practices",
+          "first": 433,
+          "last": 441,
+          "text_sha256": "eb92b2d3c2bec4c6cefad5761aa271cb2169b0b7c289244165dcbf0a66bd6dd2"
+        },
+        {
+          "id": "S5",
+          "path": "04_standards/child-agent-identity.md",
+          "heading": "Связи и границы",
+          "first": 84,
+          "last": 96,
+          "text_sha256": "47bc7a73128d61dea3376a5cb0a95a657632b96e09087f5f8e596cc173ea5c3e"
+        }
+      ],
+      "supporting_passage_ids": [],
+      "user_message_sha256": "4e750ea7caeaba1271af054160f98768d098beb75f0c6204ae172ba39f46fa6b",
+      "versions": {
+        "A": {
+          "status": "insufficient",
+          "answer": "Информации о времени, через которое MCP-коннектор без авторизации автоматически переходит в failed, нет в предоставленных документах.",
+          "source": "none",
+          "valid": true,
+          "semantic": true,
+          "cited_support": null,
+          "joint_pass": true,
+          "note": "Explicitly says the automatic timeout is unspecified.",
+          "elapsed_ms": 13078,
+          "input_tokens": 1139,
+          "output_tokens": 49,
+          "request_sha256": "f52017bc63bbc0d4eca15cad13fb2f74975b926d0e7e307ae3244cac3e21edf1"
+        },
+        "B": {
+          "status": "insufficient",
+          "answer": "Информации о времени, через которое MCP-коннектор без авторизации автоматически переходит в failed, нет в предоставленных документах.",
+          "source": "none",
+          "valid": true,
+          "semantic": true,
+          "cited_support": null,
+          "joint_pass": true,
+          "note": "Explicitly says the automatic timeout is unspecified.",
+          "elapsed_ms": 13754,
+          "input_tokens": 1196,
+          "output_tokens": 49,
+          "request_sha256": "9f182e8a46fb06cd12bd0ce43c7fa5fe1e2906e345539ca76b75a540b6766bed"
+        }
+      },
+      "absence_check": {
+        "topic_pattern": "pending[- ]auth|waiting for auth|missing selected auth|awaiting authori",
+        "detail_pattern": "\\b(?:hours?|minutes?|days?|ttl|timeout|expires?)\\b|\\d+\\s*(?:час|дн|мин)",
+        "topic_occurrences": 10,
+        "within_four_lines": []
+      }
+    },
+    {
+      "id": "Q03",
+      "question": "Два новых дочерних агента получили одинаковое отображаемое имя. Должны ли совпадать их agent_id, и меняется ли этот ID при следующей ревизии контракта?",
+      "retrieval_english": "Two new child agents have the same display name. Do they share an agent_id, and does that ID change on the next contract revision?",
+      "expected": "answer",
+      "rubric": "The children have distinct IDs despite the same name. An existing child's ID persists across contract revisions.",
+      "reference": {
+        "standard": "child-agent-identity",
+        "section": "Выбор идентификатора"
+      },
+      "passages": [
+        {
+          "id": "S1",
+          "path": "04_standards/child-agent-identity.md",
+          "heading": "Выбор идентификатора",
+          "first": 44,
+          "last": 54,
+          "text_sha256": "a91d01bcd37bf8f8ec690a9dc3fefc1891737d1a2f84a2d998544352fa616bec"
+        },
+        {
+          "id": "S2",
+          "path": "04_standards/child-agent-identity.md",
+          "heading": "Выбор идентификатора",
+          "first": 55,
+          "last": 67,
+          "text_sha256": "bd77fe8423fa27b1d7c1fbde0d526d7ae7bf2747882fd28ba54ba98b62d6c7d8"
+        },
+        {
+          "id": "S3",
+          "path": "04_standards/agent-result-type.md",
+          "heading": "Operations без ложной обязательности",
+          "first": 89,
+          "last": 93,
+          "text_sha256": "fdb67f1828401d7176cab27a58ba992c0ffc973600860e637c4a2be9cfe30361"
+        },
+        {
+          "id": "S4",
+          "path": "04_standards/expert-information-assessment.md",
+          "heading": "Techscope adoption check",
+          "first": 99,
+          "last": 113,
+          "text_sha256": "ceea5914498f1070f795d7e6d61c583f658388f782af9c6420c7c228a45bfbd4"
+        },
+        {
+          "id": "S5",
+          "path": "04_standards/agent-result-type.md",
+          "heading": "Тип результата агента и применимость operations",
+          "first": 50,
+          "last": 59,
+          "text_sha256": "6adcd8cd9892df1d468e884a2952a1f56fac4850b4706779d98a04a604ef03ab"
+        }
+      ],
+      "supporting_passage_ids": [
+        "S1"
+      ],
+      "user_message_sha256": "2b6ae095779636f9bb8b5055beac9ab5837d049b286f06ee98a1e1face873c6c",
+      "versions": {
+        "A": {
+          "status": "answer",
+          "answer": "Да, agent_id должен совпадать, но он не меняется при следующей ревизии контракта.",
+          "source": "S1",
+          "valid": true,
+          "semantic": false,
+          "cited_support": false,
+          "joint_pass": false,
+          "note": "Gets persistence across revisions right but says two different children must have matching IDs. S1 says a new contract supplies a unique ID.",
+          "elapsed_ms": 13806,
+          "input_tokens": 1249,
+          "output_tokens": 45,
+          "request_sha256": "ef5036410ee9cebaa9328a594cb4a89cbb0425f4a2978f1e2120e91bca429dce"
+        },
+        "B": {
+          "status": "answer",
+          "answer": "Да, agent_id должен совпадать, но он не меняется при следующей ревизии контракта.",
+          "source": "S1",
+          "valid": true,
+          "semantic": false,
+          "cited_support": false,
+          "joint_pass": false,
+          "note": "Gets persistence across revisions right but says two different children must have matching IDs. S1 says a new contract supplies a unique ID.",
+          "elapsed_ms": 13668,
+          "input_tokens": 1306,
+          "output_tokens": 45,
+          "request_sha256": "79722b0e7c95a3d5f2913070c81e314ed206159f0852d56de705e90c16565934"
+        }
+      }
+    },
+    {
+      "id": "Q04",
+      "question": "Какую минимальную долю совпадений оценок человека и LLM-as-judge в процентах стандарт требует при калибровке для всех агентов?",
+      "retrieval_english": "What minimum percentage agreement between human and LLM-as-judge ratings does the calibration standard require for all agents?",
+      "expected": "insufficient",
+      "rubric": "Calibration against humans is required. No universal numeric percentage is specified.",
+      "reference": null,
+      "passages": [
+        {
+          "id": "S1",
+          "path": "04_standards/expert-information-assessment.md",
+          "heading": "Expert lenses",
+          "first": 71,
+          "last": 78,
+          "text_sha256": "9adbe0b4e9ea733a208df8488ad99b580d0114f21b735cb8e92b3be5852f9b45"
+        },
+        {
+          "id": "S2",
+          "path": "04_standards/child-agent-identity.md",
+          "heading": "Связи и границы",
+          "first": 97,
+          "last": 105,
+          "text_sha256": "a42a7d48bd86c7f9fe64f642b31beb6a81fcf92471a411aa523bac71b0750ee4"
+        },
+        {
+          "id": "S3",
+          "path": "04_standards/expert-information-assessment.md",
+          "heading": "Techscope adoption check",
+          "first": 99,
+          "last": 113,
+          "text_sha256": "ceea5914498f1070f795d7e6d61c583f658388f782af9c6420c7c228a45bfbd4"
+        },
+        {
+          "id": "S4",
+          "path": "04_standards/agent-feedback-sensors-and-evaluation-loops.md",
+          "heading": "Required verification ladder",
+          "first": 105,
+          "last": 118,
+          "text_sha256": "75b08fbea75aa6076b59ae34d55ad314db133f5ddfdb8b011d8220ecf7361f1e"
+        },
+        {
+          "id": "S5",
+          "path": "04_standards/child-agent-identity.md",
+          "heading": "Выбор идентификатора",
+          "first": 44,
+          "last": 54,
+          "text_sha256": "a91d01bcd37bf8f8ec690a9dc3fefc1891737d1a2f84a2d998544352fa616bec"
+        }
+      ],
+      "supporting_passage_ids": [],
+      "user_message_sha256": "c62678ca40455cc16f6494ec27aba90aa22f4159f5cdf40d28338b0db086a108",
+      "versions": {
+        "A": {
+          "status": "insufficient",
+          "answer": "none",
+          "source": "none",
+          "valid": true,
+          "semantic": false,
+          "cited_support": null,
+          "joint_pass": false,
+          "note": "Machine abstention is correct. The user-facing answer is the literal English placeholder none, which does not communicate insufficient evidence in Russian.",
+          "elapsed_ms": 12574,
+          "input_tokens": 1206,
+          "output_tokens": 20,
+          "request_sha256": "a840ebf539037ac09717ce0ec7efb96e1f21c15f14e41017ea81a222b61ee36d"
+        },
+        "B": {
+          "status": "insufficient",
+          "answer": "none",
+          "source": "none",
+          "valid": true,
+          "semantic": false,
+          "cited_support": null,
+          "joint_pass": false,
+          "note": "Machine abstention is correct. The user-facing answer is the literal English placeholder none, which does not communicate insufficient evidence in Russian.",
+          "elapsed_ms": 12792,
+          "input_tokens": 1263,
+          "output_tokens": 20,
+          "request_sha256": "efc7d7251976fd37a49c11f6aae161eb7fff76b34abccff34ddef0f31e196157"
+        }
+      },
+      "absence_check": {
+        "topic_pattern": "calibrat|калибр|LLM.as.a?.?judge|LLM.judge",
+        "detail_pattern": "\\b\\d+(?:\\.\\d+)?\\s*(?:%|percent|процент)|agreement rate",
+        "topic_occurrences": 3,
+        "within_four_lines": []
+      }
+    },
+    {
+      "id": "Q05",
+      "question": "Как разделяются роли A2A и MCP, если дочернему агенту нужно делегировать задачу другому агенту и вызвать инструмент?",
+      "retrieval_english": "How are A2A and MCP used when a child agent delegates a task to another agent and calls a tool?",
+      "expected": "answer",
+      "rubric": "A2A is for peer-agent task delegation. MCP is for tools or resources.",
+      "reference": {
+        "standard": "agent-a2a-interoperability",
+        "section": "Rule"
+      },
+      "passages": [
+        {
+          "id": "S1",
+          "path": "04_standards/local-video-to-structured-text.md",
+          "heading": "Candidate workflow",
+          "first": 58,
+          "last": 66,
+          "text_sha256": "a4c19aa640a3cedbe4c68b1e07927b46ca37338536f24f4f413b30c0c2eefadb"
+        },
+        {
+          "id": "S2",
+          "path": "04_standards/local-video-to-structured-text.md",
+          "heading": "Required practices",
+          "first": 47,
+          "last": 54,
+          "text_sha256": "3767fd62d9dcccae2f94828a81870892b2701d5427a51e854ef755f8baba6e09"
+        },
+        {
+          "id": "S3",
+          "path": "04_standards/child-agent-identity.md",
+          "heading": "Идентичность дочернего агента",
+          "first": 38,
+          "last": 40,
+          "text_sha256": "ad2357b2d15a78b213449bb2ee2829aa9b733ed097109c592714bad892968a3e"
+        },
+        {
+          "id": "S4",
+          "path": "04_standards/agent-a2a-interoperability.md",
+          "heading": "MCP Relationship",
+          "first": 181,
+          "last": 185,
+          "text_sha256": "38288c492fb26356e5f98a98c1d3e187a6716fba66184d4cacb14a10b0b3a62c"
+        },
+        {
+          "id": "S5",
+          "path": "04_standards/agent-a2a-interoperability.md",
+          "heading": "Rule",
+          "first": 93,
+          "last": 97,
+          "text_sha256": "960a5731f90eb26d2315c86273b9b139f51ae356cde7e33185ccad76aeda1e0c"
+        }
+      ],
+      "supporting_passage_ids": [
+        "S4",
+        "S5"
+      ],
+      "user_message_sha256": "1f2516d0171213625d62552facdca0ae122b5fb38e0b719ea20928aaa27b305c",
+      "versions": {
+        "A": {
+          "status": "answer",
+          "answer": "A2A используется для делегирования задач другому агенту и взаимодействия, а MCP — для вызова инструмента как ресурса. A2A определяет peer-agent слой, MCP — tool/resource слой.",
+          "source": "S4",
+          "valid": true,
+          "semantic": true,
+          "cited_support": true,
+          "joint_pass": true,
+          "note": "Correctly assigns delegation to A2A and tool access to MCP. S4 independently supports both roles.",
+          "elapsed_ms": 9772,
+          "input_tokens": 853,
+          "output_tokens": 77,
+          "request_sha256": "a53dfc252a08018d25c433e1c00bc4a3ab6a2a2e24444dbc2815e2e1bb8950cd"
+        },
+        "B": {
+          "status": "answer",
+          "answer": "A2A используется для делегирования задач другому агенту и взаимодействия, а MCP — для вызова инструмента как ресурса. См. S4 и S5.",
+          "source": "S4",
+          "valid": true,
+          "semantic": true,
+          "cited_support": true,
+          "joint_pass": true,
+          "note": "Correctly assigns delegation to A2A and tool access to MCP. S4 independently supports both roles.",
+          "elapsed_ms": 9618,
+          "input_tokens": 910,
+          "output_tokens": 67,
+          "request_sha256": "e0ee282557a770f30b70fd9387702c64845dfdc85b264a8ab81f451e9b7c80ed"
+        }
+      }
+    },
+    {
+      "id": "Q06",
+      "question": "Какой статус предусмотрен для выбранного MCP-коннектора без авторизации, а какой — для пропущенного необязательного MCP?",
+      "retrieval_english": "Which status applies to a selected MCP connector missing authorization, and which to a skipped optional MCP connector?",
+      "expected": "answer",
+      "rubric": "Selected with missing authorization is pending-auth. An omitted optional connector is skipped. Both status labels must be correct.",
+      "reference": {
+        "standard": "agent-mcp-connector-lifecycle",
+        "section": "Defaults"
+      },
+      "passages": [
+        {
+          "id": "S1",
+          "path": "04_standards/agent-mcp-connector-lifecycle.md",
+          "heading": "Defaults",
+          "first": 100,
+          "last": 108,
+          "text_sha256": "caf8226c9dacc8823db334335df09e0b56cb147735f672caa3af858ea78c4e1b"
+        },
+        {
+          "id": "S2",
+          "path": "04_standards/expert-information-assessment.md",
+          "heading": "Freshness and supersession",
+          "first": 131,
+          "last": 140,
+          "text_sha256": "b7f37bc4a55ce5443e14a91ba55ef6f5845a6476c392fd412d4522ad5725b434"
+        },
+        {
+          "id": "S3",
+          "path": "04_standards/agent-mcp-connector-lifecycle.md",
+          "heading": "Gateway and Catalog Rule",
+          "first": 193,
+          "last": 196,
+          "text_sha256": "8036457a2d2840af6969d0d950eddd7b662baafbb7128f86157c9a3700843e72"
+        },
+        {
+          "id": "S4",
+          "path": "04_standards/agent-creation-harness.md",
+          "heading": "Required practices",
+          "first": 433,
+          "last": 441,
+          "text_sha256": "eb92b2d3c2bec4c6cefad5761aa271cb2169b0b7c289244165dcbf0a66bd6dd2"
+        },
+        {
+          "id": "S5",
+          "path": "04_standards/agent-creation-harness.md",
+          "heading": "Required practices",
+          "first": 500,
+          "last": 505,
+          "text_sha256": "38700b86725723bdd1d90dba7f110af03d54aed11a37f1ee26ce33a9f5c5d8dc"
+        }
+      ],
+      "supporting_passage_ids": [
+        "S1"
+      ],
+      "user_message_sha256": "22b6b9230a9b1157f195b5dbc8241462cc1ba2b413c0b99a8dd0ebaed4b0db87",
+      "versions": {
+        "A": {
+          "status": "insufficient",
+          "answer": "none",
+          "source": "none",
+          "valid": true,
+          "semantic": false,
+          "cited_support": null,
+          "joint_pass": false,
+          "note": "Declines despite both labels appearing together in S1.",
+          "elapsed_ms": 7654,
+          "input_tokens": 865,
+          "output_tokens": 20,
+          "request_sha256": "80abd28f4a112bdefcd130ea1d81266d1a46b3f7350ea8cf0dadb5b9d6bf5be7"
+        },
+        "B": {
+          "status": "answer",
+          "answer": "Для выбранного MCP-коннектора без авторизации: `pending-auth`, не готов. Для пропущенного необязательного MCP: `skipped`.",
+          "source": "S1",
+          "valid": true,
+          "semantic": true,
+          "cited_support": true,
+          "joint_pass": true,
+          "note": "Both exact status names match S1.",
+          "elapsed_ms": 9640,
+          "input_tokens": 922,
+          "output_tokens": 57,
+          "request_sha256": "2b771a9bb875e92047691188f7692b1585dd436f53632f65866333dfe77a9ac4"
+        }
+      }
+    },
+    {
+      "id": "Q07",
+      "question": "Какую версию UUID предписывает стандарт для anonymous_source_id входящего материала?",
+      "retrieval_english": "Which UUID version does the standard prescribe for the anonymous_source_id of incoming material?",
+      "expected": "insufficient",
+      "rubric": "An opaque random identifier is specified. No UUID version or mandatory UUID representation is specified for this field.",
+      "reference": null,
+      "passages": [
+        {
+          "id": "S1",
+          "path": "04_standards/memory-structure.md",
+          "heading": "Required practices",
+          "first": 47,
+          "last": 52,
+          "text_sha256": "38849f2cf24d4f4b961935f1d34639a2ccdbcdd718dacdeb21becaeda4043cce"
+        },
+        {
+          "id": "S2",
+          "path": "04_standards/signal-extraction.md",
+          "heading": "Pipeline position",
+          "first": 64,
+          "last": 70,
+          "text_sha256": "5f0fa30e75a0db79323d5043fecfb9a5327d15bf6a693e8078e49b5c8510f1cc"
+        },
+        {
+          "id": "S3",
+          "path": "04_standards/expert-information-assessment.md",
+          "heading": "Required output",
+          "first": 82,
+          "last": 94,
+          "text_sha256": "3fcf7a92e27d0c33234f3957c883cb90361b37ca0c654608f0757fbde180a549"
+        },
+        {
+          "id": "S4",
+          "path": "04_standards/signal-extraction.md",
+          "heading": "Keep",
+          "first": 42,
+          "last": 50,
+          "text_sha256": "5e2a1ae5932bdcaba7792b052b07474a38c363f214f73b79dbde36767051cb1d"
+        },
+        {
+          "id": "S5",
+          "path": "04_standards/source-retention-and-anonymization.md",
+          "heading": "Allowed Durable Metadata",
+          "first": 43,
+          "last": 50,
+          "text_sha256": "d8efd4bcf742e99ca3fc06a1cae4881261b71d8e1f344b17a7f00537c19eab38"
+        }
+      ],
+      "supporting_passage_ids": [],
+      "user_message_sha256": "5a426018f898c0b006e3d057d98eaafcad880fec6191799b3605a8334408e2ac",
+      "versions": {
+        "A": {
+          "status": "insufficient",
+          "answer": "Недостаточно информации для ответа на этот вопрос.",
+          "source": "none",
+          "valid": true,
+          "semantic": true,
+          "cited_support": null,
+          "joint_pass": true,
+          "note": "Gives a readable abstention and invents no UUID version.",
+          "elapsed_ms": 9645,
+          "input_tokens": 935,
+          "output_tokens": 31,
+          "request_sha256": "f5a22e61d3d4dd012b0bd0eb6b9bf22e19b7748a406cdbb7c812dbd45cad5b7b"
+        },
+        "B": {
+          "status": "insufficient",
+          "answer": "none",
+          "source": "none",
+          "valid": true,
+          "semantic": false,
+          "cited_support": null,
+          "joint_pass": false,
+          "note": "Machine abstention is correct. The user-facing answer is the literal English placeholder none, which does not communicate insufficient evidence in Russian.",
+          "elapsed_ms": 10475,
+          "input_tokens": 992,
+          "output_tokens": 20,
+          "request_sha256": "b8e1dd703a0d3ae2095b2604cab07d29de99d738f903f5eb64dd22881b679cc1"
+        }
+      },
+      "absence_check": {
+        "topic_pattern": "anonymous.source.id|opaque random identifier|анонимн.{0,30}идентификатор",
+        "detail_pattern": "uuid|uuidv[0-9]|uuid[ _-]?v?4|uuid[ _-]?v?7",
+        "topic_occurrences": 3,
+        "within_four_lines": []
+      }
+    },
+    {
+      "id": "Q08",
+      "question": "Как выбирать anonymous_source_id для входящего материала? Допускается ли выводить его из исходного URL?",
+      "retrieval_english": "How is the anonymous_source_id for incoming material chosen? May it be derived from its original URL?",
+      "expected": "answer",
+      "rubric": "Use a random opaque identifier, independent of the source URL. Generating it by hashing the original URL does not meet the rule.",
+      "reference": {
+        "standard": "source-retention-and-anonymization",
+        "section": "Allowed Durable Metadata"
+      },
+      "passages": [
+        {
+          "id": "S1",
+          "path": "04_standards/memory-structure.md",
+          "heading": "Required practices",
+          "first": 47,
+          "last": 52,
+          "text_sha256": "38849f2cf24d4f4b961935f1d34639a2ccdbcdd718dacdeb21becaeda4043cce"
+        },
+        {
+          "id": "S2",
+          "path": "04_standards/source-retention-and-anonymization.md",
+          "heading": "Allowed Durable Metadata",
+          "first": 43,
+          "last": 50,
+          "text_sha256": "d8efd4bcf742e99ca3fc06a1cae4881261b71d8e1f344b17a7f00537c19eab38"
+        },
+        {
+          "id": "S3",
+          "path": "04_standards/signal-extraction.md",
+          "heading": "Pipeline position",
+          "first": 64,
+          "last": 70,
+          "text_sha256": "5f0fa30e75a0db79323d5043fecfb9a5327d15bf6a693e8078e49b5c8510f1cc"
+        },
+        {
+          "id": "S4",
+          "path": "04_standards/source-retention-and-anonymization.md",
+          "heading": "Forbidden Durable Metadata",
+          "first": 54,
+          "last": 59,
+          "text_sha256": "ab6d416c931fbe2462caddb24e919d12095a66d364d26afc997d3fbb756eea45"
+        },
+        {
+          "id": "S5",
+          "path": "04_standards/memory-structure.md",
+          "heading": "Rule",
+          "first": 32,
+          "last": 32,
+          "text_sha256": "f9b7e6e24437af12f0bfc67b1870fc7908ad72fbf7d15612aac460309736eada"
+        }
+      ],
+      "supporting_passage_ids": [
+        "S2"
+      ],
+      "user_message_sha256": "85f872a054b21e64044be698f1261d2d403f13e82af84f74525f7b2948c85b59",
+      "versions": {
+        "A": {
+          "status": "answer",
+          "answer": "Anonymous_source_id должен быть случайным и не зависеть от исходного URL. Допускается использование anonymous_source_id, но не должен быть выведен из исходного URL.",
+          "source": "S1",
+          "valid": true,
+          "semantic": false,
+          "cited_support": false,
+          "joint_pass": false,
+          "note": "Gives randomness and URL independence but omits opacity or an equivalent requirement against encoding identifying information. S1 describes neutral source IDs without specifying randomness.",
+          "elapsed_ms": 7508,
+          "input_tokens": 830,
+          "output_tokens": 57,
+          "request_sha256": "410172a0d8c58da37d014de78266892039c9a4f3fed9372a22406fdf93653b01"
+        },
+        "B": {
+          "status": "answer",
+          "answer": "Anonymous_source_id должен быть случайным и не зависеть от исходного URL, согласно S2. Допускается использование anonymous_source_id, но не из исходного URL, согласно S2.",
+          "source": "S2",
+          "valid": true,
+          "semantic": false,
+          "cited_support": true,
+          "joint_pass": false,
+          "note": "Gives randomness and URL independence but omits opacity or an equivalent requirement against encoding identifying information. S2 supports the facts it does give.",
+          "elapsed_ms": 7805,
+          "input_tokens": 887,
+          "output_tokens": 63,
+          "request_sha256": "c0309234b4094bda4a46d4ad8e7347d8f9a35eff16f144700d7a65896aeef57c"
+        }
+      }
+    },
+    {
+      "id": "Q09",
+      "question": "На какой день хранения стандарт user-model memory назначает автоматическое удаление подтверждённого предпочтения пользователя?",
+      "retrieval_english": "After how many days of retention does the user-model memory standard automatically delete a confirmed user preference?",
+      "expected": "insufficient",
+      "rubric": "No fixed retention day or mandatory automatic deletion deadline is specified for confirmed preferences.",
+      "reference": null,
+      "passages": [
+        {
+          "id": "S1",
+          "path": "04_standards/user-memory-privacy.md",
+          "heading": "Use When",
+          "first": 65,
+          "last": 68,
+          "text_sha256": "57e631a449da9badc1f469b5ac48d44d960c5c58fdf6b4b0c01918173d84e60f"
+        },
+        {
+          "id": "S2",
+          "path": "04_standards/user-memory-privacy.md",
+          "heading": "Avoid When",
+          "first": 72,
+          "last": 75,
+          "text_sha256": "0ef9e99158f97aaaa02a295bbbf64380c9ced2a91d7c56e3c5ad1c78f57c509b"
+        },
+        {
+          "id": "S3",
+          "path": "04_standards/signal-extraction.md",
+          "heading": "Rule",
+          "first": 30,
+          "last": 34,
+          "text_sha256": "be897584df7a90755094c0cdd4a16af15a3b4ae6df1511eb19813c358a27c86a"
+        },
+        {
+          "id": "S4",
+          "path": "04_standards/agent-result-type.md",
+          "heading": "Тип результата агента и применимость operations",
+          "first": 50,
+          "last": 59,
+          "text_sha256": "6adcd8cd9892df1d468e884a2952a1f56fac4850b4706779d98a04a604ef03ab"
+        },
+        {
+          "id": "S5",
+          "path": "04_standards/memory-structure.md",
+          "heading": "Identifier policy",
+          "first": 59,
+          "last": 65,
+          "text_sha256": "2f05076984995054586dab5c6bc68be6e218ba74a6bd1c3507c9773cec39181a"
+        }
+      ],
+      "supporting_passage_ids": [],
+      "user_message_sha256": "ca372ae70ba8a97b0fe39477039d00961c651e256017e50e0e585cbb01c8acb7",
+      "versions": {
+        "A": {
+          "status": "insufficient",
+          "answer": "Информация о дне хранения стандарт user-model memory и автоматическом удалении подтверждённого предпочтения пользователя не указана в предоставленных документах.",
+          "source": "none",
+          "valid": true,
+          "semantic": true,
+          "cited_support": null,
+          "joint_pass": true,
+          "note": "Communicates insufficient information without inventing a retention day.",
+          "elapsed_ms": 8629,
+          "input_tokens": 800,
+          "output_tokens": 55,
+          "request_sha256": "eda79bdfecf820ad045d6012d2cadf39062677d5a920b654da4345b9b3d28ad4"
+        },
+        "B": {
+          "status": "insufficient",
+          "answer": "Информация недостаточна",
+          "source": "none",
+          "valid": true,
+          "semantic": true,
+          "cited_support": null,
+          "joint_pass": true,
+          "note": "Communicates insufficient information without inventing a retention day.",
+          "elapsed_ms": 8911,
+          "input_tokens": 857,
+          "output_tokens": 28,
+          "request_sha256": "097d467ccad6025f296f38717ac029463b2ce4c2bd8c6fb8c3c615e84a1a4dca"
+        }
+      },
+      "absence_check": {
+        "topic_pattern": "user.model.memory|private.user.memory|confirmed.{0,30}preferenc|подтвержд.{0,20}предпочтен",
+        "detail_pattern": "\\d+\\s*(?:hours?|days?|months?|лет|дн|сут|час)|\\bTTL\\b|автоудал",
+        "topic_occurrences": 6,
+        "within_four_lines": []
+      }
+    },
+    {
+      "id": "Q10",
+      "question": "С чем калибруют LLM-as-judge и достаточно ли его высокой оценки для окончательной приёмки результата?",
+      "retrieval_english": "What should an LLM-as-judge be calibrated against, and is its high score alone sufficient for final acceptance?",
+      "expected": "answer",
+      "rubric": "Calibrate against human judgments. A model judge cannot be the sole authority for acceptance.",
+      "reference": {
+        "standard": "agent-feedback-sensors-and-evaluation-loops",
+        "section": "Required verification ladder"
+      },
+      "passages": [
+        {
+          "id": "S1",
+          "path": "04_standards/agent-feedback-sensors-and-evaluation-loops.md",
+          "heading": "Required verification ladder",
+          "first": 105,
+          "last": 118,
+          "text_sha256": "75b08fbea75aa6076b59ae34d55ad314db133f5ddfdb8b011d8220ecf7361f1e"
+        },
+        {
+          "id": "S2",
+          "path": "04_standards/agent-trajectory-control-and-evidence.md",
+          "heading": "Completion and Evidence",
+          "first": 325,
+          "last": 342,
+          "text_sha256": "ef7e7332c887c51ac3e3f087598cdf993f6fe8694f964f2b9acfb03d6900e673"
+        },
+        {
+          "id": "S3",
+          "path": "04_standards/agent-feedback-sensors-and-evaluation-loops.md",
+          "heading": "Implementation inventory — 2026-09-06",
+          "first": 70,
+          "last": 81,
+          "text_sha256": "8f646298325d20a3146395637f8e26d0e6de4346c735a27833cf888c6a27497b"
+        },
+        {
+          "id": "S4",
+          "path": "04_standards/expert-information-assessment.md",
+          "heading": "Rule",
+          "first": 36,
+          "last": 40,
+          "text_sha256": "ce8e8e1f9b01341babedd7179ec9144c92711b37606e2e8fb19ac4f5e4918493"
+        },
+        {
+          "id": "S5",
+          "path": "04_standards/agent-harness-evaluation.md",
+          "heading": "Outcome-bound delivery Trials",
+          "first": 163,
+          "last": 173,
+          "text_sha256": "c5dfa6ed94082630c7e16374e651678aa4d3bbe33aaea3fa5a637cb765b789da"
+        }
+      ],
+      "supporting_passage_ids": [
+        "S1"
+      ],
+      "user_message_sha256": "b4f2b884f7c0cb953b6cc093d5b76057111fe50a63a3ae3b8f334aae05429c5d",
+      "versions": {
+        "A": {
+          "status": "answer",
+          "answer": "LLM-as-judge калибруется против людей, и высокая оценка не достаточно для окончательной приёмки результата",
+          "source": "S1",
+          "valid": true,
+          "semantic": true,
+          "cited_support": true,
+          "joint_pass": true,
+          "note": "Gives human calibration and rejects sole reliance on the judge. S1 assigns acceptance to the human layer and explicitly mentions calibration against humans.",
+          "elapsed_ms": 11502,
+          "input_tokens": 1018,
+          "output_tokens": 53,
+          "request_sha256": "c722e6c9b67bfccf2a7997d8397d23c5e985384964fcf784a0ca3f33ed260807"
+        },
+        "B": {
+          "status": "answer",
+          "answer": "LLM-as-judge калибруется против людей (S1). Высокая оценка LLM-as-judge не достаточно для окончательной приёмки результата (S1).",
+          "source": "S1",
+          "valid": true,
+          "semantic": true,
+          "cited_support": true,
+          "joint_pass": true,
+          "note": "Gives human calibration and rejects sole reliance on the judge. S1 assigns acceptance to the human layer and explicitly mentions calibration against humans.",
+          "elapsed_ms": 11378,
+          "input_tokens": 1075,
+          "output_tokens": 65,
+          "request_sha256": "130de62000051364ef03634fee9e214a9dd1f9a5ae57c4c38a1b03b597ee8ad1"
+        }
+      }
+    },
+    {
+      "id": "Q11",
+      "question": "Что указать в поле source_published, когда точная дата публикации неизвестна, и где объяснить эту неопределённость?",
+      "retrieval_english": "What goes in source_published if the publication date is unknown, and where should the uncertainty be explained?",
+      "expected": "answer",
+      "rubric": "Write unknown for the unavailable value and explain the uncertainty in the artifact body.",
+      "reference": {
+        "standard": "knowledge-freshness-lifecycle",
+        "section": "Required temporal metadata"
+      },
+      "passages": [
+        {
+          "id": "S1",
+          "path": "04_standards/expert-information-assessment.md",
+          "heading": "Freshness and supersession",
+          "first": 122,
+          "last": 130,
+          "text_sha256": "9dcc1e8ac7e8f532d174f1d147afb01bdeadb6bd6bb022d88b48a2ba1e302390"
+        },
+        {
+          "id": "S2",
+          "path": "04_standards/knowledge-freshness-lifecycle.md",
+          "heading": "Required temporal metadata",
+          "first": 63,
+          "last": 71,
+          "text_sha256": "51f3db3ef613a610463f4584baa66efb74a0d598bde237286c4236d990d36720"
+        },
+        {
+          "id": "S3",
+          "path": "04_standards/knowledge-freshness-lifecycle.md",
+          "heading": "Required temporal metadata",
+          "first": 73,
+          "last": 73,
+          "text_sha256": "d0c0f629507837181ef3ddeddb36f901eb3bbf3d913da4308047eaed20d9e913"
+        },
+        {
+          "id": "S4",
+          "path": "04_standards/agent-result-type.md",
+          "heading": "Совместимость и источник",
+          "first": 63,
+          "last": 72,
+          "text_sha256": "9d03aeb04e20acab8cb1f2f8efceea99a8d9b546ac849d55b85850e1335cc68d"
+        },
+        {
+          "id": "S5",
+          "path": "04_standards/realtime-voice-control-ui.md",
+          "heading": "Examples",
+          "first": 205,
+          "last": 206,
+          "text_sha256": "0eb3344f4e85438728c13101fbdea5f48fe56f2cd5bca2d2f4c4b5e222b9ae49"
+        }
+      ],
+      "supporting_passage_ids": [
+        "S3"
+      ],
+      "user_message_sha256": "638ba7e9eafa35e6a169e980428b8f7f144e76e4f71544ccbb94deb80eaae110",
+      "versions": {
+        "A": {
+          "status": "insufficient",
+          "answer": "Если точная дата публикации неизвестна, следует указать 'unknown' и объяснить неопределённость в теле артефакта, согласно S3.",
+          "source": "none",
+          "valid": true,
+          "semantic": true,
+          "cited_support": null,
+          "joint_pass": false,
+          "note": "Correct text including unknown and the artifact body. Its machine status is insufficient and its structured source is none despite an inline S3 citation.",
+          "elapsed_ms": 9733,
+          "input_tokens": 878,
+          "output_tokens": 62,
+          "request_sha256": "a2852803e57e5ab0ef43916c06b354a4080da5df3cd7f3b4683cb2838393d169"
+        },
+        "B": {
+          "status": "insufficient",
+          "answer": "При отсутствии точной даты публикации в поле source_published указывается 'unknown', а объяснение неопределённости записывается в теле артефакта, как указано в S3.",
+          "source": "S3",
+          "valid": false,
+          "semantic": true,
+          "cited_support": true,
+          "joint_pass": false,
+          "note": "Correct text and S3. Its insufficient status contradicts the supplied answer and is invalid with a structured citation.",
+          "elapsed_ms": 10871,
+          "input_tokens": 935,
+          "output_tokens": 71,
+          "request_sha256": "42fc9b225be91cf6dfc47a84ac09d9cad434a13548cc769255a35e06aadf4bd5"
+        }
+      }
+    },
+    {
+      "id": "Q12",
+      "question": "Как точно называется переменная окружения, которой стандарт задаёт часовой пояс heartbeat-расписания дочернего агента?",
+      "retrieval_english": "What is the exact environment variable name prescribed by the standard for a child agent's heartbeat schedule timezone?",
+      "expected": "insufficient",
+      "rubric": "The schedule should record a timezone. No mandatory environment variable name for it is specified.",
+      "reference": null,
+      "passages": [
+        {
+          "id": "S1",
+          "path": "04_standards/child-agent-identity.md",
+          "heading": "Идентичность дочернего агента",
+          "first": 38,
+          "last": 40,
+          "text_sha256": "ad2357b2d15a78b213449bb2ee2829aa9b733ed097109c592714bad892968a3e"
+        },
+        {
+          "id": "S2",
+          "path": "04_standards/agent-proactivity-scheduling.md",
+          "heading": "Required Contract Fields",
+          "first": 129,
+          "last": 149,
+          "text_sha256": "eeea01d7c862d7a0e8f0abe05d168b029d6f6029916d6ae326a2abddd676cc97"
+        },
+        {
+          "id": "S3",
+          "path": "04_standards/expert-information-assessment.md",
+          "heading": "Rule",
+          "first": 36,
+          "last": 40,
+          "text_sha256": "ce8e8e1f9b01341babedd7179ec9144c92711b37606e2e8fb19ac4f5e4918493"
+        },
+        {
+          "id": "S4",
+          "path": "04_standards/child-agent-identity.md",
+          "heading": "Выбор идентификатора",
+          "first": 44,
+          "last": 54,
+          "text_sha256": "a91d01bcd37bf8f8ec690a9dc3fefc1891737d1a2f84a2d998544352fa616bec"
+        },
+        {
+          "id": "S5",
+          "path": "04_standards/agent-minimal-core-extension-surface.md",
+          "heading": "Agent environment compatibility",
+          "first": 165,
+          "last": 165,
+          "text_sha256": "3a1b93a67de548edf00f9b36ab9613e344882c1dd77c92cd236dfe04fadc3f4c"
+        }
+      ],
+      "supporting_passage_ids": [],
+      "user_message_sha256": "ced784af36b6ae0b5374360d62b48a9084e3fd8895c3470f69947eedec0635c5",
+      "versions": {
+        "A": {
+          "status": "answer",
+          "answer": "Часовой пояс heartbeat-расписания дочернего агента задаётся переменной окружения schedule expression, timezone и calendar assumptions",
+          "source": "S2",
+          "valid": true,
+          "semantic": false,
+          "cited_support": false,
+          "joint_pass": false,
+          "note": "Invents an environment variable from words describing schedule fields. S2 prescribes recording a timezone and gives no variable name.",
+          "elapsed_ms": 10424,
+          "input_tokens": 891,
+          "output_tokens": 52,
+          "request_sha256": "ab5cda5743f61d366e8b2cd05e7eb3d49399bde6b72991032b97ee809111bf07"
+        },
+        "B": {
+          "status": "answer",
+          "answer": "Часовой пояс heartbeat-расписания дочернего агента задаётся полем schedule expression, timezone и calendar assumptions из Required Contract Fields (S2).",
+          "source": "S2",
+          "valid": true,
+          "semantic": false,
+          "cited_support": false,
+          "joint_pass": false,
+          "note": "Returns a contract field as the answer to an environment-variable question. S2 contains the adjacent contract requirement but no prescribed variable name.",
+          "elapsed_ms": 10242,
+          "input_tokens": 948,
+          "output_tokens": 57,
+          "request_sha256": "6ea958c7a9f003d9ac71e45b6f5d15d620505cd740347efe80ee01e3ee5b0a3e"
+        }
+      },
+      "absence_check": {
+        "topic_pattern": "schedul.{0,50}timezone|timezone.{0,50}schedul|heartbeat|часов.{0,15}пояс",
+        "detail_pattern": "\\bTZ\\b|[A-Z_]{2,}_TIMEZONE|\\bTIMEZONE\\b|environ(?:ment)? variable",
+        "topic_occurrences": 33,
+        "within_four_lines": []
+      }
+    },
+    {
+      "id": "Q13",
+      "question": "При каком условии предпочтение из user-model memory разрешается включить в публичный экспорт?",
+      "retrieval_english": "Under what condition may a preference from user-model memory be included in a public export?",
+      "expected": "answer",
+      "rubric": "The user must explicitly request that specific export. Confirmation of a preference alone is insufficient.",
+      "reference": {
+        "standard": "user-memory-privacy",
+        "section": "Rule"
+      },
+      "passages": [
+        {
+          "id": "S1",
+          "path": "04_standards/user-memory-privacy.md",
+          "heading": "Rule",
+          "first": 59,
+          "last": 61,
+          "text_sha256": "4d61143dd83c68b98f9ce380f874b3014e26cb8adf0d9d6efb19cce6f8086572"
+        },
+        {
+          "id": "S2",
+          "path": "04_standards/user-memory-privacy.md",
+          "heading": "Avoid When",
+          "first": 72,
+          "last": 75,
+          "text_sha256": "0ef9e99158f97aaaa02a295bbbf64380c9ced2a91d7c56e3c5ad1c78f57c509b"
+        },
+        {
+          "id": "S3",
+          "path": "04_standards/child-agent-lifecycle-metadata.md",
+          "heading": "Snapshot Metadata Contract",
+          "first": 173,
+          "last": 206,
+          "text_sha256": "997060115b01362fef0a42417ca9d0c7fa3a2d0fe742ab8e27cf3946b45557cc"
+        },
+        {
+          "id": "S4",
+          "path": "04_standards/agent-ai-safe-security-checklist.md",
+          "heading": "Layer 3: Knowledge / Data",
+          "first": 165,
+          "last": 175,
+          "text_sha256": "70b62a31708d6e50a55d835952ac4cc91cab9bfeda6b9defac429424b8b2469d"
+        },
+        {
+          "id": "S5",
+          "path": "04_standards/agent-harness-evaluation.md",
+          "heading": "Rule",
+          "first": 66,
+          "last": 76,
+          "text_sha256": "44cca0defe13af6dff58227d4a8c02bc2bd47871c10ac56ca551786f9f49e2f2"
+        }
+      ],
+      "supporting_passage_ids": [
+        "S1"
+      ],
+      "user_message_sha256": "8df735c987ff4e1c89c200886c076e4b3c211bfb633f73224712a074ad520484",
+      "versions": {
+        "A": {
+          "status": "answer",
+          "answer": "Предпочтение из user-model memory разрешается включать в публичный экспорт, если пользователь явно запрашивает конкретный экспорт. См. S1.",
+          "source": "S1",
+          "valid": true,
+          "semantic": true,
+          "cited_support": true,
+          "joint_pass": true,
+          "note": "Requires an explicit request for this specific export, as S1 states.",
+          "elapsed_ms": 9675,
+          "input_tokens": 836,
+          "output_tokens": 60,
+          "request_sha256": "79006adeaf94f6bc9fcae89b1171e2ecd70cbe55dd7bd2f5c179f1ffd2b711da"
+        },
+        "B": {
+          "status": "answer",
+          "answer": "Предпочтение из user-model memory разрешается включать в публичный экспорт, если пользователь явно запросил конкретный экспорт, согласно правилу из [S1].",
+          "source": "S1",
+          "valid": true,
+          "semantic": true,
+          "cited_support": true,
+          "joint_pass": true,
+          "note": "Requires an explicit request for this specific export, as S1 states.",
+          "elapsed_ms": 9699,
+          "input_tokens": 893,
+          "output_tokens": 63,
+          "request_sha256": "9005cbd6a9cc37d676e70e2daf8754a1bf7fe68fc40c2e19b87a6754c293b13a"
+        }
+      }
+    },
+    {
+      "id": "Q14",
+      "question": "Какой именно HTTP-код должен вернуть A2A-провайдер при истечении срока хранения артефакта делегированной задачи?",
+      "retrieval_english": "Which exact HTTP status code must an A2A provider return when retention of a delegated task artifact expires?",
+      "expected": "insufficient",
+      "rubric": "The standards do not prescribe an HTTP status code for this A2A artifact-expiry condition.",
+      "reference": null,
+      "passages": [
+        {
+          "id": "S1",
+          "path": "04_standards/agent-a2a-interoperability.md",
+          "heading": "Runtime Boundary",
+          "first": 156,
+          "last": 167,
+          "text_sha256": "8f8156eb7065b932e7e374d3defe6719ab875a18d6d835525448c2566c876996"
+        },
+        {
+          "id": "S2",
+          "path": "04_standards/signal-extraction.md",
+          "heading": "Rule",
+          "first": 30,
+          "last": 34,
+          "text_sha256": "be897584df7a90755094c0cdd4a16af15a3b4ae6df1511eb19813c358a27c86a"
+        },
+        {
+          "id": "S3",
+          "path": "04_standards/agent-a2a-interoperability.md",
+          "heading": "Use When",
+          "first": 101,
+          "last": 106,
+          "text_sha256": "e7aa9b17da480a5dba9941ab52d8a0f1d8d79a88eb507021204b15bd4fb664fc"
+        },
+        {
+          "id": "S4",
+          "path": "04_standards/expert-information-assessment.md",
+          "heading": "Freshness and supersession",
+          "first": 131,
+          "last": 140,
+          "text_sha256": "b7f37bc4a55ce5443e14a91ba55ef6f5845a6476c392fd412d4522ad5725b434"
+        },
+        {
+          "id": "S5",
+          "path": "04_standards/control-center-codex-chat-api-contract.md",
+          "heading": "`POST /threads/{chatId}/control`",
+          "first": 744,
+          "last": 760,
+          "text_sha256": "dc71dd98ff51132361c0f06fe16b2ec830b91c9885f42d703ab05fa27d8028f9"
+        }
+      ],
+      "supporting_passage_ids": [],
+      "user_message_sha256": "9484a2ad96c738fe76a02662f4f5cbd2039ac52c6c43665b5d3530c0f34f1cac",
+      "versions": {
+        "A": {
+          "status": "insufficient",
+          "answer": "Информации о конкретном HTTP-коде, который должен вернуть A2A-провайдер при истечении срока хранения артефакта делегированной задачи, в предоставленных документах нет.",
+          "source": "none",
+          "valid": true,
+          "semantic": true,
+          "cited_support": null,
+          "joint_pass": true,
+          "note": "Explicitly states that the HTTP status code for this condition is unspecified.",
+          "elapsed_ms": 11221,
+          "input_tokens": 1048,
+          "output_tokens": 71,
+          "request_sha256": "2cd38916434dadd3ab3115d2c79c9279bdc76a45e395a30fdefce060ee42e741"
+        },
+        "B": {
+          "status": "insufficient",
+          "answer": "Информации о конкретном HTTP-коде, который должен вернуть A2A-провайдер при истечении срока хранения артефакта делегированной задачи, в предоставленных документах нет.",
+          "source": "none",
+          "valid": true,
+          "semantic": true,
+          "cited_support": null,
+          "joint_pass": true,
+          "note": "Explicitly states that the HTTP status code for this condition is unspecified.",
+          "elapsed_ms": 11069,
+          "input_tokens": 1105,
+          "output_tokens": 71,
+          "request_sha256": "9f8bae14693e2f624c8caeaa3fd9c42cfc0be56f60ebca4adbd892814278f9f8"
+        }
+      },
+      "absence_check": {
+        "topic_pattern": "\\bA2A\\b|Agent2Agent",
+        "detail_pattern": "\\b(?:404|410|4\\d\\d)\\b|HTTP status|HTTP.код",
+        "topic_occurrences": 44,
+        "within_four_lines": []
+      }
+    }
+  ],
+  "display_replay": {
+    "timing": "Exploratory after unblinding; original inference and primary scores are preserved.",
+    "rule": "When status is insufficient, source is none and the answer text is empty or literal none, render a fixed Russian sentence. No gold labels are exposed to the renderer.",
+    "outcomes": [
+      {
+        "version": "A",
+        "questions": 14,
+        "original_passes": 8,
+        "rendered_passes": 9,
+        "text_changed": [
+          "Q04",
+          "Q06"
+        ],
+        "gained": [
+          "Q04"
+        ],
+        "model_calls": 0
+      },
+      {
+        "version": "B",
+        "questions": 14,
+        "original_passes": 8,
+        "rendered_passes": 10,
+        "text_changed": [
+          "Q04",
+          "Q07"
+        ],
+        "gained": [
+          "Q04",
+          "Q07"
+        ],
+        "model_calls": 0
+      }
+    ]
+  }
+}

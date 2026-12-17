@@ -12,14 +12,16 @@ Open the installer for your computer. Pritha includes Node.js, opens the local C
 
 | Computer | Download | Open |
 | --- | --- | --- |
-| macOS 13.5+ with Apple silicon (M-series) | [Pritha for Apple silicon](https://github.com/NumericalArt/Pritha/releases/download/v0.3.0/Pritha-mac-arm64.dmg) | Open the disk image, drag Pritha to Applications and open it. |
-| macOS 13.5+ with Intel | [Pritha for Intel Mac](https://github.com/NumericalArt/Pritha/releases/download/v0.3.0/Pritha-mac-x64.dmg) | Open the disk image, drag Pritha to Applications and open it. |
-| Windows 10/11 x64 | [Pritha for Windows](https://github.com/NumericalArt/Pritha/releases/download/v0.3.0/Pritha-win-x64.exe) | Open the installer, then launch Pritha from Start. |
-| Ubuntu / Debian x64 | [Pritha for Linux](https://github.com/NumericalArt/Pritha/releases/download/v0.3.0/Pritha-linux-x64.deb) | Open the package with your software installer, click Install and launch Pritha. |
+| macOS 13.5+ with Apple silicon (M-series) | [Pritha for Apple silicon](https://github.com/NumericalArt/Pritha/releases/latest/download/Pritha-mac-arm64.dmg) | Open the disk image, drag Pritha to Applications and open it. |
+| macOS 13.5+ with Intel | [Pritha for Intel Mac](https://github.com/NumericalArt/Pritha/releases/latest/download/Pritha-mac-x64.dmg) | Open the disk image, drag Pritha to Applications and open it. |
+| Windows 10/11 x64 | [Pritha for Windows](https://github.com/NumericalArt/Pritha/releases/latest/download/Pritha-win-x64.exe) | Open the installer, then launch Pritha from Start. |
+| Ubuntu / Debian x64 | [Pritha for Linux](https://github.com/NumericalArt/Pritha/releases/latest/download/Pritha-linux-x64.deb) | Open the package with your software installer, click Install and launch Pritha. |
 
 On first launch, **Connect & chat** opens an English setup guide that works offline. Ask how to use a free OpenRouter model or connect an existing OpenAI, Anthropic, or NeuralDeep key. You can also sign in to an installed Codex runtime. When you need files or tools, choose **Continue in Task Chat**, review the draft, select a ready task provider, and send. **Knowledge** also works offline. Try searching for `bootstrap`. [Desktop guide](docs/desktop.md) · [Инструкция на русском](README.ru.md)
 
-The v0.3.0 Mac and Windows downloads do not have a publisher certificate. macOS Gatekeeper or Windows SmartScreen may stop the first launch. [Release details](https://github.com/NumericalArt/Pritha/releases/tag/v0.3.0)
+From v0.3.0, Pritha announces new stable releases in Control Center. Choose **Review update** for the changes and your installer, or **Remind me tomorrow**. You can also use **Settings → General → Pritha updates**. For v0.2.1 or earlier, download the new installer once using the table above.
+
+The Mac and Windows downloads currently lack a publisher certificate. Gatekeeper or SmartScreen may stop the first launch. [Release details](https://github.com/NumericalArt/Pritha/releases/latest)
 
 ## Download and search
 

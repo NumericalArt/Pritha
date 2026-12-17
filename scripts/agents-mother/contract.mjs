@@ -7,6 +7,7 @@ import { normalizeGitHubRepositoryUrl, normalizeRepositoryModulePath } from "../
 import { authoredAgentId } from "./identity.mjs";
 import { readAgentKind } from "./agent-kind.mjs";
 import {childProviderConfiguration} from '../lib/child-provider-configuration.mjs';
+import { readFamilySelection } from '../family-memory/policy.mjs';
 
 export const RUNTIME_FAMILIES = new Set(["codex-native", "cli", "api", "local-model", "hybrid", "environment-specific"]);
 export const TELEGRAM_MODES = new Set(["none", "primary-chat", "intake-channel", "notifications-only", "operator-control"]);
@@ -208,6 +209,7 @@ export function validateContract(contractPath, options = {}) {
   if (!STATUS_VALUES.has(fm.status)) issues.push(`status must be one of: ${Array.from(STATUS_VALUES).join(", ")}`);
 
   const runtime = bodyValue(text, "Runtime family");
+  try { readFamilySelection(text); } catch { issues.push('Invalid shared family memory selection.'); }
   try{childProviderConfiguration({childModelProvider:bodyValue(text,'Child model provider') || 'none',childModelId:bodyValue(text,'Child model ID')});}
   catch{issues.push('invalid child model selection. Choose none, claude, openrouter or neuraldeep with an exact model ID.');}
   const runtimePlacement = bodyValue(text, "Runtime placement profile");
@@ -515,6 +517,7 @@ export function contractData(contractPath, options = {}) {
     autonomousEffectsDenied: bodyValue(text, "Autonomous effects denied") || "push, merge, deployment, service enablement, secret provisioning, Outcome Spec mutation, verifier mutation",
     acceptancePolicy: bodyValue(text, "Acceptance policy") || "verified is distinct from accepted; operator-judged Trials require explicit user acceptance",
     memoryModel: bodyValue(text, "Memory model"),
+    familyMemory: readFamilySelection(text),
     indexingSearchNeeds: bodyValue(text, "Indexing/search needs"),
     toolSystem: bodyValue(text, "Tool system"),
     inputDataTypes: bodyValue(text, "Input data types"),

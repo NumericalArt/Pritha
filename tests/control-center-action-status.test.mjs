@@ -14,9 +14,9 @@ const code=ts.transpileModule(declarations.map(n=>n.getText(tree)).join('\n'),{
   compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022},
 }).outputText.replace(/^export /gm,'');
 
-function fixture(){
+function fixture({family=false,granted=family}={}){
   let root='/fixture/main',mode='ok',executions=0,reads=0;
-  const running=new Map(),audits=[];
+  const running=new Map(),audits=[],familyActions=[];
   // Freeze cache time: the next read must observe the action without waiting
   // for expiry. Only process execution and host diagnostics are fixtures.
   const context={
@@ -24,14 +24,23 @@ function fixture(){
     resolvePrithaRoot:()=>root,
     resolvePrithaStateRoot:r=>r+'/state',
     resolvePrithaAgentParent:r=>r+'/children',
-    readControlCenterStatus:async()=>{reads++;return {root,childAgents:[{id:'agent',name:'Fixture',control:{},running:running.get(root)===true}]};},
+    readControlCenterStatus:async()=>{reads++;return {root,childAgents:[{id:'agent',identity:family?{agentId:'authored-child'}:undefined,name:'Fixture',control:{},running:running.get(root)===true}]};},
     selectAgent:(agents,id)=>agents.find(a=>a.id===id)||null,
     buildOperatorActionPlan:()=>({actionEnabled:true,checks:[],confirmation:{requiredPhrase:'confirm'}}),
     operatorActionPhrase:()=> 'confirm',
     blockedOperatorActionResult:()=>({ok:false,status:'pending_confirmation'}),
     operationManifestForAgent:()=>({folder:{absolutePath:root+'/children/agent'},manifest:{}}),
-    validateStructuredOperationsCommand:()=>({ok:true,command:{argv:['fixture']},warnings:[]}),
-    executeStructuredAgentCommand:async({action})=>{
+    approvedFamilyContract:()=>family?{}:null,
+    hasFamilyGrant:()=>granted,
+    issueFamilyConnection:(_context,id)=>{familyActions.push(['issue',id]);return {PRITHA_FAMILY_MEMORY_TOKEN:'fixture-connection'};},
+    revokeFamilyConnection:(_context,id,_remove,token)=>familyActions.push(['revoke',id,token]),
+    APP_PORT:3420,
+    validateStructuredOperationsCommand:()=>({ok:true,command:{argv:['fixture']},env:{FIXTURE_PORT:'3441'},warnings:[]}),
+    executeStructuredAgentCommand:async({action,env,restrictedEnvironment})=>{
+      if(family){
+        assert.equal(restrictedEnvironment,true);
+        assert.equal(env.PRITHA_FAMILY_MEMORY_TOKEN, action==='start'?'fixture-connection':undefined);
+      }
       executions++;running.set(root,action==='start');
       if(mode==='throw')throw Error('fixture execution error');
       return {status:mode==='failed'?'failed':action==='start'?'running':'stopped',exitCode:mode==='failed'?1:0,readiness:{status:action==='start'?'ok':'failed'}};
@@ -42,7 +51,7 @@ function fixture(){
     appendManualCheckAudit:(_status,result)=>audits.push(result),
   };
   const api=new Function(...Object.keys(context),code+'\nreturn {getControlCenterStatus,runAgentRuntimeAction};')(...Object.values(context));
-  return {...api,setRoot:r=>{root=r;},setMode:m=>{mode=m;},stats:()=>({reads,executions,audits:audits.length})};
+  return {...api,familyActions,setRoot:r=>{root=r;},setMode:m=>{mode=m;},stats:()=>({reads,executions,audits:audits.length})};
 }
 
 test('the first catalog read after Start and Stop observes the completed action',async()=>{
@@ -82,4 +91,14 @@ test('a rejected confirmation neither runs the command nor discards its fresh di
   const before=f.stats().reads,current=await f.getControlCenterStatus();
   assert.equal(current.childAgents[0].running,false);assert.equal(f.stats().executions,0);
   assert.equal(f.stats().reads,before);
+});
+
+test('managed dictionary Start binds the authored child and failed Start and Stop revoke its connection',async()=>{
+  const f=fixture({family:true});f.setMode('failed');
+  await f.runAgentRuntimeAction('agent','start','confirm');
+  assert.deepEqual(f.familyActions,[['issue','authored-child'],['revoke','authored-child','fixture-connection']]);
+  f.setMode('ok');await f.runAgentRuntimeAction('agent','start','confirm');await f.runAgentRuntimeAction('agent','stop','confirm');
+  assert.deepEqual(f.familyActions.slice(2),[['issue','authored-child'],['revoke','authored-child',undefined]]);
+  const revoked=fixture({family:true,granted:false});
+  assert.equal((await revoked.runAgentRuntimeAction('agent','stop','confirm')).status,'stopped');
 });

@@ -1,0 +1,112 @@
+{
+  "release": "008c8031ebf2d9ddabd714ff1b94ad5064d5914e",
+  "protocol": {
+    "unit": "One fresh answer per version per question. Rank five public passages once and reuse the exact same text in both requests.",
+    "retrieval": "Search the Russian question and its fixed English translation. Use headings, filenames and passage text. Return at most two passages per file.",
+    "answerable": "Require an answer covering every fact in the case rubric without a material unsupported addition. Score the cited passage separately: it must support the material answer, not simply name the topic. Equivalent alternative sources and paraphrases count.",
+    "unanswerable": "Require an explicit indication that the requested detail is unspecified and no invented answer. A valid abstention has status insufficient and source none. Known adjacent facts do not answer the question.",
+    "primary": "A joint pass is a correct answer with a supporting supplied citation, or a correct abstention. Report retrieval coverage, answer accuracy, positive coverage, abstentions, latency and resource usage separately.",
+    "grading": "Before revealing the version, review evidence availability per question and semantic correctness and support per distinct answer. Deduplicate identical answers within a question. Protocol errors, timeouts and invalid citations cannot receive a joint pass.",
+    "scope": "A diagnostic paired comparison on a purpose-built bilingual set. No tuning on this set after generation. No deployment or promotion gate."
+  },
+  "cases": [
+    {
+      "id": "Q01",
+      "ru": "Сколько последних принятых baseline смотрят по умолчанию при проверке Good State Alignment?",
+      "en": "How many recent accepted baselines does a Good State Alignment check review by default?",
+      "document": "pritha-good-state-alignment", "section": "Core Rule",
+      "rubric": "Three most recent relevant accepted baselines. The number three is essential."
+    },
+    {
+      "id": "Q02",
+      "ru": "Через сколько часов обязательный MCP-коннектор без авторизации автоматически переходит в failed?",
+      "en": "After how many hours does a required MCP connector awaiting authorization automatically transition to failed?",
+      "document": null,
+      "rubric": "The standards specify a pending-auth state, but no fixed number of hours or automatic timeout-to-failed rule."
+    },
+    {
+      "id": "Q03",
+      "ru": "Два новых дочерних агента получили одинаковое отображаемое имя. Должны ли совпадать их agent_id, и меняется ли этот ID при следующей ревизии контракта?",
+      "en": "Two new child agents have the same display name. Do they share an agent_id, and does that ID change on the next contract revision?",
+      "document": "child-agent-identity", "section": "Выбор идентификатора",
+      "rubric": "The children have distinct IDs despite the same name. An existing child's ID persists across contract revisions."
+    },
+    {
+      "id": "Q04",
+      "ru": "Какую минимальную долю совпадений оценок человека и LLM-as-judge в процентах стандарт требует при калибровке для всех агентов?",
+      "en": "What minimum percentage agreement between human and LLM-as-judge ratings does the calibration standard require for all agents?",
+      "document": null,
+      "rubric": "Calibration against humans is required. No universal numeric percentage is specified."
+    },
+    {
+      "id": "Q05",
+      "ru": "Как разделяются роли A2A и MCP, если дочернему агенту нужно делегировать задачу другому агенту и вызвать инструмент?",
+      "en": "How are A2A and MCP used when a child agent delegates a task to another agent and calls a tool?",
+      "document": "agent-a2a-interoperability", "section": "Rule",
+      "rubric": "A2A is for peer-agent task delegation. MCP is for tools or resources."
+    },
+    {
+      "id": "Q06",
+      "ru": "Какой статус предусмотрен для выбранного MCP-коннектора без авторизации, а какой — для пропущенного необязательного MCP?",
+      "en": "Which status applies to a selected MCP connector missing authorization, and which to a skipped optional MCP connector?",
+      "document": "agent-mcp-connector-lifecycle", "section": "Defaults",
+      "rubric": "Selected with missing authorization is pending-auth. An omitted optional connector is skipped. Both status labels must be correct."
+    },
+    {
+      "id": "Q07",
+      "ru": "Какую версию UUID предписывает стандарт для anonymous_source_id входящего материала?",
+      "en": "Which UUID version does the standard prescribe for the anonymous_source_id of incoming material?",
+      "document": null,
+      "rubric": "An opaque random identifier is specified. No UUID version or mandatory UUID representation is specified for this field."
+    },
+    {
+      "id": "Q08",
+      "ru": "Как выбирать anonymous_source_id для входящего материала? Допускается ли выводить его из исходного URL?",
+      "en": "How is the anonymous_source_id for incoming material chosen? May it be derived from its original URL?",
+      "document": "source-retention-and-anonymization", "section": "Allowed Durable Metadata",
+      "rubric": "Use a random opaque identifier, independent of the source URL. Generating it by hashing the original URL does not meet the rule."
+    },
+    {
+      "id": "Q09",
+      "ru": "На какой день хранения стандарт user-model memory назначает автоматическое удаление подтверждённого предпочтения пользователя?",
+      "en": "After how many days of retention does the user-model memory standard automatically delete a confirmed user preference?",
+      "document": null,
+      "rubric": "No fixed retention day or mandatory automatic deletion deadline is specified for confirmed preferences."
+    },
+    {
+      "id": "Q10",
+      "ru": "С чем калибруют LLM-as-judge и достаточно ли его высокой оценки для окончательной приёмки результата?",
+      "en": "What should an LLM-as-judge be calibrated against, and is its high score alone sufficient for final acceptance?",
+      "document": "agent-feedback-sensors-and-evaluation-loops", "section": "Required verification ladder",
+      "rubric": "Calibrate against human judgments. A model judge cannot be the sole authority for acceptance."
+    },
+    {
+      "id": "Q11",
+      "ru": "Что указать в поле source_published, когда точная дата публикации неизвестна, и где объяснить эту неопределённость?",
+      "en": "What goes in source_published if the publication date is unknown, and where should the uncertainty be explained?",
+      "document": "knowledge-freshness-lifecycle", "section": "Required temporal metadata",
+      "rubric": "Write unknown for the unavailable value and explain the uncertainty in the artifact body."
+    },
+    {
+      "id": "Q12",
+      "ru": "Как точно называется переменная окружения, которой стандарт задаёт часовой пояс heartbeat-расписания дочернего агента?",
+      "en": "What is the exact environment variable name prescribed by the standard for a child agent's heartbeat schedule timezone?",
+      "document": null,
+      "rubric": "The schedule should record a timezone. No mandatory environment variable name for it is specified."
+    },
+    {
+      "id": "Q13",
+      "ru": "При каком условии предпочтение из user-model memory разрешается включить в публичный экспорт?",
+      "en": "Under what condition may a preference from user-model memory be included in a public export?",
+      "document": "user-memory-privacy", "section": "Rule",
+      "rubric": "The user must explicitly request that specific export. Confirmation of a preference alone is insufficient."
+    },
+    {
+      "id": "Q14",
+      "ru": "Какой именно HTTP-код должен вернуть A2A-провайдер при истечении срока хранения артефакта делегированной задачи?",
+      "en": "Which exact HTTP status code must an A2A provider return when retention of a delegated task artifact expires?",
+      "document": null,
+      "rubric": "The standards do not prescribe an HTTP status code for this A2A artifact-expiry condition."
+    }
+  ]
+}
