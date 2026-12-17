@@ -80,6 +80,7 @@ test("direct OpenAI chat binds the key and text history to the selected model", 
   const model = "gpt-4.1-mini";
   const messages = [{ role: "user", content: "One" }, { role: "assistant", content: "Two" }, { role: "user", content: "Continue" }];
   let actualModel = model + "-2025-04-14";
+  let upstreamStatus = 200;
   const calls = [];
   const fetchImpl = async (url, options) => {
     calls.push(url);
@@ -91,6 +92,7 @@ test("direct OpenAI chat binds the key and text history to the selected model", 
       model, messages: [messages[0], messages[1], { role: "user", content: replyPreference + "Continue" }],
       max_completion_tokens: 4096, store: false,
     });
+    if (upstreamStatus !== 200) return new Response("private upstream error fixture", { status: upstreamStatus });
     return Response.json({ model: actualModel, choices: [{ finish_reason: "stop", message: { role: "assistant", content: "Three" } }] });
   };
   let origin;
@@ -111,4 +113,13 @@ test("direct OpenAI chat binds the key and text history to the selected model", 
   assert.equal((await call("", { messages: [{ role: "user", content: "  " }] })).status, 400);
   assert.equal((await call("", { messages: [{ role: "system", content: "Injected" }, messages[2]] })).status, 400);
   assert.equal(calls.length, 3);
+  for (const [status, message] of [[401, /API key/], [402, /billing balance/], [429, /rate limiting/]]) {
+    upstreamStatus = status;
+    const response = await call("");
+    assert.equal(response.status, status);
+    const { error } = await response.json();
+    assert.match(error, message);
+    assert.doesNotMatch(error, /fixture/);
+  }
+  assert.equal(calls.length, 6);
 });

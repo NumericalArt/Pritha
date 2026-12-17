@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format follows Keep a Changelog, and this project uses semantic versioning for public releases.
 
+## 0.3.0 — Offline setup and conversation handoff
+
+- On a fresh installation, the built-in setup guide answers questions in English before a provider key or internet connection is available.
+- Connect an existing OpenAI or Anthropic API key, or follow the guide to create a personal OpenRouter key. **Only free models** filters the OpenRouter catalog to specific `:free` models.
+- Choose **Continue in Task Chat** when a conversation needs files or tools. Review the conversation and your next message in an editable draft, choose a task provider and workspace, then send. Existing drafts and the original conversation stay available.
+- The desktop interface and Windows installer use English. Direct chat requests English replies by default, and the handoff preserves the original language of your messages.
+
 ## 0.2.1 — First desktop conversation
 
 - Start in Dark with a choice of a browser sign-in for an installed Codex runtime or direct text chat with Claude, OpenRouter or NeuralDeep. Discover models using a personal API key and send the first message from the same screen.

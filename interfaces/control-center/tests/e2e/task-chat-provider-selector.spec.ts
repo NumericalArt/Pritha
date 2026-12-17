@@ -38,6 +38,37 @@ async function newDraft(page:Page,width=1440){
   await page.locator('button.codex-new-chat:visible',{hasText:'New chat'}).first().click();
   await expect(page.getByLabel('New chat provider',{exact:true})).toBeEnabled();
 }
+test('a restored Connect & chat draft sends the reviewed context and file to the selected task provider', async ({page}) => {
+  const f = await fixture(page);
+  f.changeDefault('openrouter');
+  const context = 'Check the file.\n\nReply in English by default.\n\nEarlier conversation from Connect & chat (Claude · claude-fixture), for context:\n\nUser\n> Keep the headings.\n\nAssistant\n> Agreed.';
+  await page.addInitScript(text => {
+    sessionStorage.setItem('pritha.task-chat.drafts.v1', JSON.stringify({
+      version: 1, newDraftId: 'draft_handoff', drafts: {draft_handoff: text},
+      revisions: {}, creationIds: {}, pending: {}, pendingNew: {},
+    }));
+  }, context);
+  await page.goto('/task-chat?group=my_chats');
+  const composer = page.getByLabel('Message Pritha', {exact:true});
+  await expect(composer).toHaveValue(context);
+  await page.getByLabel('New chat provider', {exact:true}).selectOption('codex');
+  await page.getByLabel('New chat workspace', {exact:true}).selectOption('read-only');
+  await page.locator('input[type="file"]').setInputFiles({name:'notes.txt', mimeType:'text/plain', buffer:Buffer.from('Original headings')});
+  await expect(page.getByLabel('Draft attachments').getByText('Ready', {exact:true})).toBeVisible();
+  const reviewed = context + '\n\nUse the attached notes.';
+  await composer.fill(reviewed);
+  expect(f.requests).toHaveLength(0);
+  await page.getByRole('button', {name:'Send', exact:true}).click();
+  await expect.poll(() => f.requests.length).toBe(1);
+  const {connectorId, workspace, initialTurn} = f.requests[0].body;
+  expect(connectorId).toBe('codex');
+  expect(workspace).toEqual({mode:'read-only'});
+  expect(initialTurn.input[0].text).toBe(reviewed);
+  expect(initialTurn.attachments).toHaveLength(1);
+  expect(f.writes()).toBe(0);
+  await f.finish(0, 'chat_handoff_with_file');
+  await expect(page).toHaveURL(/chat_handoff_with_file/);
+});
 test('a direct request in a new draft starts a proposal with no manual slug or factory switch',async({page})=>{
   const f=await fixture(page,false,true);await page.goto('/task-chat?group=my_chats&chat=chat_native_saved');await newDraft(page);
   await page.locator('.codex-composer textarea').fill('Создай агента, который возвращает заголовок в JSON.');

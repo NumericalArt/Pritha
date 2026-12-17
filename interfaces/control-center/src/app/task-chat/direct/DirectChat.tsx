@@ -17,6 +17,7 @@ type Connection = ApiProvider | "codex" | "help";
 type Model = { id: string; label: string };
 const savedConnection = "pritha-desktop-connection-v1";
 const previousChat = "pritha-desktop-direct-chat-v1";
+const openRouterFreePreference = "pritha-desktop-openrouter-free-only-v1";
 
 function isConnection(value: unknown): value is Connection {
   return typeof value === "string" && (value === "codex" || value === "help" || Object.hasOwn(connections, value));
@@ -66,20 +67,34 @@ function ApiChat({ provider, startFree }: { provider: ApiProvider; startFree: bo
   const [messages, setMessages] = useState<Message[]>([]);
   const [model, setModel] = useState("");
   const [models, setModels] = useState<Model[]>([]);
-  const [freeOnly, setFreeOnly] = useState(startFree);
+  const [freePreference, setFreePreference] = useState<boolean | null>(startFree ? true : null);
+  const freeOnly = provider === "openrouter" && (freePreference ?? (messages.length > 0 && model.endsWith(":free")));
   const [key, setKey] = useState("");
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState<"models" | "message" | null>(null);
   const [notice, setNotice] = useState("");
   const active = useRef<AbortController | null>(null);
 
+  function chooseFreeModels(value: boolean) {
+    setFreePreference(value);
+    try { localStorage.setItem(openRouterFreePreference, String(value)); } catch { /* Applies for this visit. */ }
+  }
+
   useEffect(() => {
+    if (provider === "openrouter") {
+      if (startFree) chooseFreeModels(true);
+      else {
+        try {
+          const saved = localStorage.getItem(openRouterFreePreference);
+          if (saved === "true" || saved === "false") setFreePreference(saved === "true");
+        } catch { /* Use the saved conversation's model when available. */ }
+      }
+    }
     try {
       const row = JSON.parse(localStorage.getItem(storage) || "null");
       if (typeof row?.model === "string" && Array.isArray(row.messages) &&
           row.messages.every((m: Message) => ["user", "assistant"].includes(m?.role) && typeof m.content === "string")) {
         setModel(row.model); setMessages(row.messages);
-        if (row.messages.length) setFreeOnly(startFree || (provider === "openrouter" && row.model.endsWith(":free")));
       }
     } catch { /* Saved history is optional. */ }
     return () => active.current?.abort();
@@ -127,7 +142,7 @@ function ApiChat({ provider, startFree }: { provider: ApiProvider; startFree: bo
     </label>
     {provider === "openrouter" && <label className={styles.toggle}>
       <input type="checkbox" checked={freeOnly} disabled={!!busy} onChange={event => {
-        setFreeOnly(event.target.checked); setModels([]); setNotice("");
+        chooseFreeModels(event.target.checked); setModels([]); setNotice("");
         if (!messages.length) setModel("");
       }} /> Only free models
     </label>}

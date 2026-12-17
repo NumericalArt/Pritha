@@ -108,19 +108,33 @@ try {
       await page.getByRole("button", { name: "Open OpenRouter connection" }).click();
       const filter = page.getByLabel("Only free models");
       assert.ok(await filter.isChecked());
-      await page.route("**/api/desktop/direct-chat/models", route => route.fulfill({ json: { models: [
-        { id: "example/paid", label: "Paid fixture" }, { id: "example/test:free", label: "Free fixture" },
-      ] } }));
+      await page.reload();
+      await page.getByRole("checkbox", { name: "Only free models", checked: true }).waitFor();
+      const catalog = [{ id: "example/paid", label: "Paid fixture" }];
+      await page.route("**/api/desktop/direct-chat/models", route => route.fulfill({ json: { models: catalog } }));
       await page.getByLabel("OpenRouter API key").fill("synthetic-value");
+      await page.getByRole("button", { name: "Find models" }).click();
+      await page.getByRole("alert").filter({ hasText: "No free models are available" }).waitFor();
+      assert.equal(await page.getByLabel("OpenRouter model ID").inputValue(), "");
+      catalog.push({ id: "example/test:free", label: "Free fixture" });
       await page.getByRole("button", { name: "Find models" }).click();
       const freeModels = page.getByRole("combobox", { name: "OpenRouter model ID" });
       await freeModels.waitFor();
       assert.deepEqual(await freeModels.locator("option").allTextContents(), ["Free fixture"]);
       await page.unroute("**/api/desktop/direct-chat/models");
       await filter.uncheck();
+      await filter.check();
+      await page.getByLabel("OpenRouter model ID").fill("example/paid");
+      const directMessage = page.getByRole("textbox", { name: "Message", exact: true });
+      await directMessage.fill("Check this model.");
+      const beforePaidAttempt = requests.length;
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      await page.getByRole("alert").filter({ hasText: "ending in :free" }).waitFor();
+      assert.equal(requests.length, beforePaidAttempt, "a paid ID must never reach the provider in free-only mode");
+      await filter.uncheck();
       await page.getByLabel("OpenRouter model ID").fill("invalid");
       await page.getByLabel("OpenRouter API key").fill("synthetic-value");
-      await page.getByLabel("Message", { exact: true }).fill("An offline validation check.");
+      await directMessage.fill("An offline validation check.");
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await page.getByRole("alert").filter({ hasText: "full ID" }).waitFor();
       // The window exercises selection and sends a first message against a deterministic reply.
@@ -140,10 +154,10 @@ try {
       await page.getByLabel("Claude API key").fill("synthetic-value");
       await page.getByRole("button", { name: "Find models" }).click();
       await page.getByRole("combobox", { name: "Claude model ID" }).waitFor();
-      await page.getByLabel("Message", { exact: true }).fill("Hello");
+      await directMessage.fill("Hello");
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await page.getByRole("log").getByText("First reply.").waitFor();
-      await page.getByLabel("Message", { exact: true }).fill("Now check the file.");
+      await directMessage.fill("Now check the file.");
       await continueInTaskChat.click();
       await page.waitForFunction(() => document.querySelector('[aria-label="Message Pritha"]')?.value.includes("Now check the file."));
       const transferred = await composer.inputValue();

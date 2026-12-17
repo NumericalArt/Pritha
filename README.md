@@ -12,14 +12,14 @@ Open the installer for your computer. Pritha includes Node.js, opens the local C
 
 | Computer | Download | Open |
 | --- | --- | --- |
-| macOS 13.5+ with Apple silicon (M-series) | [Pritha for Apple silicon](https://github.com/NumericalArt/Pritha/releases/download/v0.2.1/Pritha-mac-arm64.dmg) | Open the disk image, drag Pritha to Applications and open it. |
-| macOS 13.5+ with Intel | [Pritha for Intel Mac](https://github.com/NumericalArt/Pritha/releases/download/v0.2.1/Pritha-mac-x64.dmg) | Open the disk image, drag Pritha to Applications and open it. |
-| Windows 10/11 x64 | [Pritha for Windows](https://github.com/NumericalArt/Pritha/releases/download/v0.2.1/Pritha-win-x64.exe) | Open the installer, then launch Pritha from Start. |
-| Ubuntu / Debian x64 | [Pritha for Linux](https://github.com/NumericalArt/Pritha/releases/download/v0.2.1/Pritha-linux-x64.deb) | Open the package with your software installer, click Install and launch Pritha. |
+| macOS 13.5+ with Apple silicon (M-series) | [Pritha for Apple silicon](https://github.com/NumericalArt/Pritha/releases/download/v0.3.0/Pritha-mac-arm64.dmg) | Open the disk image, drag Pritha to Applications and open it. |
+| macOS 13.5+ with Intel | [Pritha for Intel Mac](https://github.com/NumericalArt/Pritha/releases/download/v0.3.0/Pritha-mac-x64.dmg) | Open the disk image, drag Pritha to Applications and open it. |
+| Windows 10/11 x64 | [Pritha for Windows](https://github.com/NumericalArt/Pritha/releases/download/v0.3.0/Pritha-win-x64.exe) | Open the installer, then launch Pritha from Start. |
+| Ubuntu / Debian x64 | [Pritha for Linux](https://github.com/NumericalArt/Pritha/releases/download/v0.3.0/Pritha-linux-x64.deb) | Open the package with your software installer, click Install and launch Pritha. |
 
-On first launch, **Connect & chat** lets you sign in to an installed Codex app or choose a text model with a Claude, OpenRouter or NeuralDeep API key. Choose **Find models**, select a model, write a message and press **Send**. **Knowledge** works offline. Try searching for `bootstrap`. Use **Task Chat** for work with files and tools. [Desktop guide](docs/desktop.md) · [Инструкция на русском](README.ru.md)
+On first launch, **Connect & chat** opens an English setup guide that works offline. Ask how to use a free OpenRouter model or connect an existing OpenAI, Anthropic, or NeuralDeep key. You can also sign in to an installed Codex runtime. When you need files or tools, choose **Continue in Task Chat**, review the draft, select a ready task provider, and send. **Knowledge** also works offline. Try searching for `bootstrap`. [Desktop guide](docs/desktop.md) · [Инструкция на русском](README.ru.md)
 
-The v0.2.1 Mac and Windows downloads do not have a publisher certificate. macOS Gatekeeper or Windows SmartScreen may stop the first launch. [Release details](https://github.com/NumericalArt/Pritha/releases/tag/v0.2.1)
+The v0.3.0 Mac and Windows downloads do not have a publisher certificate. macOS Gatekeeper or Windows SmartScreen may stop the first launch. [Release details](https://github.com/NumericalArt/Pritha/releases/tag/v0.3.0)
 
 ## Download and search
 
@@ -55,12 +55,12 @@ agent projects, contracts, registry and history belong to each local installatio
 
 1. In **Settings**, choose a ready provider that supports agent creation. Start a new **Task Chat** and ask it to build an agent. To set the project name yourself, select **Create new agent** and enter a name such as `release-notes`.
 2. Describe what goes in and what should come out. For example, “Build an agent that reads two release notes and lists the changes that require me to update my configuration. Return an empty list if no change is required.”
-3. Review the **Contract** for the agent’s tools, permissions and build budget. Then review the **Outcome Spec** for the result and the examples that will count as success. In v0.2.1, you approve these separately before the build.
+3. Review the **Contract** for the agent’s tools, permissions and build budget. Then review the **Outcome Spec** for the result and the examples that will count as success. In v0.3.0, you approve these separately before the build.
 4. Try the checked version yourself. For API agents with protected HTTP and CLI examples, the delivery panel shows the project or build directory, the verified commit, a command to run and the output Pritha observed. You decide whether to accept the result.
 
 ### Choose the provider for Pritha and the model for the agent
 
-**Task Chat** supports Codex, Claude Code, OpenRouter, Local, and NeuralDeep. Choose the provider you prefer for new chats. Existing chats keep their provider and model. Settings shows the runtime, credentials and capabilities available for each. The external task connectors with tools require a supported CLI and the macOS sandbox in v0.2.1. Offline knowledge search and the desktop text chat have different requirements. [Provider setup](START_HERE.md) · [Connect Claude](docs/claude-connection.md)
+**Task Chat** supports Codex, Claude Code, OpenRouter, Local, and NeuralDeep. Choose the provider you prefer for new chats. Existing chats keep their provider and model. Settings shows the runtime, credentials and capabilities available for each. The external task connectors with tools require a supported CLI and the macOS sandbox in v0.3.0. Offline knowledge search and the desktop text chat have different requirements. [Provider setup](START_HERE.md) · [Connect Claude](docs/claude-connection.md)
 
 Choose the model for the finished agent according to its job. A deterministic agent can run without a model. If the agent needs the built-in API client, specify the exact Anthropic, OpenRouter, or NeuralDeep model in its contract. The agent uses its own credentials, independently of the model that built it. [Child model setup](07_workflows/child-provider-setup.md)
 
