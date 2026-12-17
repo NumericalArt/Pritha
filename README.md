@@ -4,7 +4,7 @@
   <img src="docs/assets/pritha-logo.png" alt="Pritha logo" width="220">
 </p>
 
-**A local-first, Codex-native agent foundry and knowledge OS.**
+**Describe what you want an AI agent to do.** Pritha draws on its engineering knowledge and the sources you choose, then builds and tests the agent against your requirements. You get a local project you can inspect and improve.
 
 ## Download the desktop app
 

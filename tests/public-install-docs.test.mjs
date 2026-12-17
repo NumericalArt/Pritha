@@ -42,12 +42,17 @@ test("both READMEs lead to the same downloadable ZIP and working search commands
   assert.equal(JSON.parse(text("package.json")).scripts.start, "node scripts/bootstrap.mjs prepare --profile minimal");
 });
 
-test("README presents the Codex-first core before optional operator surfaces", () => {
+test("README introduces the agent builder and explains how to start in Codex", () => {
   const body = text("README.md");
+  const introduction = body.split(/^## /m, 1)[0];
   const startPosition = body.indexOf("## Start In Codex");
   const optionalPosition = body.indexOf("## Optional Control Center And Voice");
 
-  assert.match(body, /local-first, Codex-native agent foundry and knowledge OS/i);
+  assert.match(introduction, /AI agent/i);
+  assert.match(introduction, /sources/i);
+  assert.match(introduction, /requirements/i);
+  assert.match(introduction, /local project/i);
+  assert.doesNotMatch(introduction, /Codex-native/i);
   assert.match(body, /primary workbench is a Codex task/i);
   assert.match(body, /Set up and start Pritha\./);
   assert.match(body, /bootstrap\.mjs prepare --profile local/);
