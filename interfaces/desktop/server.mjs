@@ -9,7 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { directChat } from "./direct-chat.mjs";
 import { childProviderConfiguration, requestChildModel } from "./Pritha/scripts/lib/child-model-client.mjs";
-import { desktopChatModels } from "./Pritha/scripts/lib/desktop-chat-models.mjs";
+import { desktopChatModels, requestOpenAIText } from "./Pritha/scripts/lib/desktop-chat-models.mjs";
 import { prepareWorkspace } from "./workspace.mjs";
 import { prithaRootEnvironment, resolvePrithaStateRoot, resolvePrithaAgentParent } from "./Pritha/scripts/lib/paths.mjs";
 import { resolvePrithaMemoryDatabase } from "./Pritha/scripts/lib/state-files.mjs";
@@ -48,7 +48,7 @@ const server = createServer((req, res) => {
   }
   delete req.headers["x-pritha-desktop"];
   if (req.url === "/api/desktop/direct-chat" || req.url === "/api/desktop/direct-chat/models") {
-    void directChat(req, res, origin, { configure: childProviderConfiguration, requestModel: requestChildModel, listModels: desktopChatModels });
+    void directChat(req, res, origin, { configure: childProviderConfiguration, requestModel: requestChildModel, listModels: desktopChatModels, requestOpenAI: requestOpenAIText });
     return;
   }
   handle(req, res);

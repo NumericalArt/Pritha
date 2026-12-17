@@ -2,26 +2,34 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CodexConnection } from "./CodexConnection";
+import { ContinueConversation, type Message } from "./ContinueConversation";
+import { SetupGuide } from "./SetupGuide";
 import styles from "./direct.module.css";
 
 const connections = {
+  openai: { label: "OpenAI · API", name: "OpenAI", keys: "https://platform.openai.com/api-keys" },
   claude: { label: "Claude · Anthropic API", name: "Claude", keys: "https://platform.claude.com/settings/keys" },
   openrouter: { label: "OpenRouter · API", name: "OpenRouter", keys: "https://openrouter.ai/settings/keys" },
   neuraldeep: { label: "NeuralDeep · API", name: "NeuralDeep", keys: "https://neuraldeep.ru" },
 } as const;
 type ApiProvider = keyof typeof connections;
-type Connection = ApiProvider | "codex" | "";
-type Message = { role: "user" | "assistant"; content: string };
+type Connection = ApiProvider | "codex" | "help";
 type Model = { id: string; label: string };
 const savedConnection = "pritha-desktop-connection-v1";
 const previousChat = "pritha-desktop-direct-chat-v1";
 
-function isConnection(value: unknown): value is Exclude<Connection, ""> {
-  return typeof value === "string" && (value === "codex" || Object.hasOwn(connections, value));
+function isConnection(value: unknown): value is Connection {
+  return typeof value === "string" && (value === "codex" || value === "help" || Object.hasOwn(connections, value));
 }
 
 export function DirectChat() {
-  const [connection, setConnection] = useState<Connection>("");
+  const [connection, setConnection] = useState<Connection>("help");
+  const [startFree, setStartFree] = useState(false);
+  function choose(value: Connection, onlyFree = false) {
+    setStartFree(onlyFree);
+    setConnection(value);
+    try { localStorage.setItem(savedConnection, value); } catch { /* Applies for this visit. */ }
+  }
   useEffect(() => {
     const requested = new URLSearchParams(location.search).get("connect");
     if (isConnection(requested)) { setConnection(requested); return; }
@@ -33,31 +41,32 @@ export function DirectChat() {
   }, []);
   return <section className={styles.chat}>
     <h1>Connect &amp; chat</h1>
-    <p>Choose how Pritha should reach your model.</p>
     <label className={styles.field}>Connection
       <select value={connection} onChange={event => {
         const value = event.currentTarget.value;
         if (!isConnection(value)) return;
-        setConnection(value);
-        try { localStorage.setItem(savedConnection, value); } catch { /* Applies for this visit. */ }
+        choose(value);
       }}>
-        <option value="" disabled>Choose a connection</option>
+        <option value="help">Setup guide · offline</option>
         <optgroup label="Installed application"><option value="codex">Codex · App Server</option></optgroup>
         <optgroup label="Text chat with an API key">{Object.entries(connections).map(([id, info]) =>
           <option value={id} key={id}>{info.label}</option>)}</optgroup>
       </select>
     </label>
-    {connection === "codex" ? <CodexConnection /> : connection ? <ApiChat key={connection} provider={connection} /> : null}
+    {connection === "help" ? <SetupGuide connect={provider => choose(provider, provider === "openrouter")} /> :
+      connection === "codex" ? <CodexConnection /> : <ApiChat key={connection} provider={connection} startFree={startFree} />}
+    {connection !== "help" && <button type="button" className="codex-text-action" onClick={() => choose("help")}>Ask the setup guide</button>}
     <Link className={styles.offline} href="/knowledge">Browse Knowledge offline</Link>
   </section>;
 }
 
-function ApiChat({ provider }: { provider: ApiProvider }) {
+function ApiChat({ provider, startFree }: { provider: ApiProvider; startFree: boolean }) {
   const info = connections[provider];
   const storage = provider === "openrouter" ? previousChat : previousChat + "-" + provider;
   const [messages, setMessages] = useState<Message[]>([]);
   const [model, setModel] = useState("");
   const [models, setModels] = useState<Model[]>([]);
+  const [freeOnly, setFreeOnly] = useState(startFree);
   const [key, setKey] = useState("");
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState<"models" | "message" | null>(null);
@@ -70,13 +79,18 @@ function ApiChat({ provider }: { provider: ApiProvider }) {
       if (typeof row?.model === "string" && Array.isArray(row.messages) &&
           row.messages.every((m: Message) => ["user", "assistant"].includes(m?.role) && typeof m.content === "string")) {
         setModel(row.model); setMessages(row.messages);
+        if (row.messages.length) setFreeOnly(startFree || (provider === "openrouter" && row.model.endsWith(":free")));
       }
     } catch { /* Saved history is optional. */ }
     return () => active.current?.abort();
-  }, [storage]);
+  }, [storage, provider, startFree]);
 
   async function submit(action: "models" | "message") {
     if (active.current || !key.trim() || (action === "message" && (!draft.trim() || !model.trim()))) return;
+    if (action === "message" && freeOnly && !model.trim().endsWith(":free")) {
+      setNotice("Choose a specific OpenRouter model ending in :free.");
+      return;
+    }
     const controller = new AbortController();
     active.current = controller; setBusy(action); setNotice("");
     const next: Message[] = [...messages, { role: "user", content: draft.trim() }];
@@ -88,8 +102,9 @@ function ApiChat({ provider }: { provider: ApiProvider }) {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "The provider could not complete the request.");
       if (action === "models") {
-        const rows: Model[] = result.models;
-        if (!Array.isArray(rows) || !rows.length) throw new Error("No text models are available for this key.");
+        if (!Array.isArray(result.models)) throw new Error("Could not read the model catalog.");
+        const rows: Model[] = freeOnly ? result.models.filter((row: Model) => row.id.endsWith(":free")) : result.models;
+        if (!rows.length) throw new Error(freeOnly ? "No free models are available for this key right now." : "No text models are available for this key.");
         setModels(rows);
         if (!messages.length && !rows.some(row => row.id === model)) setModel(rows[0].id);
       } else {
@@ -110,6 +125,15 @@ function ApiChat({ provider }: { provider: ApiProvider }) {
       <input type="password" autoComplete="off" spellCheck={false} required maxLength={8192} value={key} disabled={!!busy}
         onChange={event => { setKey(event.currentTarget.value); setModels([]); setNotice(""); }} />
     </label>
+    {provider === "openrouter" && <label className={styles.toggle}>
+      <input type="checkbox" checked={freeOnly} disabled={!!busy} onChange={event => {
+        setFreeOnly(event.target.checked); setModels([]); setNotice("");
+        if (!messages.length) setModel("");
+      }} /> Only free models
+    </label>}
+    {freeOnly && messages.length > 0 && !model.endsWith(":free") && <p role="status">
+      This saved conversation uses {model}. Clear the conversation to choose a free model, or turn off Only free models to keep using it.
+    </p>}
     <div className={styles.actions}>
       <button type="button" className="outline-button" disabled={!key.trim() || !!busy} onClick={() => void submit("models")}>{busy === "models" ? "Loading models…" : "Find models"}</button>
       <a href={info.keys} target="_blank" rel="noreferrer">Get an API key</a>
@@ -131,8 +155,10 @@ function ApiChat({ provider }: { provider: ApiProvider }) {
       {messages.length > 0 && !busy && <button className="outline-button" type="button" onClick={() => {
         try { localStorage.removeItem(storage); } catch { setNotice("Could not clear the saved conversation."); return; }
         setMessages([]); setNotice(""); setDraft("");
+        if (freeOnly && !model.endsWith(":free")) setModel(models[0]?.id ?? "");
       }}>Clear conversation</button>}
     </div>
     {notice && <p role="alert">{notice}</p>}
+    <ContinueConversation messages={messages} source={info.name + " · " + model} nextRequest={draft} disabled={!!busy} />
   </form>;
 }

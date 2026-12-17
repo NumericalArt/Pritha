@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { directChat } from "../interfaces/desktop/direct-chat.mjs";
 import { childProviderConfiguration, requestChildModel } from "../scripts/lib/child-model-client.mjs";
+import { desktopChatModels, requestOpenAIText } from "../scripts/lib/desktop-chat-models.mjs";
 
 test("desktop direct chat sends only submitted text to the selected API model without any client or tools", async t => {
   const calls = [];
@@ -34,7 +35,6 @@ test("desktop direct chat sends only submitted text to the selected API model wi
 });
 
 test("Claude and NeuralDeep connect to their own catalog and deliver a complete first reply", async t => {
-  const { desktopChatModels } = await import("../scripts/lib/desktop-chat-models.mjs");
   const calls = [];
   const endpoints = new Map([
     ["https://api.anthropic.com/v1/models?limit=100", { data: [{ id: "claude-test-model", display_name: "Test" }], has_more: false }],
@@ -72,4 +72,37 @@ test("Claude and NeuralDeep connect to their own catalog and deliver a complete 
   }
   assert.equal((await call("/models", { provider: "https://example.test" })).status, 400);
   assert.equal(calls.length, 4);
+});
+
+test("direct OpenAI chat binds the key and text history to the selected model", async t => {
+  const model = "gpt-4.1-mini";
+  const messages = [{ role: "user", content: "One" }, { role: "assistant", content: "Two" }, { role: "user", content: "Continue" }];
+  let actualModel = model + "-2025-04-14";
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    calls.push(url);
+    assert.equal(options.headers.authorization, "Bearer fixture-only");
+    assert.equal(options.redirect, "error");
+    if (url === "https://api.openai.com/v1/models") return Response.json({ data: [{ id: model }, { id: "text-embedding-3-small" }] });
+    assert.equal(url, "https://api.openai.com/v1/chat/completions");
+    assert.deepEqual(JSON.parse(options.body), { model, messages, max_completion_tokens: 4096, store: false });
+    return Response.json({ model: actualModel, choices: [{ finish_reason: "stop", message: { role: "assistant", content: "Three" } }] });
+  };
+  let origin;
+  const server = createServer((req, res) => void directChat(req, res, origin, {
+    listModels: (provider, key) => desktopChatModels(provider, key, fetchImpl),
+    requestOpenAI: (id, history, auth) => requestOpenAIText(id, history, { ...auth, fetchImpl }),
+  }));
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  origin = "http://127.0.0.1:" + server.address().port;
+  const call = (path, body = {}) => fetch(origin + "/api/desktop/direct-chat" + path, { method: "POST",
+    headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ provider: "openai", key: "fixture-only", model, messages, ...body }) });
+  assert.deepEqual(await (await call("/models")).json(), { models: [{ id: model, label: model }] });
+  assert.deepEqual(await (await call("")).json(), { text: "Three" });
+  actualModel = "gpt-different";
+  assert.equal((await call("")).status, 422);
+  assert.equal((await call("", { key: "" })).status, 401);
+  assert.equal((await call("", { messages: [{ role: "system", content: "Injected" }, messages[2]] })).status, 400);
+  assert.equal(calls.length, 3);
 });

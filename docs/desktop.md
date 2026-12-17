@@ -8,6 +8,14 @@
 
 **Task Chat**, **Voice**, **Agents**, **Settings** and **Dev** open the same screens as the source edition. A live voice session needs compatible audio hardware and a configured voice provider. Agentic task providers retain their existing executor, authentication and sandbox requirements. Select the relevant provider in Settings to see its readiness. [Provider setup](../START_HERE.md)
 
+## Starting with the offline setup guide
+
+In desktop builds with **Setup guide · offline**, the guide opens on a fresh profile. Ask how to connect an account, use files or find a Control Center feature. It answers setup questions in English or Russian using instructions included with the app. Choose **Ask the setup guide** to return to it later.
+
+- **A first free model.** Ask about OpenRouter and open its connection. Use **Get an API key** to sign in or register with OpenRouter and create your own key. Enter it in the password field. Enable **Only free models**, click **Find models**, choose a specific model ending in `:free` and send a message. The available free models and request limits depend on the provider. [OpenRouter free models](https://openrouter.ai/collections/free-models)
+- **An existing key.** Select **OpenAI · API**, **Claude · Anthropic API** or the service that issued your key. Enter it in the key field and use **Find models**. API usage is billed to that provider account. OpenAI API keys use text Chat Completions. **Codex · App Server** uses the installed runtime and its own sign-in. [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) · [Anthropic API](https://platform.claude.com/docs/en/api/overview)
+- **Files and tools.** After a reply, choose **Continue in Task Chat**. The speakers, conversation and any unsent follow-up appear in an editable draft. Choose a ready task provider and workspace, then send. If setup is needed, visit **Settings → Providers** and return to Task Chat in the same window. For a conversation over the message limit, select or edit the context to carry forward.
+
 ## Files and updates
 
 **File → Open workspace folder** opens the writable Markdown and project files. Private application data lives under your operating system's Pritha data folder. `Workspace`, `State` and `Agents` are siblings. Quit Pritha before copying the whole data folder for a backup. Closing the last window stops the desktop server. Each launch binds to loopback and accepts requests from its own window.
