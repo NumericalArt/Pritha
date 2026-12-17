@@ -110,7 +110,7 @@ function usage() {
   ${CLI_COMMAND} interview [--name <name>] [--mission <text>] [--build-token-budget 1000000] [--runtime codex-native] [--runtime-placement frontier-first] [--interface "Codex project"] [--telegram none] [--service none] [--autostart disabled]
   ${CLI_COMMAND} init --name <name> --mission <text> [--build-token-budget <positive-int> --token-budget-confirmed-by user] [--runtime codex-native] [--runtime-placement frontier-first] [--interface "Codex project"] [--telegram none] [--service none] [--autostart disabled]
   ${CLI_COMMAND} init --from-brief <path> [--preset generic|local-feed|llm-app] [--port <1..65535>] [--contract-only] (alias: --brief)
-  ${CLI_COMMAND} init --name <name> --mission <text> [--child-provider claude|neuraldeep|openrouter --child-model <exact-id>]
+  ${CLI_COMMAND} init --name <name> --mission <text> [--child-provider claude|openrouter|neuraldeep --child-model <exact-id>]
   ${CLI_COMMAND} outcome init <contract-path> [--interaction-mode interface|headless|hybrid]
   ${CLI_COMMAND} outcome validate <outcome-spec-path>
   ${CLI_COMMAND} outcome status <outcome-spec-path>

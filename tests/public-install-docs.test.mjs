@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { PROVIDER_LABELS } from "../scripts/lib/provider-profile.mjs";
 
 function text(filePath) {
   return readFileSync(filePath, "utf8");
@@ -45,31 +46,45 @@ test("both READMEs lead to the same downloadable ZIP and working search commands
 test("README introduces the agent builder and explains how to start in Codex", () => {
   const body = text("README.md");
   const introduction = body.split(/^## /m, 1)[0];
-  const startPosition = body.indexOf("## Start In Codex");
-  const optionalPosition = body.indexOf("## Optional Control Center And Voice");
 
   assert.match(introduction, /AI agent/i);
   assert.match(introduction, /sources/i);
   assert.match(introduction, /requirements/i);
   assert.match(introduction, /local project/i);
   assert.doesNotMatch(introduction, /Codex-native/i);
-  assert.match(body, /primary workbench is a Codex task/i);
+  assert.match(body, /Create new agent/);
   assert.match(body, /Set up and start Pritha\./);
   assert.match(body, /bootstrap\.mjs prepare --profile local/);
-  assert.ok(startPosition >= 0 && optionalPosition > startPosition, "Codex start should precede the optional UI section");
+  assert.match(body, /without the desktop app or Voice/i);
   assert.doesNotMatch(body, /local-first, voice-first Control Center/i);
 });
 
-test("public docs describe Control Center and integrated Voice as active, functional, and optional", () => {
+test("public docs distinguish desktop search, provider tasks and optional Voice from the Codex setup", () => {
   const readme = text("README.md");
   const gettingStarted = text("docs/getting-started.md");
   const architecture = text("docs/architecture.md");
 
-  assert.match(readme, /active, functional operator surfaces/i);
-  assert.match(readme, /they are optional/i);
-  assert.match(gettingStarted, /active, functional\s+operator surfaces/i);
-  assert.match(architecture, /active,\s+functional operator layer/i);
-  assert.match(readme, /does not\s+install launchd, cron, Tailscale, credentials, or a durable service/i);
+  assert.match(readme, /Knowledge.{0,150}offline/is);
+  assert.match(readme, /OpenRouter chat/);
+  assert.match(readme, /Voice.{0,80}microphone/is);
+  assert.match(readme, /foreground.{0,50}localhost/i);
+  assert.match(readme, /persistent service.{0,80}separate setup/i);
+  assert.match(gettingStarted, /Task Chat.{0,90}Create new agent/is);
+  assert.match(architecture, /Voice.{0,90}selected task provider/is);
+});
+
+test("public guides list all Task Chat providers with NeuralDeep last", () => {
+  const labels = Object.values(PROVIDER_LABELS);
+  for (const file of ["README.md", "README.ru.md", "START_HERE.md", "docs/architecture.md", "docs/pritha.md"]) {
+    const body = text(file).replace(/^---\n[\s\S]*?\n---\n/, "");
+    const lists = body.split(/(?<=[.!?])\s+|\n\s*\n/).filter(sentence => labels.every(label => sentence.includes(label)));
+    assert.ok(lists.length, `${file} should name all supported task providers together`);
+    for (const list of lists) {
+      for (const label of labels.filter(label => label !== "NeuralDeep")) {
+        assert.ok(list.indexOf(label) < list.indexOf("NeuralDeep"), `${file} should list ${label} before NeuralDeep`);
+      }
+    }
+  }
 });
 
 test("interface manifests distinguish current Control Center and integrated Voice from legacy Voice", () => {
@@ -100,21 +115,26 @@ test("canonical public docs explain outcome delivery, Goals, cleanup and instanc
   const architecture = text("docs/architecture.md");
   const canonical = `${readme}\n${gettingStarted}\n${architecture}`;
 
-  assert.match(readme, /outcome init → outcome approve → deliver → delivery accept/);
+  const deliveryCommands = [...readme.matchAll(/^node scripts\/pritha\.mjs (outcome \w+|delivery \w+|deliver)\b/gm)];
+  assert.deepEqual(deliveryCommands.map(match => match[1]), [
+    "outcome init", "outcome preflight", "outcome approve", "deliver", "delivery status", "delivery accept",
+  ]);
   assert.match(canonical, /separately approved Outcome Spec/i);
-  assert.match(canonical, /verified.*distinct.*accepted/is);
+  assert.match(gettingStarted, /`verified` means automated Trials passed/i);
+  assert.match(gettingStarted, /delivery accept --accepted-by user` records `accepted`/i);
+  assert.match(readme, /fast-forward.{0,90}local agent project/i);
   assert.match(canonical, /disposable.*worktree/is);
   assert.match(canonical, /typed blocker/i);
   assert.match(canonical, /1,000,000/);
   assert.match(canonical, /Goal/i);
   assert.match(canonical, /local Trial backend.*not.*sandbox/is);
   assert.match(canonical, /instance-local/i);
-  assert.match(canonical, /not.*copied.*Pritha instances/is);
+  assert.match(gettingStarted, /copied between Pritha\s+instances/i);
   assert.match(gettingStarted, /delivery cleanup <run-id> --apply --yes/);
 });
 
 test("local Markdown links in the public packaging files resolve", () => {
-  const files = ["README.md", "README.ru.md", "docs/getting-started.md", "docs/architecture.md"];
+  const files = ["README.md", "README.ru.md", "START_HERE.md", "docs/getting-started.md", "docs/architecture.md"];
   const markdownLink = /(?<!!)\[[^\]]+\]\(([^)]+)\)/g;
 
   for (const file of files) {

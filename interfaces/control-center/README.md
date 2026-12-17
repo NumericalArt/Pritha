@@ -3,9 +3,8 @@
 Status: active.
 
 This is Pritha's functional local operator UI. It combines agent operations,
-the maintained Voice interface, settings and diagnostics in one Control Center.
-It is an optional layer: Pritha's core workflow remains available directly in
-Codex without running a web server.
+Task Chat, Voice, provider settings and diagnostics in one window or browser.
+You can also work in the repository directly in Codex without starting this UI.
 
 Use the native installer to open this interface on a clean computer. [Desktop downloads](../../README.md#download-the-desktop-app)
 
@@ -16,7 +15,9 @@ Use the native installer to open this interface on a clean computer. [Desktop do
 - `/task-chat` - persistent Task Chat with separate Direct Chats and Voice Tasks views.
 - `/codex` - compatibility redirect to `/task-chat`.
 - `/settings` - compact settings.
-- `/dev` - read-only diagnostics.
+- `/dev` - diagnostics.
+- Desktop `/knowledge` searches and opens passages in the local library offline.
+- Desktop `/task-chat/direct` opens the text-only OpenRouter chat with a personal key.
 
 Desktop `/` resolves to `/agents`; mobile `/` resolves to `/voice`.
 
@@ -27,6 +28,8 @@ From a fresh Pritha clone, use bootstrap:
 ```sh
 node scripts/bootstrap.mjs --profile local --start control-center
 ```
+
+With this profile bootstrap also starts the local SearXNG search backend.
 
 For direct local UI development:
 

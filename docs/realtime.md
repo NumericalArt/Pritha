@@ -1,8 +1,10 @@
 # Realtime
 
-Pritha can create descendants that use voice interfaces, but realtime voice is not required for the core scaffold.
+Use **Voice** in Control Center to discuss work and send a confirmed task to the selected task provider. Live conversation needs a microphone and a configured voice engine. The Local offline connector disables cloud speech and Search. [Provider setup](../START_HERE.md)
 
-## Pattern
+Pritha can also build a voice interface into a child agent when its contract calls for one.
+
+## Voice pattern for a child agent
 
 - Browser or app captures microphone input.
 - Realtime model handles low-latency conversation.
@@ -74,10 +76,5 @@ Realtime model pricing changes over time. Before building a voice descendant, ch
 
 ## Safety
 
-Voice transcripts are untrusted input until curated. Realtime voice may create
-Codex implementation tasks, including child-agent scaffold/evolution tasks, but
-must not directly execute service install/uninstall, cron/launchd enablement,
-deployment/publish, deletion, secret writes or danger-full-access. Those
-actions become `decision_required` tasks and start only after the operator
-presses Approve in the UI. Secrets are entered through credential UI or local
+Voice transcripts are untrusted input until curated. Voice can hand a confirmed task to the selected provider, including a request to create a child agent. Service installation, scheduling, deployment, publication and credential changes require their own operator authorization. Native Codex tasks can pause for a decision in the task card. Secrets are entered through credential UI or local
 environment files, not through voice/model context.

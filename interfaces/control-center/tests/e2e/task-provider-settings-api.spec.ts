@@ -8,7 +8,7 @@ test("real settings routes preserve presets across workers and legacy Voice upda
     return (await response.json()).settings;
   };
   let settings = await get();
-  expect(Object.keys(settings.providerPresets)).toEqual(["codex", "neuraldeep", "claude", "openrouter", "local"]);
+  expect(Object.keys(settings.providerPresets)).toEqual(["codex", "claude", "openrouter", "local", "neuraldeep"]);
   const initialNative = settings.providerPresets.codex;
   const saved = await request.post("/api/task-runtime/settings", { data: { expectedRevision: settings.revision, connectorId: "openrouter", preset: { modelId: "fixture/model", reasoningEffort: "low", timeoutMs: 45000 } } });
   expect(saved.status()).toBe(200); settings = (await saved.json()).settings;

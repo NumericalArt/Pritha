@@ -1,6 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
 
-const ids=['codex','neuraldeep','claude','openrouter','local'];
+const ids=['codex','claude','openrouter','local','neuraldeep'] as const;
 const labels={codex:'Codex',neuraldeep:'NeuralDeep',claude:'Claude Code',openrouter:'OpenRouter',local:'Local'};
 const health=(connectorId:string)=>({connectorId,status:connectorId==='local'?'configured':'ready',version:'fixture',checkedAt:new Date().toISOString(),error:connectorId==='local'?{code:'provider_offline_unverified',message:'Network isolation has not been verified.'}:null,capabilities:{steer:false,interrupt:true,approvals:true,tools:true,attachments:{files:false,images:false},usage:'observed',resume:true,sandbox:'host-enforced',offline:false}});
 const panel=(page:Page)=>page.locator('[data-testid="provider-settings"]:visible');
@@ -77,7 +77,8 @@ for(const width of [390,1440])test(`Claude native session keeps API keys separat
 });
 for(const width of [1440,390])test(`five provider panels preserve independent drafts and keys stay out of storage at ${width}px`,async({page,request})=>{
   await page.setViewportSize({width,height:960});await page.goto('/settings');const surface=panel(page);
-  await expect(surface.getByRole('tab')).toHaveCount(5);await expect(surface.getByRole('tabpanel')).toHaveCount(1);
+  await expect(surface.getByRole('tab').locator('strong')).toHaveText(ids.map(id => labels[id]));
+  await expect(surface.getByRole('tabpanel')).toHaveCount(1);
   await select(page,'openrouter');await surface.getByLabel('OpenRouter model',{exact:true}).fill('vendor/alpha');await surface.getByLabel('OpenRouter timeout seconds').fill('45');
   await surface.getByLabel('OpenRouter API key',{exact:true}).fill('PRIVATE_BROWSER_KEY_CANARY');
   await select(page,'claude');await surface.getByLabel('Claude Code model',{exact:true}).fill('claude-fixture');await surface.getByRole('button',{name:'Save preset',exact:true}).click();await expect(surface).toContainText('Preset saved.');
@@ -91,7 +92,7 @@ for(const width of [1440,390])test(`five provider panels preserve independent dr
   await surface.getByRole('button',{name:'Save key',exact:true}).click();expect((await submitted).postDataJSON()).toEqual({value:'PRIVATE_BROWSER_KEY_CANARY',confirmation:'save-openrouter-key'});await expect(surface.getByLabel('OpenRouter API key',{exact:true})).toHaveValue('');
   expect(await page.evaluate(()=>JSON.stringify([Object.entries(localStorage),Object.entries(sessionStorage)]))).not.toContain('PRIVATE_BROWSER_KEY_CANARY');await expect(surface).not.toContainText('PRIVATE_BROWSER_KEY_CANARY');
   await select(page,'local');await expect(surface.getByRole('button',{name:'Set default for tasks + Voice'})).toBeDisabled();await expect(surface.locator('input[type=password]')).toHaveCount(0);
-  await select(page,'codex');await surface.getByRole('tab',{name:/^Codex/}).focus();await page.keyboard.press('End');await expect(surface.getByRole('tab',{name:/^Local/})).toBeFocused();await expect(surface.getByRole('tab',{name:/^Local/})).toHaveAttribute('aria-selected','true');
+  await select(page,'codex');await surface.getByRole('tab',{name:/^Codex/}).focus();await page.keyboard.press('End');await expect(surface.getByRole('tab',{name:/^NeuralDeep/})).toBeFocused();await expect(surface.getByRole('tab',{name:/^NeuralDeep/})).toHaveAttribute('aria-selected','true');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await select(page,'openrouter');await surface.screenshot({path:`test-results/provider-settings-${width}.png`});
 });

@@ -3,9 +3,9 @@ id: pritha-start-here
 type: workflow
 status: active
 created: 2026-11-01
-updated: 2026-12-15
+updated: 2026-12-17
 topics: [pritha, setup, providers, distribution]
-tools: [Pritha, Node.js, Python, Codex, NeuralDeep, Claude Code, OpenRouter]
+tools: [Pritha, Node.js, Python, Codex, Claude Code, OpenRouter, Local, NeuralDeep]
 sources:
   - https://github.com/NumericalArt/Pritha-NeuralDeep/blob/2ab22aeff5f1c167c86e925ec30311942b76023b/START_HERE.md
 related:
@@ -21,8 +21,8 @@ confidence: medium
 
 # Start Pritha
 
-One checkout supports Codex, NeuralDeep, Claude Code, OpenRouter and an owned
-offline Local model process. Provider selection does not move existing task
+One checkout supports Codex, Claude Code, OpenRouter, Local, and NeuralDeep.
+The Local connector runs an offline model process managed by this installation. Provider selection does not move existing task
 history or change the provider/model of an existing conversation.
 
 ## Open the desktop Control Center
@@ -48,15 +48,15 @@ available for import. [Download ZIP](https://github.com/NumericalArt/Pritha/arch
 
 For the larger profiles, install Node.js 24+, Git, the SQLite CLI and Python
 3.10+ (`PRITHA_PYTHON` can select an interpreter). The reviewed external CLI isolation currently
-requires macOS. NeuralDeep/OpenRouter/Local need the compatible installed Codex
-CLI; Claude requires the compatible Claude Code CLI. Readiness reports an
-unsupported version instead of executing with weaker isolation.
+requires macOS. Claude uses a compatible Claude Code CLI. OpenRouter, Local,
+and NeuralDeep use a compatible Codex CLI. Settings checks the runtime before
+admitting tool-enabled tasks.
 
-From the repository root, inspect a plan and select one preparation profile:
+From the repository root, inspect the plan for the profile you want before preparing it. For example, to prepare the Control Center, run
 
 ```sh
-node scripts/bootstrap.mjs plan --profile neuraldeep --json
-node scripts/bootstrap.mjs prepare --profile neuraldeep
+node scripts/bootstrap.mjs plan --profile control-center --json
+node scripts/bootstrap.mjs prepare --profile control-center
 ```
 
 | Profile | Purpose |
@@ -65,10 +65,11 @@ node scripts/bootstrap.mjs prepare --profile neuraldeep
 | `local` | Existing native Codex installation with semantic memory |
 | `control-center` | Native installation plus Control Center |
 | `control-center-tailscale` | Same with read-only private-access checks |
-| `neuraldeep`, `claude`, `openrouter` | Provider-specific Control Center setup |
-| `local-model` | Control Center for strict offline Local execution |
+| `claude`, `openrouter` | Provider-specific Control Center setup |
+| `local-model` | Control Center for an offline Local model |
+| `neuraldeep` | Provider-specific Control Center setup with the reviewed Brief Desk example |
 
-`--provider-profile codex|neuraldeep|claude|openrouter|local` selects a connector
+`--provider-profile codex|claude|openrouter|local|neuraldeep` selects a connector
 independently of the installation size. The established `local` installation
 profile keeps its meaning. Profiles that use semantic memory create an instance-local Python venv,
 install declared dependencies, rebuild local indexes and verify the chosen
@@ -112,35 +113,29 @@ should review the directory and initialize their own repository explicitly.
 
 ## Connect the selected provider
 
-Use Settings to save this instance's API key and choose an exact supported model.
-NeuralDeep and OpenRouter use their own credentials. Claude supports either an
-Anthropic API key or this instance's native Claude Code session. For the latter,
-save **Local CLI session** in Settings, copy its complete terminal sign-in
-command and finish the browser flow. Wait for `authenticated: true`, refresh
-status and try a new task. The copied command already pins this instance's
-paths. See [Connect Claude](docs/claude-connection.md) for both modes and login
-troubleshooting. Only the unmodified Claude CLI
-handles authentication in a dedicated private configuration; Pritha does not
-extract OAuth tokens. `plan` and `status` do not initiate login. The reviewed
-model catalog does not guarantee account entitlement; the first real task is
-part of manual acceptance. Native Task Chat reports observed usage; the factory's
-hard token-reservation lane still uses its separately configured API key.
-Codex keeps its native account/history. A missing key, exhausted budget,
-unverified runtime or model does not fall back to another provider.
+Choose a provider and supported model in **Settings** for this installation.
 
-Local needs an installed model and the private process configuration described
-in [Local offline setup](07_workflows/local-provider-offline.md). An existing
-Ollama/LM Studio listener can be discovered without being declared offline.
-Cloud speech and Search are disabled for Local. For online connectors, choose
-Voice Auto or an explicitly configured voice engine in Settings.
+- **Codex** uses its native account and history.
+- **Claude Code** accepts an Anthropic API key or a native Claude CLI session. For account sign-in, save **Local CLI session**, copy the complete terminal command and finish the browser flow. Wait for `authenticated: true`, refresh the status, and start a task. The Claude CLI handles authentication in its own private configuration. The factory’s budgeted API requests require a separately configured key. [Connect Claude](docs/claude-connection.md)
+- **OpenRouter** uses your OpenRouter key and an exact model ID.
+- **Local** uses an installed model in a process owned by Pritha. Discovering an Ollama or LM Studio listener is only the first step. Offline tasks require verified process isolation and disable cloud speech and Search. [Local offline setup](07_workflows/local-provider-offline.md)
+- **NeuralDeep** uses its own API key and a supported model selected in Settings.
 
-Voice can create a new child through the selected external task provider. Confirm
-the complete product brief and choose a stable child slug. The factory prepares
+For online providers, choose Voice Auto or configure a voice engine in Settings.
+`plan` and `status` do not initiate login. A listed model still needs account
+access. A missing key, exhausted budget or unverified runtime stops the task on
+its selected provider. Try a real task to verify the configured account.
+
+Start a new Task Chat with a direct request such as “Build an agent that compares
+release notes.” To supply the project name yourself, select **Create new agent**
+and enter a short name. Voice can also route a confirmed brief through the
+selected task provider. In v0.2.0 the factory prepares
 private Contract and Outcome drafts for two separate reviews, then runs the
 canonical research, scaffold, isolated build and protected Trials. Normal task
-tools keep the Pritha checkout read-only. Review each host action in Task Chat;
-successful Trials still require a live card check, demonstration and manual
-acceptance. No step publishes, deploys or starts services. An uncertain stopped
+tools keep the Pritha checkout read-only. When the approved Outcome permits
+local application, the factory can fast-forward the unchanged child project to
+the verified commit. Try that version before final acceptance. Publication,
+deployment and service activation each require a separate decision. An uncertain stopped
 step retains its evidence and must be reconciled before it can run again.
 
 ## Run and check

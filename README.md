@@ -8,7 +8,7 @@
 
 ## Download the desktop app
 
-Download the installer for your computer and open **Pritha**. It starts the full Control Center in its own window and prepares your private workspace. Node.js and the interface are included. The first run works offline.
+Open the installer for your computer. Pritha includes Node.js, opens the local Control Center, and prepares a private workspace on first launch.
 
 | Computer | Download | Open |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ Download the installer for your computer and open **Pritha**. It starts the full
 | Windows 10/11 x64 | [Pritha for Windows](https://github.com/NumericalArt/Pritha/releases/download/v0.2.0/Pritha-win-x64.exe) | Open the installer, then launch Pritha from Start. |
 | Ubuntu / Debian x64 | [Pritha for Linux](https://github.com/NumericalArt/Pritha/releases/download/v0.2.0/Pritha-linux-x64.deb) | Open the package with your software installer, click Install and launch Pritha. |
 
-In **Knowledge**, search for `bootstrap` and open a result. **OpenRouter chat** accepts your own OpenRouter key and model ID for a text conversation without Codex or Claude. **Agents**, **Task Chat**, **Voice** and **Settings** use the existing Control Center workflows. Tool execution and live voice have their own provider and platform requirements. [Desktop guide](docs/desktop.md) · [Инструкция на русском](README.ru.md)
+The app opens on **Agents**. Try **Knowledge** first. Search for `bootstrap` and open a result to read the matching passages offline. For a text conversation, **OpenRouter chat** sends only the messages you enter to the model you choose, using your own OpenRouter key. To build an agent with tools, use **Task Chat**. [Desktop guide](docs/desktop.md) · [Инструкция на русском](README.ru.md)
 
 The v0.2.0 Mac and Windows downloads do not have a publisher certificate. macOS Gatekeeper or Windows SmartScreen may stop the first launch. [Release details](https://github.com/NumericalArt/Pritha/releases/tag/v0.2.0)
 
@@ -51,180 +51,78 @@ The download contains shared platform knowledge and one reviewed example. New
 agent projects, contracts, registry and history belong to each local installation.
 [Brief Desk example](examples/brief-desk-nd/project/README.md) · [Storage and updates](docs/memory.md)
 
-## Start In Codex
+## Build your first agent
 
-The primary workbench is a Codex task opened on this repository. The local
-Control Center and its Voice interface are active, functional operator surfaces,
-and they are optional.
+1. In **Settings**, choose a ready provider that supports agent creation. Start a new **Task Chat** and ask it to build an agent. To set the project name yourself, select **Create new agent** and enter a name such as `release-notes`.
+2. Describe what goes in and what should come out. For example, “Build an agent that reads two release notes and lists the changes that require me to update my configuration. Return an empty list if no change is required.”
+3. Review the **Contract** for the agent’s tools, permissions and build budget. Then review the **Outcome Spec** for the result and the examples that will count as success. In v0.2.0, you approve these separately before the build.
+4. Try the checked version yourself. For API agents with protected HTTP and CLI examples, the delivery panel shows the project or build directory, the verified commit, a command to run and the output Pritha observed. You decide whether to accept the result.
 
-1. Download or clone this repository.
-2. Open the Pritha folder in Codex.
-3. Say:
+### Choose the provider for Pritha and the model for the agent
+
+**Task Chat** supports Codex, Claude Code, OpenRouter, Local, and NeuralDeep. Choose the provider you prefer for new chats. Existing chats keep their provider and model. Settings shows the runtime, credentials and capabilities available for each. The external task connectors with tools require a supported CLI and the macOS sandbox in v0.2.0. Offline knowledge search and the desktop text chat have different requirements. [Provider setup](START_HERE.md) · [Connect Claude](docs/claude-connection.md)
+
+Choose the model for the finished agent according to its job. A deterministic agent can run without a model. If the agent needs the built-in API client, specify the exact Anthropic, OpenRouter, or NeuralDeep model in its contract. The agent uses its own credentials, independently of the model that built it. [Child model setup](07_workflows/child-provider-setup.md)
+
+### Give Pritha knowledge for this build or the next one
+
+For one agent, include a reference in the brief and say how the agent should use it. Pritha searches reviewed engineering knowledge and, when the task calls for current information and network access is available, checks primary sources. Its research report records the evidence for that project. [Agent research](07_workflows/agents-mother-host-research.md)
+
+For future builds, give Pritha a document or link and ask it to review the material for the shared library. For example, “Review this API migration guide and save the compatibility rules for future agents.” Reviewed lessons become Markdown briefs, standards or workflows. The local search index can be rebuilt from them. Live contracts and reports are private to the installation under `PRITHA_STATE_ROOT/agents/` when an external state root is configured. [Knowledge and updates](docs/memory.md)
+
+## How Pritha checks the result
+
+Pritha builds in a separate Git worktree. The approved examples become protected tests called **Trials**. The builder can change the product while Pritha checks the same criteria against the exact revision it will hand over. For example, an agent can start correctly and still return the wrong answer. Its product Trials check what it returns.
+
+A `verified` result has passed its automated Trials. For supported factory builds, the approved Outcome can also authorize Pritha to fast-forward a clean, unchanged local agent project to that commit after its product and stop checks pass. Otherwise the verified version stays in the build directory for review. Final acceptance is yours. Publishing, deploying and starting a service are separate actions. [Delivery architecture](docs/architecture.md#outcome-delivery-boundary)
+
+For an existing agent you can ask Pritha to inspect the project, rerun its tests, or compare a proposed change with its accepted baseline. Its handoff guide records how to try the agent and which checks have run.
+
+The command-line workflow is available for an accepted contract and a clean Git project. Review the Outcome and its test inputs before approval, then try the result before recording acceptance.
+
+```sh
+node scripts/pritha.mjs outcome init <accepted-contract-path>
+node scripts/pritha.mjs outcome preflight <outcome-spec-path> --project <clean-git-project>
+node scripts/pritha.mjs outcome approve <outcome-spec-path> --approved-by user --project <clean-git-project>
+node scripts/pritha.mjs deliver <outcome-spec-path> --project <clean-git-project>
+node scripts/pritha.mjs delivery status <run-id>
+node scripts/pritha.mjs delivery accept <run-id> --accepted-by user
+```
+
+If a run pauses, inspect its status and recorded blocker. After resolving it, `node scripts/pritha.mjs delivery resume <run-id>` continues the same run. A contract requiring sandbox isolation needs a verified sandbox backend.
+
+The standalone interview proposes a build budget of 1,000,000 tokens. The Task Chat factory tracks preparation and build usage together, with a default ceiling of 10,000,000 tokens and two hours of active work. A smaller approved build budget still applies. [Budgets and usage](07_workflows/delivery-usage-accounting.md)
+
+## Start in Codex
+
+To work directly in the repository, open the downloaded or cloned Pritha folder in Codex and enter this request.
 
 ```text
 Set up and start Pritha.
 ```
 
-Codex reads the repository instructions and performs the safe local bootstrap
-for you. “Start” means Pritha is ready to use in the current Codex task; it does
-not silently start a web server or install a background service.
-
-The manual equivalent is:
+Codex follows the repository instructions to prepare local dependencies, rebuild semantic memory and verify it. This path works without the desktop app or Voice. To prepare it from the shell, run
 
 ```sh
 node scripts/bootstrap.mjs prepare --profile local
 ```
 
-That command prepares local dependencies, rebuilds the generated memory index
-and embeddings from tracked Markdown, and verifies semantic memory. It does not
-install credentials, Tailscale, launchd, cron, or another durable service.
+Then describe an agent in the Codex task, or run `node scripts/pritha.mjs interview` for the standalone contract interview. [Getting started](docs/getting-started.md)
 
-## What Pritha Is
+## Run Control Center from source
 
-Pritha is in active beta. It turns an idea, project, dataset, or workflow into
-a reviewed, testable specialist-agent project. The curated Markdown knowledge
-base keeps those decisions available to future projects.
-
-Pritha has two connected jobs:
-
-- **Agent foundry:** design, research, scaffold, test, hand off, and evolve
-  focused child agents with explicit contracts and operating boundaries.
-- **Knowledge OS:** turn source material and implementation evidence into
-  reviewed briefs, assessments, decisions, standards, workflows, and reusable
-  agent-building knowledge.
-
-Pritha is not a hosted SaaS, a public multi-user service, or one monolithic
-assistant with unrestricted access. It does not trust raw input or repository
-candidates automatically, install discovered code during research, or enable
-external access and long-running services without an explicit operator action.
-
-Task Chat supports Codex, NeuralDeep, Claude Code, OpenRouter and an owned Local
-model process. Each connector checks its own runtime, credentials and model;
-readiness and feature support are shown separately. See [Start here](START_HERE.md)
-for preparation and [Connect Claude](docs/claude-connection.md) for API-key or
-native account sign-in. The release roadmap records live acceptance separately
-from implemented adapters.
-
-## What You Can Do
-
-In the Codex task, ask Pritha to:
-
-- create a specialist agent for a project or workflow;
-- review a link, file, idea, or technical approach;
-- turn useful evidence into a brief, review, decision, or standard;
-- inspect, test, or improve an existing child-agent project;
-- compare a proposed change with Pritha's accepted baselines and knowledge.
-
-For example:
-
-```text
-Create an agent that reviews research links and reports only meaningful changes.
-```
-
-Pritha will guide the contract and research steps before creating a production
-scaffold. The CLI fallback for the same interview is:
-
-```sh
-node scripts/pritha.mjs interview
-```
-
-For an autonomous agent build, the contract and the user-visible Outcome Spec
-are reviewed separately. The interview proposes a `1,000,000` build-token
-budget and requires the user to confirm or change it before an accepted
-autonomous contract can enter delivery. Legacy accepted contracts use the same
-default.
-
-## Outcome-Driven Delivery
-
-The canonical delivery sequence is:
-
-```text
-outcome init → outcome approve → deliver → delivery accept
-```
-
-```sh
-node scripts/pritha.mjs outcome init <accepted-contract-path>
-node scripts/pritha.mjs outcome approve <outcome-spec-path> --approved-by user
-node scripts/pritha.mjs deliver <outcome-spec-path> --project <clean-git-project>
-node scripts/pritha.mjs delivery accept <run-id> --accepted-by user
-```
-
-Delivery compiles the approved Outcome Spec into immutable Trials, implements
-inside a disposable `pritha/build-*` Git worktree, and independently records
-revision-bound evidence. `verified` means the machine-verifiable Trials passed;
-it is deliberately distinct from the user's `accepted` decision. A delivery
-worktree is never merged, pushed, or deployed automatically.
-
-The source project must be clean before a disposable worktree is created. Dirty
-delivery worktrees are preserved for inspection and are never force-removed.
-Missing runtime, isolation, Goal, evidence, or budget capabilities produce typed
-blockers instead of silently weakening the run. Codex build turns use an
-ephemeral thread with a bounded Goal and the remaining confirmed token budget.
-If the installed Codex lacks Goal support, only the user may authorize one
-explicit turn without it; retry after upgrade and abandon remain available.
-
-A trusted local Trial backend proves only that the command passed on the local
-host. It is not evidence of sandbox isolation. Contracts that require isolation
-must use a backend whose capability probe confirms that boundary.
-
-## Core And Optional Surfaces
-
-| Layer | Includes | Required to start? |
-| --- | --- | --- |
-| Core | Codex workbench, repository instructions, contracts, curated Markdown, local generated memory, scaffold/tests/reports | Yes |
-| Functional operator layer | Control Center with Agents, Voice, Settings, and diagnostics | No |
-| Additional opt-in surfaces | Tailscale private access, Telegram, hosted model calls, web integrations, deployment and services | No |
-
-Optional means that a surface is not required for the core Codex workflow. It
-does not mean that Control Center or Voice is experimental or unfinished.
-
-## How It Works
-
-```text
-user intent or material
-→ Codex + Pritha repository rules
-→ accepted agent contract + separately approved Outcome Spec
-→ gated memory, external-source, and repository research
-→ disposable-worktree implementation + immutable Trials
-→ verified evidence → explicit user acceptance
-→ scaffold, handoff, lifecycle reports, and instance-local registry updates
-```
-
-Authored Markdown is the source of truth: platform knowledge is tracked, while
-live child-agent documents remain in instance-local state. SQLite, FTS,
-relations, and embeddings are generated local indexes rebuilt from those
-allowed sources.
-See [Architecture](docs/architecture.md) for the system boundaries.
-
-Child-agent contracts, Outcome Specs, research, lifecycle reports, profiles,
-and registries are runtime state of exactly one Pritha instance. They live under
-`PRITHA_STATE_ROOT/agents/` (or the ignored `.private/agents/` compatibility
-fallback), are not published through GitHub, and are never copied between
-Pritha instances. Tracked `11_agents/` is a historical/reference platform layer,
-not a live child-agent registry.
-
-## Optional Control Center And Voice
-
-To prepare and start the local Control Center:
+From a source checkout, this command opens the local web interface.
 
 ```sh
 node scripts/bootstrap.mjs --profile local --start control-center
 ```
 
-The active Control Center provides `/agents`, `/voice`, `/settings`, and
-read-only diagnostics. Its integrated Voice surface supports realtime operator
-work and can route deeper tasks to the selected task provider. Some Voice and
-hosted-model features require explicit credentials and can incur provider costs.
-
-The start command runs the UI in the foreground on localhost. It does not
-install launchd, cron, Tailscale, credentials, or a durable service. Private
-access from another trusted device is a separate, operator-approved
-[Tailscale workflow](docs/tailscale-private-access.md).
+This profile also starts the local SearXNG search backend. Control Center runs in the foreground on localhost. Installing a persistent service or enabling private network access requires separate setup. Use **Agents** for project cards and actions, **Task Chat** for ongoing work, **Voice** to discuss a task and send it to the selected provider, and **Settings** to configure providers. **Dev** shows diagnostics. Live Voice needs a microphone and a configured voice service. [Control Center](interfaces/control-center/README.md) · [Private access](docs/tailscale-private-access.md)
 
 ## Security
 
 Pritha is active-beta software for a trusted, single-user machine. The Control
-Center is a privileged local service: it can route work to Codex, read project
+Center is a privileged local service: it can send tasks to the selected provider, read project
 files, and manage local credentials. Treat access to it as privileged access to
 your machine.
 

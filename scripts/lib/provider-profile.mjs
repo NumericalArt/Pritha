@@ -1,6 +1,6 @@
 /** Provider policy shared by the CLI, server and UI. No I/O or credentials here. */
-export const PROVIDER_CONNECTOR_IDS = Object.freeze(["codex", "neuraldeep", "claude", "openrouter", "local"]);
-export const PROVIDER_LABELS = Object.freeze({ codex: "Codex", neuraldeep: "NeuralDeep", claude: "Claude Code", openrouter: "OpenRouter", local: "Local" });
+export const PROVIDER_CONNECTOR_IDS = Object.freeze(["codex", "claude", "openrouter", "local", "neuraldeep"]);
+export const PROVIDER_LABELS = Object.freeze({ codex: "Codex", claude: "Claude Code", openrouter: "OpenRouter", local: "Local", neuraldeep: "NeuralDeep" });
 export const VOICE_ENGINES = Object.freeze(["auto", "openai", "neuraldeep"]);
 const EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
 const DEFAULT_MODELS = Object.freeze({ codex: "gpt-5.6-sol", neuraldeep: "qwen3.8-27b", claude: "sonnet", openrouter: "", local: "" });

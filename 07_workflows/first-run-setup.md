@@ -3,7 +3,7 @@ id: first-run-setup
 type: workflow
 status: active
 created: 2026-05-28
-updated: 2026-11-02
+updated: 2026-12-17
 topics:
   - pritha
   - setup
@@ -133,7 +133,7 @@ node scripts/self-test.mjs
   immediately before the action. Peer access remains not tested until the user
   opens the private URL from a phone or other trusted peer device.
 - Task providers are separate from these interface switches. Use bootstrap
-  profiles `neuraldeep`, `claude`, `openrouter`, `local-model`, or explicit
+  profiles `claude`, `openrouter`, `local-model`, `neuraldeep`, or explicit
   `--provider-profile`. Keys are configured in Settings, never inherited by a
   new child. Claude offers an API key or an explicit native terminal sign-in;
   its budgeted factory uses the API-key lane. Follow `docs/claude-connection.md`

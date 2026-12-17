@@ -208,18 +208,15 @@ internet access, agent memory access and Codex CLI sidecar access. Setup must
 record readiness for those tools so voice is not treated as complete when its
 supporting tool surface is missing.
 
-Voice Control uses the same Codex task path as Codex thread for implementation
-work. Risky actions such as cron/launchd enablement, service install,
-deployment, deletion, secret writes or danger-full-access are held as pending
-Codex tasks until the operator approves or rejects them in the UI task card.
+Voice Control can hand implementation work to the selected task provider.
+Actions such as installing a service, enabling a schedule, deploying or writing
+credentials require separate operator authority.
 Secret values should be entered through the child-agent credential UI, not
 spoken into the Realtime session.
 
 ## Provider Compatibility
 
-The Codex workbench and `AGENTS.md` remain the repository's primary working
-surface and instruction source. Task adapters support NeuralDeep, Claude Code,
-OpenRouter and an owned Local process alongside native Codex. Each runtime
-declares its own capabilities and checks readiness before a task. Follow
-[Start here](../START_HERE.md) and [Connect Claude](claude-connection.md); live
-provider and manual acceptance results are tracked in the release roadmap.
+For repository work, open Pritha in Codex and follow `AGENTS.md`. In Task Chat,
+choose Codex, Claude Code, OpenRouter, Local, or NeuralDeep. Each runtime checks
+its own readiness and capabilities. The finished agent can use a separate model
+selected in its contract. [Provider setup](../START_HERE.md) · [Connect Claude](claude-connection.md) · [Child model setup](../07_workflows/child-provider-setup.md)

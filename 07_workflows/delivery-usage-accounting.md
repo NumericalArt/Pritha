@@ -3,11 +3,12 @@ id: delivery-usage-accounting
 type: workflow
 status: active
 created: 2026-09-06
-updated: 2026-11-01
+updated: 2026-12-17
 topics: [agents-mother, task-chat, delivery, token-usage, accounting, runtime-provenance]
 tools: [Pritha, Codex, Node.js, Control Center]
 sources:
   - scripts/agents-mother/phase-usage.mjs
+  - scripts/agents-mother/factory-budget.mjs
   - scripts/agents-mother/build-executors.mjs
   - scripts/agents-mother/trial-runner.mjs
   - interfaces/control-center/src/lib/codex-chat/gateway.ts
@@ -34,6 +35,8 @@ confidence: medium
 ---
 
 # Учёт расхода сборки по областям
+
+В v0.2.0 отдельное CLI-интервью предлагает бюджет сборки в 1 000 000 токенов. У фабрики в Task Chat общий лимит по умолчанию составляет 10 000 000 токенов и два часа активной работы на подготовку и сборку. Уже согласованный меньший бюджет сборки остаётся в силе. [Лимиты фабрики](../scripts/agents-mother/factory-budget.mjs)
 
 Панель сборки Task Chat и `node scripts/pritha.mjs delivery usage <run-id>`
 показывают отдельные области. Отсутствие измерения не заменяется нулём.
@@ -101,14 +104,14 @@ parent telemetry переписка сохраняет возможность п
 
 ## Сборка через выбранный connector
 
-Delivery принимает `--executor codex-app-server|claude-code|neuraldeep|openrouter|local`.
+Delivery принимает `--executor codex-app-server|claude-code|openrouter|local|neuraldeep`.
 Для внешнего provider явно передаются `--model` и поддерживаемый `--effort`;
 исходный контракт сохраняет отдельный Build executor. Выбор исполнителя не
 меняет принятые Outcome, Trials, права на проект или runtime ребёнка. Local
 зарегистрирован, но reachable endpoint без доказанного offline isolation
 остаётся `provider_offline_unverified` и не запускает сборку.
 
-Claude API, NeuralDeep и OpenRouter используют общий протокол disposable Git
+Claude API, OpenRouter и NeuralDeep используют общий протокол disposable Git
 worktree, неизменяемых verifier paths, семи host tools, exact command approvals
 и instance-private attempt receipts. Build Search выключен: источники заранее
 собираются через host external-research. Provider slot общий с Task Chat;
