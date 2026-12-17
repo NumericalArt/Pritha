@@ -17,6 +17,7 @@ import { verifyNativeThreadIdentity } from "./storage-identity";
 import { ChatAttachmentStore, AttachmentError } from "./attachment-store";
 import { assertAttachmentCapabilities } from "./attachment-policy";
 import { classifyNativeThreadReadFailure } from "./native-thread-errors";
+import { desktopAccountMessage, startDesktopCodexLogin } from "./desktop-account";
 import { CodexChatPrivateStore, logicalChatKey, type ChatBinding } from "./private-store";
 import { queueVoiceTaskChatIndexRefresh, reconcileVoiceTaskChatLink, voiceTaskChatIndexStatus } from "./voice-links";
 import { pendingNativeRequests, answerNativeRequest, expireCompletedNativeRequests } from "./native-requests";
@@ -29,6 +30,7 @@ import type { DeliveryBudgetReceipt } from "./delivery-types";
 import { recordParentUsage,readParentUsage } from "../../../../../scripts/agents-mother/phase-usage.mjs";
 import {
   asObject,
+  nativeTurnFailure,
   itemIdFor,
   normalizeNativeItem,
   normalizeNativeTurn,
@@ -385,15 +387,28 @@ export class CodexChatGateway {
     });
   }
 
+  async desktopLogin() {
+    const provider = await this.runtime.effectiveProvider();
+    if (process.env.PRITHA_DESKTOP !== "1" || !provider) throw new CodexChatGatewayError("runtime_unavailable", "Install a compatible Codex application to use this connection.", 409);
+    try { return await startDesktopCodexLogin(await this.runtime.connection(provider.providerId)); }
+    catch { throw new CodexChatGatewayError("codex_login_unavailable", "Codex could not start browser sign-in. Update Codex and try again.", 503); }
+  }
+
+  private async checkDesktopAccount(providerId: RuntimeProviderId) {
+    if (process.env.PRITHA_DESKTOP !== "1") return;
+    const account = await this.runtime.desktopAccount(providerId);
+    if (account !== "connected") throw new CodexChatGatewayError("codex_account_" + account, desktopAccountMessage[account], 409, true);
+  }
+
   async runtimeStatus(chatId?: string) {
-    const status = await this.runtime.status();
-    if (!chatId) return status;
+    if (!chatId) return this.runtime.status();
     const binding = await this.requireBinding(chatId);
+    const status = await this.runtime.status(binding.providerId);
     const bound = (await this.runtime.provider(binding.providerId)).view;
     const modelId = binding.modelId || status.selected.modelId;
     const effortId=binding.workspace?.factorySlug ? binding.factoryEffortId || null : status.selected.effortId;
     const modalities = modelId ? await this.runtime.modelInputModalities(binding.providerId, modelId) : null;
-    return { ...status, effectiveProvider: binding.providerId, availability: bound.availability, fallbackEnabled: false,
+    return { ...status, effectiveProvider: binding.providerId, availability: status.desktopCodexAccount ? status.availability : bound.availability, fallbackEnabled: false,
       selected: { ...status.selected, modelId,effortId,...(binding.workspace?.factorySlug?{sandboxMode:'read_only' as const}: {}) },
       models: modelId ? [{ id: modelId, label: modelId, inputModalities: modalities, effortIds: [effortId || "medium"], serviceTierIds: [status.selected.serviceTierId || "standard"], defaultEffortId: effortId }] : [],
     };
@@ -510,6 +525,7 @@ export class CodexChatGateway {
     try {
       const provider = await this.runtime.effectiveProvider();
       if (!provider) throw new CodexChatGatewayError("runtime_unavailable", "No compatible Codex runtime is available.", 503, true);
+      await this.checkDesktopAccount(provider.providerId);
       if(factoryIntent && !provider.view.capabilities.factoryTools)throw new CodexChatGatewayError('provider_capability_unavailable','This Codex runtime does not expose the factory tool protocol.',422);
       const connection = await this.runtime.connection(provider.providerId);
       const requestedTitle = titleText(input.title);
@@ -1314,6 +1330,7 @@ export class CodexChatGateway {
       throw new CodexChatGatewayError("turn_active", "The task runtime reports an active turn for this chat.", 409);
     }
 
+    await this.checkDesktopAccount(binding.providerId);
     const hasHistoryImages = nativeHistoryHasImages(binding, native, this.root);
     const attachmentInput = await this.prepareAttachmentInput(binding.modelId ? { ...input, settings: { ...input.settings, modelId: binding.modelId } } : input, binding.providerId, hasHistoryImages);
     const attachmentMessage = attachmentInput.files.length ? { requestHash, attachments: attachmentInput.files.map(file => file.view), manifest: attachmentInput.manifest } : undefined;
@@ -1812,7 +1829,7 @@ export class CodexChatGateway {
           pendingRequestIds: [],
           startedAt: active.startedAt,
           completedAt: new Date().toISOString(),
-          error: { code: "codex_turn_failed", message: "Codex could not complete this turn." },
+          error: nativeTurnFailure(params.error),
         };
         this.emit(binding.chatId, "turn.failed", { turn: failed, retryMode: "resume" }, { turnId: active.turnId });
         if (active.intentKey) this.store.execution.updateIntent(active.intentKey, { state: "unknown" });

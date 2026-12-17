@@ -65,7 +65,7 @@ test("public docs distinguish desktop search, provider tasks and optional Voice 
   const architecture = text("docs/architecture.md");
 
   assert.match(readme, /Knowledge.{0,150}offline/is);
-  assert.match(readme, /OpenRouter chat/);
+  assert.match(readme, /Connect & chat/);
   assert.match(readme, /Voice.{0,80}microphone/is);
   assert.match(readme, /foreground.{0,50}localhost/i);
   assert.match(readme, /persistent service.{0,80}separate setup/i);

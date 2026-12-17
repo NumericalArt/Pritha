@@ -50,6 +50,7 @@ export type RuntimeProviderView = {
 };
 
 export type RuntimeStatus = {
+  desktopCodexAccount?: import("./desktop-account").DesktopCodexAccount;
   connectorId?: "codex" | "neuraldeep" | "claude" | "openrouter" | "local";
   preferredProvider: "auto" | RuntimeProviderId | ExternalRuntimeProviderId;
   effectiveProvider: RuntimeProviderId | ExternalRuntimeProviderId | null;

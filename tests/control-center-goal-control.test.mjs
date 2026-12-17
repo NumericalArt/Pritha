@@ -46,6 +46,7 @@ const { CodexChatGateway } = load("codex-chat/gateway", {
   "../../../../../scripts/agents-mother/factory-progress.mjs": {readBoundFactoryProgress:()=>assert.fail('Goal controls must not read another factory')},
   "../../../../../scripts/agents-mother/phase-usage.mjs": noop,
   "@/lib/pritha-paths": noop, "./app-server": noop, "./storage-identity": noop,
+  "./desktop-account": load("codex-chat/desktop-account"),
   "./attachment-store": noop, "./attachment-policy": noop, "./native-thread-errors": noop,
   "./private-store": { logicalChatKey: row => `${row.stateIdentityHash}:${row.nativeThreadId}` },
   "./native-requests": noop, "./native-control": noop, "./voice-links": noop, "./native-turn-coordinator": coordinator, "./goal-control": control, "./budget-intent": budgetIntent, "./normalize": normalize,

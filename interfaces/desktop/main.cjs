@@ -52,7 +52,7 @@ async function start() {
     ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
     { label: "File", submenu: [{ label: "Open workspace folder", click: () => shell.openPath(path.join(profile, "Workspace")) },
       { type: "separator" }, { role: "quit" }] }, { role: "editMenu" },
-    { label: "Go", submenu: [["Agents", "/agents"], ["Knowledge", "/knowledge"], ["OpenRouter chat", "/task-chat/direct"],
+    { label: "Go", submenu: [["Agents", "/agents"], ["Knowledge", "/knowledge"], ["Connect & chat", "/task-chat/direct"],
       ["Task Chat", "/task-chat"], ["Voice", "/voice"], ["Settings", "/settings"]].map(([label, route]) =>
       ({ label, click: () => { if (origin) void window.loadURL(origin + route); } })) },
     { label: "View", submenu: [{ role: "reload" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { role: "togglefullscreen" }] },
@@ -93,7 +93,23 @@ async function start() {
     if (details.webContentsId === view.id && local(details.url)) details.requestHeaders["X-Pritha-Desktop"] = ready.secret;
     callback({ requestHeaders: details.requestHeaders });
   });
-  await window.loadURL(origin + "/agents");
+  const lastPageFile = path.join(profile, "State", "desktop-last-page");
+  const pages = new Set(["/task-chat/direct", "/agents", "/knowledge", "/settings", "/voice", "/dev", "/task-chat"]);
+  let lastPage = "/task-chat/direct";
+  try {
+    const saved = fs.readFileSync(lastPageFile, "utf8");
+    if (pages.has(saved)) lastPage = saved;
+  } catch { /* A fresh profile opens the model connection screen. */ }
+  const rememberPage = (_event, url) => {
+    if (!local(url)) return;
+    const route = new URL(url).pathname;
+    if (!pages.has(route) || route === lastPage) return;
+    lastPage = route;
+    try { fs.writeFileSync(lastPageFile, route, { mode: 0o600 }); } catch { /* Navigation still works. */ }
+  };
+  view.on("did-navigate", rememberPage);
+  view.on("did-navigate-in-page", rememberPage);
+  await window.loadURL(origin + lastPage);
 }
 
 function failed(error) {

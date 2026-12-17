@@ -13,6 +13,7 @@ import { resolvePrithaRoot } from "@/lib/pritha-paths";
 import { captureNativeRequest, expireNativeRequests } from "./native-requests";
 import { CodexChatPrivateStore } from "./private-store";
 import { effectiveCodexHome, legacyIdentityMatches, storageIdentity } from "./storage-identity";
+import { desktopAccountMessage, readDesktopCodexAccount } from "./desktop-account";
 import type { RuntimeCapabilityMap, RuntimeProviderId, RuntimeProviderView, RuntimeStatus } from "./types";
 
 export type RpcMessage = {
@@ -442,12 +443,19 @@ export class CodexRuntimeManager {
     private readonly onTool?: RuntimeToolHandler,
   ) {}
 
-  async status(): Promise<RuntimeStatus> {
+  async desktopAccount(providerId: RuntimeProviderId) {
+    try { return await readDesktopCodexAccount(await this.connection(providerId)); }
+    catch { return "unknown" as const; }
+  }
+
+  async status(boundProvider?: RuntimeProviderId): Promise<RuntimeStatus> {
     const settings = getPrithaRuntimeSettings();
     const preferredProvider = this.preferredProvider();
     const providers = await Promise.all([this.probe("desktop_bundled"), this.probe("standalone_cli")]);
     const ordered = preferredProvider === "standalone_cli" ? [...providers].reverse() : providers;
-    const effective = ordered.find((row) => row.view.availability === "ready")?.view || null;
+    const effective = ordered.find((row) => row.view.availability === "ready" && (!boundProvider || row.providerId === boundProvider))?.view || null;
+    const account = effective && process.env.PRITHA_DESKTOP === "1" ? await this.desktopAccount(effective.providerId) : undefined;
+    const accountWarning = account && account !== "connected" ? desktopAccountMessage[account] : null;
     const modalities = effective ? await this.modelInputModalities(effective.providerId, settings.codexModel) : null;
     const turnSettings = codexAppTurnSettings({
       model: settings.codexModel,
@@ -458,9 +466,11 @@ export class CodexRuntimeManager {
       preferredProvider,
       effectiveProvider: effective?.providerId || null,
       effectiveProtocol: effective?.protocol || null,
-      availability: effective ? "ready" : providers.some((row) => row.view.availability === "degraded") ? "degraded" : "unavailable",
+      availability: accountWarning ? "degraded" : effective ? "ready" : providers.some((row) => row.view.availability === "degraded") ? "degraded" : "unavailable",
+      ...(account ? { desktopCodexAccount: account } : {}),
       fallbackEnabled: true,
-      providers: providers.map((row) => row.view),
+      providers: providers.map((row) => accountWarning && row.providerId === effective?.providerId
+        ? { ...row.view, availability: "degraded", warning: accountWarning } : row.view),
       models: settings.codexModel
         ? [{
             id: settings.codexModel,

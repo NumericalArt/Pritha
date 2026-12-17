@@ -76,7 +76,7 @@ test('native runtime advertises the selected wire tier so configured Codex remai
   const ast=ts.createSourceFile('app-server.ts',source,ts.ScriptTarget.Latest,true);
   const klass=ast.statements.find(n=>ts.isClassDeclaration(n)&&n.name?.text==='CodexRuntimeManager');
   const method=klass.members.find(n=>ts.isMethodDeclaration(n)&&n.name.getText(ast)==='status');
-  const body=ts.transpileModule('async function readStatus() '+method.body.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+  const body=ts.transpileModule('async function readStatus(boundProvider) '+method.body.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
   for(const [setting,wire] of [['standard','default'],['fast','priority']]){
    const read=new Function('getPrithaRuntimeSettings','codexAppTurnSettings','sandboxModeForView',body+';return readStatus;')(
     ()=>({codexModel:'gpt-6-astra',codexReasoningEffort:'high',codexServiceTier:setting,codexSandbox:'read-only'}),loaded.module.codexAppTurnSettings,()=> 'read_only');

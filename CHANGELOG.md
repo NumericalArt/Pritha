@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format follows Keep a Changelog, and this project uses semantic versioning for public releases.
 
+## 0.2.1 — First desktop conversation
+
+- Start in Dark with a choice of a browser sign-in for an installed Codex runtime or direct text chat with Claude, OpenRouter or NeuralDeep. Discover models using a personal API key and send the first message from the same screen.
+- Check the Codex account inside the desktop profile before admitting a new turn. Show recovery steps for authentication, model access, limits and connection errors.
+- Report a working knowledge library as ready with an empty agent catalog. Preserve saved themes, conversations and workspace files on update.
+
 ## 0.2.0 — Desktop Control Center
 
 - Added native installers with the full Control Center and bundled Node.js for Apple silicon, Intel Mac, Windows x64 and Debian/Ubuntu x64.

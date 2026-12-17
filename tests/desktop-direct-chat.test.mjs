@@ -32,3 +32,44 @@ test("desktop direct chat sends only submitted text to the selected API model wi
   assert.equal(calls[0].body.tools, undefined);
   assert.equal(calls[0].redirect, "error");
 });
+
+test("Claude and NeuralDeep connect to their own catalog and deliver a complete first reply", async t => {
+  const { desktopChatModels } = await import("../scripts/lib/desktop-chat-models.mjs");
+  const calls = [];
+  const endpoints = new Map([
+    ["https://api.anthropic.com/v1/models?limit=100", { data: [{ id: "claude-test-model", display_name: "Test" }], has_more: false }],
+    ["https://api.anthropic.com/v1/messages", { id: "msg_test", model: "claude-test-model", content: [
+      { type: "text", text: "First" }, { type: "text", text: "answer" }], stop_reason: "end_turn" }],
+    ["https://api.neuraldeep.ru/v1/models", { data: [{ id: "test-model", type: "chat" }] }],
+    ["https://api.neuraldeep.ru/v1/chat/completions", { model: "test-model", choices: [{ finish_reason: "stop", message: { role: "assistant", content: "First answer" } }] }],
+  ]);
+  const fetchImpl = async (url, options) => {
+    assert.equal(options.headers.authorization, "Bearer synthetic-only");
+    assert.equal(options.redirect, "error");
+    assert.ok(endpoints.has(url));
+    if (options.body) {
+      const body = JSON.parse(options.body);
+      assert.deepEqual(body.messages, [{ role: "user", content: "Hello" }]);
+      assert.equal(body.tools, undefined);
+    }
+    calls.push(url);
+    return Response.json(endpoints.get(url));
+  };
+  let origin;
+  const server = createServer((req, res) => void directChat(req, res, origin, { configure: childProviderConfiguration,
+    requestModel: (config, input, auth) => requestChildModel(config, input, { ...auth, fetchImpl }),
+    listModels: (provider, key) => desktopChatModels(provider, key, fetchImpl) }));
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  origin = "http://127.0.0.1:" + server.address().port;
+  const call = (path, body) => fetch(origin + "/api/desktop/direct-chat" + path, { method: "POST",
+    headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ key: "synthetic-only", ...body }) });
+  for (const [provider, model, answer] of [["claude", "claude-test-model", "First\n\nanswer"], ["neuraldeep", "test-model", "First answer"]]) {
+    const catalog = await (await call("/models", { provider })).json();
+    assert.equal(catalog.models[0].id, model);
+    const reply = await call("", { provider, model, messages: [{ role: "user", content: "Hello" }] });
+    assert.deepEqual(await reply.json(), { text: answer });
+  }
+  assert.equal((await call("/models", { provider: "https://example.test" })).status, 400);
+  assert.equal(calls.length, 4);
+});
