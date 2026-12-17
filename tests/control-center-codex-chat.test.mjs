@@ -651,3 +651,37 @@ test("Codex Chat item normalization bounds output and hides private absolute pat
     loaded.cleanup();
   }
 });
+
+test("desktop Codex verifies the selected account and returns only a trusted browser sign-in URL", async t => {
+  const source = readFileSync(root + "/lib/codex-chat/desktop-account.ts", "utf8");
+  const loaded = await transpileModule(source, "pritha-desktop-account-");
+  t.after(loaded.cleanup);
+  const { readDesktopCodexAccount, startDesktopCodexLogin } = loaded.module;
+  for (const [result, expected] of [
+    [{ account: null, requiresOpenaiAuth: true }, "sign-in"],
+    [{ account: { type: "chatgpt" }, requiresOpenaiAuth: true }, "connected"],
+    [{ account: null, requiresOpenaiAuth: false }, "connected"],
+    [{}, "unknown"],
+  ]) {
+    assert.equal(await readDesktopCodexAccount({ request(method, params) {
+      assert.equal(method, "account/read"); assert.deepEqual(params, { refreshToken: false }); return result;
+    } }), expected);
+  }
+  const login = authUrl => startDesktopCodexLogin({ request(method, params) {
+    assert.equal(method, "account/login/start"); assert.deepEqual(params, { type: "chatgpt" });
+    return { type: "chatgpt", authUrl };
+  } });
+  assert.equal(await login("https://auth.openai.com/oauth/authorize"), "https://auth.openai.com/oauth/authorize");
+  await assert.rejects(login("https://example.test/"));
+});
+
+test("failed native turns give recovery advice without exposing provider messages", async t => {
+  const source = readFileSync(root + "/lib/codex-chat/normalize.ts", "utf8");
+  const loaded = await transpileModule(source, "pritha-turn-recovery-");
+  t.after(loaded.cleanup);
+  for (const [info, code] of [[{httpConnectionFailed:{httpStatusCode:401}}, "codex_auth_required"], ["usageLimitExceeded", "codex_usage_limit"], ["contextWindowExceeded", "codex_context_full"], ["serverOverloaded", "codex_connection_failed"], [null, "codex_turn_failed"]]) {
+    const failure = loaded.module.nativeTurnFailure({ codexErrorInfo: info, message: "private diagnostic example" });
+    assert.equal(failure.code, code);
+    assert.ok(!failure.message.includes("private diagnostic example"));
+  }
+});

@@ -28,7 +28,7 @@ export function StatusStrip({
   status?: ControlCenterStatus;
 }) {
   const pritha = capabilitySegment(status?.pritha.status, { failed: "Needs setup" });
-  const codex = capabilitySegment(status?.voice.codexBridge ?? status?.capabilities.codex_bridge, { manual_only: "Manual" });
+  const codex = capabilitySegment(status?.voice.codexBridge ?? status?.capabilities.codex_bridge, { manual_only: "Manual", ready: "Installed" });
   const voice = capabilitySegment(status?.voice.realtime ?? status?.capabilities.voice_realtime, { pending_auth: "Needs key", ready: "Ready" });
   const proactivity = capabilitySegment(status?.proactivity.status ?? status?.capabilities.proactivity, {
     manual_only: "Manual",

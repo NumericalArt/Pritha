@@ -2416,6 +2416,7 @@ async function readControlCenterStatus(options: { freshIdentity?: boolean } = {}
   const childAgents = allAgents.filter((agent) => agent.name !== "Techscope" && agent.name !== "Pritha");
   const voiceRuntime = await getPrithaRealtimeStatus();
   const caps = capabilities(root, records.length > 0, childAgents, voiceRuntime);
+  const libraryReady = selfTest.memoryStats.documents > 0 && selfTest.memoryStats.chunks > 0;
   const warnings = [
     ...childAgents.flatMap((agent) => (agent.ui.issueText ? [`${agent.name}: ${agent.ui.issueText}`] : [])),
     ...(selfTest.warnings || []).map((warning) => `Self-test: ${warning.message}`),
@@ -2431,8 +2432,8 @@ async function readControlCenterStatus(options: { freshIdentity?: boolean } = {}
     selfTest,
     capabilities: caps,
     pritha: {
-      status: caps.agents_registry === "ready" && caps.developer_diagnostics === "ready" ? "ready" : "failed",
-      summary: caps.agents_registry === "ready" ? "Registry and read-only diagnostics available" : "Registry unavailable",
+      status: (libraryReady || caps.agents_registry === "ready") && caps.developer_diagnostics === "ready" ? "ready" : "failed",
+      summary: libraryReady ? "Local knowledge is available" : caps.agents_registry === "ready" ? "Registry and read-only diagnostics available" : "Local knowledge is unavailable",
     },
     counts: {
       registryAgents: allAgents.length,

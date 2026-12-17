@@ -1,8 +1,10 @@
 # Pritha desktop
 
-[Download an installer](../README.md#download-the-desktop-app) and open Pritha. The first window opens the Agents catalog. Choose **Knowledge**, search for a word such as `bootstrap`, then open a title to read the indexed passages. This works offline with a fresh installation. The public edition includes one optional Brief Desk example. The agent directory starts empty.
+[Download an installer](../README.md#download-the-desktop-app) and open Pritha. On the first visit, **Connect & chat** offers a connection and a message composer. Pritha starts in Dark and remembers your chosen appearance and last section.
 
-**OpenRouter chat** sends the conversation you type to the OpenRouter model you choose. Paste your OpenRouter model ID and personal API key, then click **Send**. Sending a message uses your provider account. The conversation is saved on this computer. **Clear conversation** removes the saved exchange. Leaving the page clears the key from the form. OpenRouter chat has no access to workspace files, tools or agent permissions.
+- **Claude · Anthropic API**, **OpenRouter · API** and **NeuralDeep · API** send the text you enter to your provider. Enter a workspace-scoped Developer API key for Claude or a personal API key for the other providers. Click **Find models**, choose a model, write a message and click **Send**. You can also enter an exact model ID. API usage is billed by the chosen provider. Each connection keeps its own conversation on this device. Leaving the form clears its key. [Claude API authentication](https://platform.claude.com/docs/en/api/overview)
+- **Codex · App Server** uses an installed Codex app or compatible CLI. Click **Sign in with ChatGPT**, then **Continue in browser** to authorize this Pritha profile. Return to Pritha, click **Check connection**, then **Write to Codex**. The resulting Task Chat uses Codex, regardless of the default for other tasks. An installed runtime can still need sign-in or model access. [Codex App Server](https://developers.openai.com/codex/app-server/)
+- **Browse Knowledge offline** opens the local library. Search for `bootstrap` and open a result. The public edition includes one optional Brief Desk example. The agent directory starts empty.
 
 **Task Chat**, **Voice**, **Agents**, **Settings** and **Dev** open the same screens as the source edition. A live voice session needs compatible audio hardware and a configured voice provider. Agentic task providers retain their existing executor, authentication and sandbox requirements. Select the relevant provider in Settings to see its readiness. [Provider setup](../START_HERE.md)
 
@@ -14,7 +16,7 @@ Install a new desktop version over the application using the same OS account. Th
 
 ## First launch on macOS and Windows
 
-The v0.2.0 downloads have no Apple Developer ID notarization or Windows publisher signature. The OS may ask for confirmation or block launch, depending on local security policy. On a managed computer your administrator controls which applications may run. [Apple Gatekeeper](https://support.apple.com/en-us/102445) · [Microsoft SmartScreen](https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/)
+The v0.2.1 downloads have no Apple Developer ID notarization or Windows publisher signature. The OS may ask for confirmation or block launch, depending on local security policy. On a managed computer your administrator controls which applications may run. [Apple Gatekeeper](https://support.apple.com/en-us/102445) · [Microsoft SmartScreen](https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/)
 
 ## Building a release
 

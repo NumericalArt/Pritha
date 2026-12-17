@@ -252,6 +252,30 @@ export function normalizeNativeItem(
   return { ...base, kind: "unsupported", label: boundedText(type || "Unsupported activity", 120) };
 }
 
+/** Project only known recovery advice. Upstream messages can include private request data. */
+export function nativeTurnFailure(value: unknown) {
+  const error = value as { message?: unknown; codexErrorInfo?: unknown } | null;
+  const info = error?.codexErrorInfo;
+  const tag = typeof info === "string" ? info : info && typeof info === "object" ? Object.keys(info)[0] : "";
+  const details = info && typeof info === "object" && tag ? (info as Record<string, {httpStatusCode?: number} | null>)[tag] : null;
+  const message = typeof error?.message === "string" ? error.message.slice(0, 2048) : "";
+  const hint = tag + " " + message;
+  if (details?.httpStatusCode === 401 || /unauthorized|authentication|expired.*token|not logged in|sign.in|401/i.test(hint)) {
+    return { code: "codex_auth_required", message: "Codex needs a valid sign-in for this Pritha installation. Reconnect Codex and retry." };
+  }
+  if (/model.*(not found|not supported|not available|not allowed)|model_not_found/i.test(hint)) {
+    return { code: "codex_model_unavailable", message: "This account cannot use the selected model. Choose an available model in a new chat." };
+  }
+  if (details?.httpStatusCode === 429 || /usageLimitExceeded|rate.limit|quota/i.test(hint)) {
+    return { code: "codex_usage_limit", message: "Codex reached an account or request limit. Check your usage before retrying." };
+  }
+  if (/contextWindowExceeded|context.length/i.test(hint)) return { code: "codex_context_full", message: "This conversation exceeds the model context. Start a shorter chat." };
+  if (/connectionFailed|streamConnection|streamDisconnected|serverOverloaded|network|timed? out/i.test(hint)) {
+    return { code: "codex_connection_failed", message: "The connection to the model was interrupted. Check connectivity and retry." };
+  }
+  return { code: "codex_turn_failed", message: "Codex ended the turn without an answer. Check the account and selected model before retrying." };
+}
+
 function turnStatus(value: unknown): TurnStatus {
   const raw = String(value || "");
   if (raw === "inProgress") return "in_progress";
@@ -319,6 +343,6 @@ export function normalizeNativeTurn(
     pendingRequestIds: [],
     startedAt,
     completedAt: status === "in_progress" ? null : completedAt || new Date().toISOString(),
-    error: status === "failed" ? { code: "codex_turn_failed", message: "Codex could not complete this turn." } : null,
+    error: status === "failed" ? nativeTurnFailure(turn?.error) : null,
   };
 }

@@ -22,13 +22,21 @@ export async function getCodexAuthStatus() {
   const appServer = codexAppBin
     ? await checkCodexAppServerAvailable(codexAppBin, root)
     : { available: false, detail: "Codex desktop bundled binary is unavailable." };
+  const desktop = process.env.PRITHA_DESKTOP === "1";
+  const account = desktop ? await (await import("../codex-chat/gateway")).getCodexChatGateway()
+    .runtimeStatus(undefined, { connectorId: "codex" }).then(result => result.desktopCodexAccount).catch(() => undefined) : undefined;
   return {
     codexBin: resolveCodexCliBinary(),
     codexAppBin: codexAppBin || null,
     root,
     cli,
     appServer,
-    auth: {
+    desktop,
+    auth: desktop ? {
+      status: account || "unavailable",
+      method: account === "connected" ? "Connected" : account === "sign-in" ? "Sign in" : "Unavailable",
+      detail: account === "connected" ? "Codex can use this Pritha profile." : "Open the Codex connection to check this profile and sign in through your browser.",
+    } : {
       status: "unknown" as const,
       method: "external" as const,
       detail: "Codex authentication is managed by Codex App / CLI. Pritha uses the available Codex session and does not store Codex credentials.",

@@ -71,6 +71,11 @@ export class CodexChatGateway {
     const valid=Boolean(model && model.effortIds.includes(preset.reasoningEffort) && (!tier || model.serviceTierIds.includes(tier)));
     return {...status,connectorId,availability:valid?status.availability:'degraded' as const,selected:{...status.selected,modelId:preset.modelId,effortId:preset.reasoningEffort,serviceTierId:tier},providers:status.providers.map(row=>valid?row:{...row,warning:'Choose an available model, reasoning effort and service tier for this new chat.'})};
   }
+  async desktopCodexLogin() {
+    const backend = this.driver("codex").backend;
+    if (!backend.desktopLogin) throw new CodexChatGatewayError("runtime_unavailable", "Codex sign-in is unavailable.", 503);
+    return backend.desktopLogin();
+  }
   providerSettingsSnapshot(connectorId:ProviderConnectorId) {const driver=this.driver(connectorId);return driver.getSettingsSnapshot?.() || driver.getRuntimeHealth();}
   verifyProviderAttachments(connectorId:ProviderConnectorId,modelId:string,signal?:AbortSignal){
     const driver=this.driver(connectorId);

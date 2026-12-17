@@ -29,7 +29,7 @@ try {
       timeout: 90_000, env: appEnv });
     assert.equal(await realpath(await application.evaluate(({ app }) => app.getPath("userData"))), profile);
     const page = await application.firstWindow();
-    await page.waitForURL(/\/agents(?:\?|$)/, { timeout: 240_000, waitUntil: "domcontentloaded" });
+    await page.waitForURL(visit === 1 ? /\/task-chat\/direct(?:\?|$)/ : /\/knowledge(?:\?|$)/, { timeout: 240_000, waitUntil: "domcontentloaded" });
     if (visit === 1) origin = new URL(page.url()).origin;
     else assert.equal(new URL(page.url()).origin, origin);
     assert.equal((await fetch(origin + "/api/status")).status, 403, "ordinary browsers cannot access the private desktop instance");
@@ -40,6 +40,7 @@ try {
     assert.equal((await api("/api/codex-chat/v1/activity")).body.data.admissionEnabled, true);
     assert.deepEqual((await api("/api/agents")).body.agents, []);
     const status = (await api("/api/status")).body;
+    assert.equal(status.pritha.status, "ready", "an empty agent catalog permits a ready desktop");
     assert.ok(status.selfTest.memoryStats.documents > 0, "fresh desktop must show the built-in knowledge index");
     assert.equal(status.app.version, "v" + await application.evaluate(({ app }) => app.getVersion()));
     if (visit === 1) {
@@ -66,15 +67,78 @@ try {
         return chunks.size;
       });
       console.log("Verified eight Control Center pages and " + checked + " packaged JavaScript chunks.");
-      await page.getByRole("navigation", { name: "Primary", exact: true }).getByText("OpenRouter chat", { exact: true }).click();
+      assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+      const connection = page.getByRole("combobox", { name: "Connection", exact: true });
+      await connection.selectOption("openrouter");
       await page.getByLabel("OpenRouter model ID").fill("invalid");
       await page.getByLabel("OpenRouter API key").fill("synthetic-value");
       await page.getByLabel("Message", { exact: true }).fill("An offline validation check.");
       await page.getByRole("button", { name: "Send", exact: true }).click();
-      await page.getByRole("alert").filter({ hasText: "full OpenRouter model ID" }).waitFor();
+      await page.getByRole("alert").filter({ hasText: "full ID" }).waitFor();
+      // The window exercises selection and sends a first message against a deterministic reply.
+      // Unit coverage drives the same calls through the shipped provider clients.
+      await connection.selectOption("claude");
+      assert.equal(await page.getByLabel("Claude API key").inputValue(), "");
+      await page.route("**/api/desktop/direct-chat/models", async route => {
+        assert.equal(route.request().postDataJSON().provider, "claude");
+        await route.fulfill({ json: { models: [{ id: "claude-test-model", label: "Test model" }] } });
+      });
+      await page.route("**/api/desktop/direct-chat", async route => {
+        const body = route.request().postDataJSON();
+        assert.equal(body.model, "claude-test-model");
+        assert.deepEqual(body.messages, [{ role: "user", content: "Hello" }]);
+        await route.fulfill({ json: { text: "First reply." } });
+      });
+      await page.getByLabel("Claude API key").fill("synthetic-value");
+      await page.getByRole("button", { name: "Find models" }).click();
+      await page.getByRole("combobox", { name: "Claude model ID" }).waitFor();
+      await page.getByLabel("Message", { exact: true }).fill("Hello");
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      await page.getByRole("log").getByText("First reply.").waitFor();
+      await connection.selectOption("openrouter");
+      assert.equal(await page.getByLabel("OpenRouter API key").inputValue(), "");
+      assert.equal(await page.getByRole("log").innerText(), "");
+      await connection.selectOption("codex");
+      await page.getByRole("button", { name: "Check connection" }).waitFor();
+      await page.waitForFunction(() => !document.querySelector("main [role=status]")?.textContent.includes("Checking Codex"));
+      assert.equal(await page.getByRole("link", { name: "Write to Codex" }).count(), 0, "fresh profile has no verified Codex sign-in");
+      const runtimePath = "/api/codex-chat/v1/runtime?connectorId=codex";
+      const native = (await api(runtimePath)).body.data;
+      const actualLogin = await page.evaluate(async () => {
+        const reply = await fetch("/api/desktop/codex-login", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+        const result = await reply.json();
+        return { status: reply.status, site: result.data?.url ? new URL(result.data.url).origin : null, error: result.error?.code };
+      });
+      if (native.desktopCodexAccount === "sign-in") {
+        assert.deepEqual(actualLogin, { status: 200, site: "https://auth.openai.com", error: undefined });
+      } else {
+        assert.equal(actualLogin.error, "runtime_unavailable", "installer must explain a missing Codex runtime");
+      }
+      let signedIn = false;
+      await page.route(url => url.pathname + url.search === runtimePath, route => route.fulfill({ json: { data: {
+        ...native, desktopCodexAccount: signedIn ? "connected" : "sign-in", availability: signedIn ? "ready" : "degraded",
+        effectiveProvider: "desktop_bundled", providers: native.providers.map(p => ({ ...p, warning: signedIn ? null : "Sign in to Codex for this Pritha installation." })),
+      } } }));
+      await page.route("**/api/desktop/codex-login", route => {
+        assert.equal(route.request().method(), "POST");
+        return route.fulfill({ json: { data: { url: "https://auth.openai.com/" } } });
+      });
+      await page.getByRole("button", { name: "Check connection" }).click();
+      await page.getByRole("button", { name: "Sign in with ChatGPT" }).click();
+      const browserLogin = page.getByRole("link", { name: "Continue in browser" });
+      await browserLogin.waitFor();
+      assert.equal(await browserLogin.getAttribute("href"), "https://auth.openai.com/");
+      signedIn = true;
+      await page.getByRole("button", { name: "Check connection" }).click();
+      await page.getByRole("link", { name: "Write to Codex" }).click();
+      const draftProvider = page.getByLabel("New chat provider", { exact: true });
+      await draftProvider.waitFor();
+      await page.waitForFunction(() => document.querySelector('[aria-label="New chat provider"]')?.value === "codex");
+      await page.evaluate(() => localStorage.setItem("pritha-control-center-theme-v2", "classic"));
       await writeFile(path.join(profile, "Workspace", "my-note.md"), "A private first-run note.");
       await page.evaluate(() => localStorage.setItem("desktop-smoke", "saved"));
     } else {
+      assert.equal(await page.locator("html").getAttribute("data-theme"), "classic");
       assert.equal(await readFile(path.join(profile, "Workspace", "my-note.md"), "utf8"), "A private first-run note.");
       assert.equal(await page.evaluate(() => localStorage.getItem("desktop-smoke")), "saved");
     }

@@ -9,6 +9,7 @@ type AvailabilityStatus = {
 };
 
 type CodexAuthStatus = {
+  desktop?: boolean;
   codexBin: string;
   root: string;
   cli: AvailabilityStatus;
@@ -113,11 +114,13 @@ export function CodexAuthSection() {
         <span className="settings-status-chip unknown">{codex?.auth.method || "external"}</span>
       </div>
       <div className="settings-action-row">
+        {codex?.desktop ? <a className="outline-button" href="/task-chat/direct?connect=codex">Open Codex connection</a> : <>
         <button className="outline-button" type="button" onClick={() => setLoginHelpOpen((open) => !open)}>
           <Terminal size={16} />
           {loginHelpOpen ? "Hide Login Help" : "Login Help"}
         </button>
         <span>Use only if Codex reports a session or login problem.</span>
+        </>}
       </div>
       {loginHelpOpen ? (
         <div className="settings-command-grid">

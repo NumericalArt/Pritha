@@ -1131,6 +1131,14 @@ export function CodexChatPage() {
   }, []);
   const startNewDraft = useCallback(() => openNewDraft(`draft_${crypto.randomUUID()}`), [openNewDraft]);
 
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("newProvider") !== "codex") return;
+    const id = "draft_" + crypto.randomUUID();
+    openNewDraft(id);
+    providerSelectionsRef.current = { ...providerSelectionsRef.current, [id]: { connectorId: "codex" } };
+    setProviderSelections(providerSelectionsRef.current);
+  }, [openNewDraft]);
+
   const startReplacementDraft = useCallback(() => {
     const chatId = selectedChatIdRef.current;
     const pending = chatId ? pendingDeliveriesRef.current[chatId] : null;
@@ -1563,7 +1571,7 @@ export function CodexChatPage() {
           <div className="codex-conversation-heading">
             <div className="codex-title-line">
               <h1>{displayedThread?.title || (selectedChatId ? "Opening thread…" : "Task Chat")}</h1>
-              <span className={`codex-runtime-pill ${backendOffline || threadUnavailable ? "unavailable" : runtime?.availability || "unavailable"}`}>{threadUnavailable ? "Thread unavailable" : backendOffline ? "Offline" : runtime?.availability === "ready" ? "Ready" : runtime?.availability || "Checking"}</span>
+              <span className={`codex-runtime-pill ${backendOffline || threadUnavailable ? "unavailable" : runtime?.availability || "unavailable"}`}>{threadUnavailable ? "Thread unavailable" : backendOffline ? "Offline" : runtime?.desktopCodexAccount === "sign-in" ? "Sign in" : runtime?.availability === "ready" ? "Ready" : runtime?.availability || "Checking"}</span>
             </div>
             <p>
               Pritha · {PROVIDER_LABELS[displayedThread?.runtime.connectorId || runtime?.connectorId || 'codex']} · {runtime?.selected.modelId || displayedThread?.runtime.modelId || "Task runtime"} · {effectiveProvider?.locationLabel || "Resolving runtime"}
@@ -1577,7 +1585,9 @@ export function CodexChatPage() {
       {admissionPaused&&<div className="codex-inline-notice info" role="status">New task starts are paused for an update. Drafts and existing task controls remain available.</div>}
       {admissionCounts?<div className="codex-admission-status" aria-label="Task capacity"><span>{admissionCounts.active}/{admissionCounts.capacity} task slots in use</span><span>{admissionCounts.queued} queued</span>{admissionCounts.waitingForOperator?<span>{admissionCounts.waitingForOperator} waiting for operator</span>:null}{admissionCounts.unknown?<span>{admissionCounts.unknown} awaiting execution confirmation</span>:null}</div>:null}
         {runtime?.availability !== "ready" ? (
-          <div className="codex-runtime-warning"><AlertTriangle size={17} /><span>{effectiveProvider?.warning || (runtime?.availability === "degraded" ? "The task runtime is installed but the full chat capability probe did not pass." : "No compatible task runtime is available.")}</span></div>
+          <div className="codex-runtime-warning"><AlertTriangle size={17} /><span>{effectiveProvider?.warning || (runtime?.availability === "degraded" ? "The task runtime is installed but the full chat capability probe did not pass." : "No compatible task runtime is available.")}</span>
+            {runtime?.desktopCodexAccount && <a href="/task-chat/direct?connect=codex">Connect Codex</a>}
+          </div>
         ) : null}
         {connection === "reconnecting" && !backendOffline ? (
           <div className="codex-runtime-warning"><LoaderCircle className="spin" size={17} /><span>Event stream is reconnecting. The last synchronized history remains visible and read-only.</span></div>

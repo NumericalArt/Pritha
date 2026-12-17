@@ -53,7 +53,15 @@ jobs:
           volume="$RUNNER_TEMP/Pritha Volume"
           mkdir "$volume"
           hdiutil attach -nobrowse -readonly -mountpoint "$volume" "interfaces/desktop/out/Pritha-$TARGET.dmg"
-          trap 'hdiutil detach "$volume"' EXIT
+          # macOS can briefly retain this read-only test volume after the app exits.
+          detach_test_image() {
+            for delay in 1 2 4 8; do
+              hdiutil detach "$volume" && return 0
+              sleep "$delay"
+            done
+            hdiutil detach -force "$volume"
+          }
+          trap detach_test_image EXIT
           codesign --verify --deep --strict "$volume/Pritha.app"
           node interfaces/desktop/smoke.mjs "$volume/Pritha.app/Contents/MacOS/Pritha"
       - name: Install and open the Windows application

@@ -17,9 +17,9 @@ export class CodexAppServerDriver implements TaskChatBackendDriver {
     const capabilities = provider?.capabilities;
     return {
       connectorId: this.connectorId,
-      status: status.availability === "ready" ? "ready" : status.availability === "degraded" ? "error" : "unavailable",
+      status: status.desktopCodexAccount === "sign-in" ? "pending-auth" : status.availability === "ready" ? "ready" : status.availability === "degraded" ? "error" : "unavailable",
       version: provider?.version || null, checkedAt: status.probedAt,
-      error: status.availability === "ready" ? null : { code: "native_runtime_unavailable", message: "Check Codex authentication and its installed runtime in Settings." },
+      error: status.availability === "ready" ? null : { code: status.desktopCodexAccount === "sign-in" ? "provider_pending_auth" : "native_runtime_unavailable", message: provider?.warning || "Check Codex authentication and its installed runtime in Settings." },
       capabilities: {
         steer: capabilities?.steerTurn === true, interrupt: capabilities?.interruptTurn === true,
         approvals: capabilities?.permissionApprovals === true || capabilities?.commandApprovals === true,

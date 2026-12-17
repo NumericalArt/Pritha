@@ -3,12 +3,13 @@ id: pritha-claude-connection
 type: workflow
 status: active
 created: 2026-11-02
-updated: 2026-11-03
+updated: 2026-12-17
 topics: [pritha, onboarding, claude, authentication]
 tools: [Pritha, Claude Code, macOS Keychain]
 sources:
   - https://code.claude.com/docs/en/setup
   - https://code.claude.com/docs/en/authentication
+  - https://platform.claude.com/docs/en/api/overview
   - https://platform.claude.com/docs/en/build-with-claude/vision
   - https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
 related:
@@ -27,8 +28,17 @@ confidence: medium
 
 # Connect Claude
 
-Prepare Pritha using [Start here](../START_HERE.md). Both Claude connection modes
-use an installed Claude Code CLI. If it is missing, follow the
+## Send a desktop message
+
+1. Open **Connect & chat** and choose **Claude · Anthropic API**.
+2. Enter a workspace-scoped Developer API key from an Anthropic account with API billing enabled. **Get an API key** opens the key page in your browser.
+3. Click **Find models**, select a model, type your message and press **Send**.
+
+The desktop app calls Anthropic directly. The key stays in the form for this visit. [Anthropic API overview](https://platform.claude.com/docs/en/api/overview)
+
+## Use Claude Code for agent tasks
+
+Task Chat and agent builds use an installed Claude Code CLI. If it is missing, follow the
 [official installation guide](https://code.claude.com/docs/en/setup) and check
 `claude --version`. Pritha checks the installed CLI and required sandbox features
 before allowing a task. The reviewed external runtime currently supports macOS.
