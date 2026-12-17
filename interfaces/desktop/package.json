@@ -33,6 +33,7 @@
     },
     "npmRebuild": false,
     "asar": true,
+    "electronLanguages": ["en"],
     "artifactName": "Pritha-${os}-${arch}.${ext}",
     "mac": {
       "target": "dmg",
@@ -50,6 +51,7 @@
     },
     "nsis": {
       "oneClick": true,
+      "multiLanguageInstaller": false,
       "perMachine": false,
       "deleteAppDataOnUninstall": false
     },

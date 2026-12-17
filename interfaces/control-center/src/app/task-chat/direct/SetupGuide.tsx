@@ -37,7 +37,7 @@ export function SetupGuide({ connect }: { connect: (provider: typeof providers[n
   ]);
   const suggested = providers.find(p => p === turns.at(-1)?.topic);
   return <form className={styles.form} onSubmit={event => { event.preventDefault(); ask(question); }}>
-    <p>Ask the built-in setup guide about connections, files or the Control Center. It works offline.</p>
+    <p>The offline setup guide answers questions in English about connections, files and the Control Center.</p>
     {!turns.length && <div className={styles.actions}>{["Use a free OpenRouter model", "Connect an existing API key", "Work with files"].map(example =>
       <button key={example} type="button" className="outline-button" onClick={() => ask(example)}>{example}</button>)}</div>}
     <div role="log" aria-label="Setup conversation">{messages.map((message, index) => <article key={index}>

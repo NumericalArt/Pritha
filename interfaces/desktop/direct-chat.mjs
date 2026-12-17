@@ -25,10 +25,16 @@ export async function directChat(req, res, origin, { configure, requestModel, li
     if (req.url === "/api/desktop/direct-chat/models") {
       return send(200, { models: await listModels(provider, body?.key) });
     }
-    if (!body || !Array.isArray(body.messages) || body.messages.at(-1)?.role !== "user") {
+    const last = Array.isArray(body?.messages) ? body.messages.at(-1) : null;
+    if (last?.role !== "user" || typeof last.content !== "string" || !last.content.trim()) {
       return send(400, { error: "Enter a message to send." });
     }
-    const { model, key, messages } = body;
+    const { model, key } = body;
+    // Keep the text-only role format for models that accept only user/assistant turns.
+    // This preference is sent to the provider. Saved messages retain the user's wording.
+    const messages = [...body.messages.slice(0, -1), {
+      ...last, content: "Reply in English unless I explicitly request another language.\n\n" + last.content,
+    }];
     const auth = { apiKey: key, signal: abort.signal };
     const answer = provider === "openai" ? await requestOpenAI(model, messages, auth) :
       await requestModel(configure({ childModelProvider: provider, childModelId: model }), { messages }, auth);

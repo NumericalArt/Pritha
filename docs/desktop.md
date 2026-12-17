@@ -10,7 +10,7 @@
 
 ## Starting with the offline setup guide
 
-In desktop builds with **Setup guide · offline**, the guide opens on a fresh profile. Ask how to connect an account, use files or find a Control Center feature. It answers setup questions in English or Russian using instructions included with the app. Choose **Ask the setup guide** to return to it later.
+On a fresh profile, **Connect & chat** opens the offline setup guide. The desktop interface and the guide use English regardless of the device language. Ask how to connect an account, use files or find a Control Center feature. Choose **Ask the setup guide** to return to it later. Connected models default to English replies. You can explicitly request another language in your message.
 
 - **A first free model.** Ask about OpenRouter and open its connection. Use **Get an API key** to sign in or register with OpenRouter and create your own key. Enter it in the password field. Enable **Only free models**, click **Find models**, choose a specific model ending in `:free` and send a message. The available free models and request limits depend on the provider. [OpenRouter free models](https://openrouter.ai/collections/free-models)
 - **An existing key.** Select **OpenAI · API**, **Claude · Anthropic API** or the service that issued your key. Enter it in the key field and use **Find models**. API usage is billed to that provider account. OpenAI API keys use text Chat Completions. **Codex · App Server** uses the installed runtime and its own sign-in. [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) · [Anthropic API](https://platform.claude.com/docs/en/api/overview)

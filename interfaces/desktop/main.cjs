@@ -3,6 +3,8 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
+app.commandLine.appendSwitch("lang", "en-US");
+
 const bundle = path.join(process.resourcesPath, "desktop");
 let window;
 let backend;

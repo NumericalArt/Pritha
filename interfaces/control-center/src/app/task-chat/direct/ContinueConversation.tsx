@@ -16,10 +16,6 @@ export function ContinueConversation({ messages, source, nextRequest, disabled }
 }) {
   const [revision, setRevision] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [label, setLabel] = useState("Continue in Task Chat");
-  useEffect(() => {
-    if (/^ru(?:-|$)/i.test(navigator.language)) setLabel("Продолжить в Task Chat");
-  }, []);
   useEffect(() => { setRevision(null); setError(""); }, [messages, nextRequest, source]);
   if (!messages.length) return null;
 
@@ -29,7 +25,7 @@ export function ContinueConversation({ messages, source, nextRequest, disabled }
       message.content.split("\n").map(line => "> " + line).join("\n")
     ).join("\n\n");
     const text = withoutPastedKeys((revision ?? [
-      nextRequest.trim(), "Earlier conversation from Connect & chat (" + source + "), for context:", discussion,
+      nextRequest.trim(), "Reply in English by default.", "Earlier conversation from Connect & chat (" + source + "), for context:", discussion,
     ].filter(Boolean).join("\n\n")).trim());
     if (!text || new TextEncoder().encode(text).length > DRAFT_TEXT_LIMIT) {
       setRevision(text);
@@ -47,7 +43,7 @@ export function ContinueConversation({ messages, source, nextRequest, disabled }
   return <div className={styles.handoff}>
     {revision !== null && <label>Conversation for Task Chat<textarea rows={8} value={revision}
       onChange={event => setRevision(event.target.value)} /></label>}
-    <button type="button" className="outline-button" disabled={disabled} onClick={openDraft}>{label}</button>
+    <button type="button" className="outline-button" disabled={disabled} onClick={openDraft}>Continue in Task Chat</button>
     <small>Review the draft and choose a task provider before sending.</small>
     {error && <p role="alert">{error}</p>}
   </div>;

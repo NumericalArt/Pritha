@@ -70,22 +70,38 @@ try {
       assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
       const connection = page.getByRole("combobox", { name: "Connection", exact: true });
       assert.equal(await connection.inputValue(), "help");
+      assert.match(await application.evaluate(({ app }) => app.getLocale()), /^en\b/i);
+      await page.context().addInitScript(() => Object.defineProperty(navigator, "language", { get: () => "ru-RU" }));
+      await page.evaluate(() => sessionStorage.setItem("pritha.desktop.setup-guide.v1", JSON.stringify([
+        { question: "Как работать с файлами?", topic: "tasks", language: "ru" },
+      ])));
+      await page.reload();
+      assert.equal(await page.locator("html").getAttribute("lang"), "en");
+      const guide = page.getByRole("log", { name: "Setup conversation" });
+      await guide.getByText("Как работать с файлами?", { exact: true }).waitFor();
+      await guide.getByText(/When you need files or tools, click Continue in Task Chat/).waitFor();
+      const continueInTaskChat = page.getByRole("button", { name: "Continue in Task Chat", exact: true });
+      await continueInTaskChat.waitFor();
+      await page.getByRole("button", { name: "Clear conversation" }).click();
       const taskStarts = [];
       const requests = [];
       page.on("request", r => {
         if (r.method() === "POST" && new URL(r.url()).pathname === "/api/codex-chat/v1/threads") taskStarts.push(r.url());
         if (r.url().includes("/api/desktop/direct-chat")) requests.push(r.url());
       });
+      await page.context().setOffline(true);
       await page.getByLabel("Setup question").fill("У меня нет ключа, с чего начать?");
       await page.getByRole("button", { name: "Ask guide" }).click();
-      await page.getByRole("log").getByText(/создайте аккаунт OpenRouter/).waitFor();
+      await guide.getByText(/Sign in or create an OpenRouter account/).waitFor();
       assert.deepEqual(requests, [], "the setup answer is available before any model request");
-      const continueInTaskChat = page.getByRole("button", { name: /^(?:Continue in|Продолжить в) Task Chat$/ });
+      await page.context().setOffline(false);
       await page.getByLabel("Setup question").fill("My pasted key is sk-test-fixture-only");
       await continueInTaskChat.click();
       const composer = page.getByLabel("Message Pritha", { exact: true });
       await page.waitForFunction(() => document.querySelector('[aria-label="Message Pritha"]')?.value.includes("нет ключа"));
       assert.match(await composer.inputValue(), /Only free models/);
+      assert.match(await composer.inputValue(), /Reply in English by default\./);
+      assert.equal(await page.getByLabel("Dictation language").locator('option[value="ru-RU"]').textContent(), "Russian");
       assert.match(await composer.inputValue(), /My pasted key is \[API key removed\]/);
       await composer.fill("Preserve my existing edited draft.");
       await page.getByRole("navigation", { name: "Primary", exact: true }).getByText("Connect & chat", { exact: true }).click();
@@ -133,6 +149,7 @@ try {
       const transferred = await composer.inputValue();
       assert.match(transferred, /User\n> Hello/);
       assert.match(transferred, /Assistant\n> First reply\./);
+      assert.match(transferred, /Reply in English by default\./);
       assert.doesNotMatch(transferred, /synthetic-value/);
       assert.ok(!page.url().includes("Hello"));
       await page.reload();

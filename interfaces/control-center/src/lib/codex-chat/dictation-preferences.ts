@@ -13,12 +13,12 @@ export const DICTATION_LANGUAGE_OPTIONS: ReadonlyArray<{
     label: "Auto",
     description: "Use this browser's default recognition behavior. Multilingual detection varies by browser.",
   },
-  { value: "ru-RU", label: "Русский", description: "Recognize Russian explicitly." },
+  { value: "ru-RU", label: "Russian", description: "Recognize Russian explicitly." },
   { value: "en-US", label: "English", description: "Recognize English explicitly." },
-  { value: "de-DE", label: "Deutsch", description: "Recognize German explicitly." },
-  { value: "fr-FR", label: "Français", description: "Recognize French explicitly." },
-  { value: "it-IT", label: "Italiano", description: "Recognize Italian explicitly." },
-  { value: "es-ES", label: "Español", description: "Recognize Spanish explicitly." },
+  { value: "de-DE", label: "German", description: "Recognize German explicitly." },
+  { value: "fr-FR", label: "French", description: "Recognize French explicitly." },
+  { value: "it-IT", label: "Italian", description: "Recognize Italian explicitly." },
+  { value: "es-ES", label: "Spanish", description: "Recognize Spanish explicitly." },
 ];
 
 export function isDictationLanguage(value: unknown): value is DictationLanguage {

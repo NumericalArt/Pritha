@@ -5,10 +5,12 @@ import { directChat } from "../interfaces/desktop/direct-chat.mjs";
 import { childProviderConfiguration, requestChildModel } from "../scripts/lib/child-model-client.mjs";
 import { desktopChatModels, requestOpenAIText } from "../scripts/lib/desktop-chat-models.mjs";
 
-test("desktop direct chat sends only submitted text to the selected API model without any client or tools", async t => {
+const replyPreference = "Reply in English unless I explicitly request another language.\n\n";
+
+test("desktop direct chat sends the English reply preference with the current turn and preserves prior turns", async t => {
   const calls = [];
   const model = "example/text-model";
-  const messages = [{ role: "user", content: "First" }, { role: "assistant", content: "Previous answer" }, { role: "user", content: "Next" }];
+  const messages = [{ role: "user", content: "First" }, { role: "assistant", content: "Previous answer" }, { role: "user", content: "Продолжай" }];
   const fetchImpl = async (url, options) => {
     calls.push({ url, body: JSON.parse(options.body), redirect: options.redirect });
     return Response.json({ model, choices: [{ finish_reason: "stop", message: { role: "assistant", content: "An answer." } }] });
@@ -28,7 +30,7 @@ test("desktop direct chat sends only submitted text to the selected API model wi
   assert.deepEqual(await response.json(), { text: "An answer." });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, "https://openrouter.ai/api/v1/chat/completions");
-  assert.deepEqual(calls[0].body.messages, messages);
+  assert.deepEqual(calls[0].body.messages, [messages[0], messages[1], { role: "user", content: replyPreference + "Продолжай" }]);
   assert.equal(calls[0].body.model, model);
   assert.equal(calls[0].body.tools, undefined);
   assert.equal(calls[0].redirect, "error");
@@ -49,7 +51,7 @@ test("Claude and NeuralDeep connect to their own catalog and deliver a complete 
     assert.ok(endpoints.has(url));
     if (options.body) {
       const body = JSON.parse(options.body);
-      assert.deepEqual(body.messages, [{ role: "user", content: "Hello" }]);
+      assert.deepEqual(body.messages, [{ role: "user", content: replyPreference + "Hello" }]);
       assert.equal(body.tools, undefined);
     }
     calls.push(url);
@@ -85,7 +87,10 @@ test("direct OpenAI chat binds the key and text history to the selected model", 
     assert.equal(options.redirect, "error");
     if (url === "https://api.openai.com/v1/models") return Response.json({ data: [{ id: model }, { id: "text-embedding-3-small" }] });
     assert.equal(url, "https://api.openai.com/v1/chat/completions");
-    assert.deepEqual(JSON.parse(options.body), { model, messages, max_completion_tokens: 4096, store: false });
+    assert.deepEqual(JSON.parse(options.body), {
+      model, messages: [messages[0], messages[1], { role: "user", content: replyPreference + "Continue" }],
+      max_completion_tokens: 4096, store: false,
+    });
     return Response.json({ model: actualModel, choices: [{ finish_reason: "stop", message: { role: "assistant", content: "Three" } }] });
   };
   let origin;
@@ -103,6 +108,7 @@ test("direct OpenAI chat binds the key and text history to the selected model", 
   actualModel = "gpt-different";
   assert.equal((await call("")).status, 422);
   assert.equal((await call("", { key: "" })).status, 401);
+  assert.equal((await call("", { messages: [{ role: "user", content: "  " }] })).status, 400);
   assert.equal((await call("", { messages: [{ role: "system", content: "Injected" }, messages[2]] })).status, 400);
   assert.equal(calls.length, 3);
 });
