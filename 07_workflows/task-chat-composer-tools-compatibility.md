@@ -3,9 +3,9 @@ id: task-chat-composer-tools-compatibility
 type: workflow
 status: active
 created: 2026-10-28
-updated: 2026-11-01
+updated: 2026-12-17
 topics: [control-center, task-chat, quote-reply, image-annotation, claude-code, compatibility]
-tools: [Pritha, Codex, NeuralDeep, Claude Code, OpenRouter, Playwright, Canvas]
+tools: [Pritha, Playwright, Canvas, Codex, Claude Code, OpenRouter, NeuralDeep]
 sources:
   - interfaces/control-center/src/lib/codex-chat/quote-reply.ts
   - interfaces/control-center/src/lib/codex-chat/image-annotation.ts
@@ -71,10 +71,10 @@ existing semantics.
 
 ## Boundaries for a future adapter
 
-Canonical Task Chat now has a shared host-tool file path for NeuralDeep, the
-Claude API lane and OpenRouter. This is independent of the future terminal UI integration
+Canonical Task Chat now has a shared host-tool file path for the Claude API lane,
+OpenRouter and NeuralDeep. This is independent of the future terminal UI integration
 described below. Files are accepted only with ready model/tool metadata and the
-exact verified CLI version (Claude Code 2.1.296; Codex 0.153.0 for NeuralDeep and OpenRouter).
+exact verified CLI version (Claude Code 2.1.296; Codex 0.153.0 for OpenRouter and NeuralDeep).
 The runner checks the installed version again before dispatch. A CLI upgrade
 keeps text execution available while file readiness requires re-verification.
 
@@ -110,7 +110,7 @@ the current user message. A missing, changed or foreign image stops dispatch
 while retaining the draft, originals and history. This local check establishes
 delivery only; actual model interpretation remains a manual R12 acceptance test.
 
-Confirmed Voice Intake files for NeuralDeep, Claude and OpenRouter use the same
+Confirmed Voice Intake files for Claude, OpenRouter and NeuralDeep use the same
 originals and queue receipts. The confirmation has a private identity pinned to
 its voice context, instruction, provider preset and file hashes. HTTP retries
 return the existing task; altered content with the same confirmation is rejected.

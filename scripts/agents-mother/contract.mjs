@@ -22,7 +22,7 @@ export const STATUS_VALUES = new Set(["draft", "accepted", "superseded"]);
 export const REPOSITORY_RESEARCH_POLICIES = new Set(["auto", "required", "registry-only", "not-applicable"]);
 export const REPOSITORY_ADOPTION_MODES = new Set(["none", "reference-only", "selected-module"]);
 export const BUILD_GIT_MODES = new Set(["disposable-worktree", "no-git-in-place"]);
-export const BUILD_EXECUTORS = new Set(["codex-app-server", "neuraldeep", "claude-code", "openrouter", "local", "manual"]);
+export const BUILD_EXECUTORS = new Set(["codex-app-server", "claude-code", "openrouter", "local", "neuraldeep", "manual"]);
 export const TRIAL_BACKEND_POLICIES = new Set(["local-or-app-server", "app-server-required", "local-trusted-only"]);
 export const REPOSITORY_RESEARCH_SCOPES = new Set([
   "agent-harness",
@@ -209,7 +209,7 @@ export function validateContract(contractPath, options = {}) {
 
   const runtime = bodyValue(text, "Runtime family");
   try{childProviderConfiguration({childModelProvider:bodyValue(text,'Child model provider') || 'none',childModelId:bodyValue(text,'Child model ID')});}
-  catch{issues.push('invalid child model selection. Choose none, claude, neuraldeep or openrouter with an exact model ID.');}
+  catch{issues.push('invalid child model selection. Choose none, claude, openrouter or neuraldeep with an exact model ID.');}
   const runtimePlacement = bodyValue(text, "Runtime placement profile");
   const multiModelRouting = bodyValue(text, "Multi-model routing requested");
   const telegram = bodyValue(text, "Telegram mode");

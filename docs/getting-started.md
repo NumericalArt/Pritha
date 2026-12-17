@@ -2,10 +2,10 @@
 
 Русская инструкция: [Первый CLI-агент](getting-started.ru.md).
 
-A no-service CLI uses the headless adapter. Its initial run exits 78 until the
-approved product is implemented. See the complete synthetic path in
-`tests/agents-mother-cli-readiness.test.mjs`; it uses a deterministic executor,
-not a model benchmark.
+Open the [desktop app](../README.md#download-the-desktop-app) for offline knowledge search or
+[prepare a source checkout](../START_HERE.md). To build an agent in Control Center,
+choose a ready provider that supports agent creation in Settings. Ask for an agent in a new Task Chat. Select **Create new agent** if you want to enter
+your own project name.
 
 ## First search from a download
 
@@ -21,7 +21,7 @@ The minimal profile builds a searchable SQLite index and prints matching passage
 with source paths. Local task history and agent projects live outside the shared
 download. [Download ZIP](https://github.com/NumericalArt/Pritha/archive/refs/heads/main.zip) · [Additional profiles](../START_HERE.md)
 
-## Core: Start In Codex
+## Start in Codex from a source checkout
 
 For the Codex workbench, follow these steps.
 
@@ -75,7 +75,7 @@ commands do not choose by modification time or rename state automatically.
 Do not copy `.env.example` as a mandatory fresh-clone step. Real credentials are
 optional and must remain local and untracked.
 
-## Use Pritha
+## Use the standalone interview
 
 You can now work in natural language. For example:
 
@@ -94,12 +94,14 @@ research requirements, tests, and operating boundaries before scaffolding a
 production agent. Generated descendants are sibling projects resolved through
 `PRITHA_AGENT_PARENT` or, for legacy compatibility, the checkout parent.
 
-For a new autonomous contract, the interview displays the default build-token
+For a new autonomous contract, the standalone interview displays the default build-token
 budget of `1,000,000` and asks the user to confirm it or enter another positive
 JavaScript-safe integer. A non-interactive contract remains `pending` unless
 both `--build-token-budget` and `--token-budget-confirmed-by user` are supplied.
 An accepted autonomous contract cannot enter delivery while that confirmation
-is pending; legacy accepted contracts without these fields use `1,000,000`.
+is pending. Legacy accepted contracts without these fields use `1,000,000`.
+The Task Chat factory tracks preparation and build usage against a shared ceiling
+of 10,000,000 tokens and two hours of active work by default.
 
 ## Approve And Deliver An Outcome
 
@@ -112,7 +114,8 @@ Use the canonical sequence:
 
 ```sh
 node scripts/pritha.mjs outcome init <accepted-contract-path>
-node scripts/pritha.mjs outcome approve <outcome-spec-path> --approved-by user
+node scripts/pritha.mjs outcome preflight <outcome-spec-path> --project <clean-git-project>
+node scripts/pritha.mjs outcome approve <outcome-spec-path> --approved-by user --project <clean-git-project>
 node scripts/pritha.mjs deliver <outcome-spec-path> --project <clean-git-project>
 node scripts/pritha.mjs delivery status <run-id>
 node scripts/pritha.mjs delivery accept <run-id> --accepted-by user
@@ -128,7 +131,9 @@ Changing the approved outcome makes earlier evidence stale.
 `verified` means automated Trials passed. `awaiting_acceptance` means an
 operator-judged Trial or demonstration remains. Only
 `delivery accept --accepted-by user` records `accepted`; none of these states
-implicitly merge, push, or deploy the worktree.
+implicitly merge, push, or deploy the worktree. In factory builds, the approved
+Outcome can separately authorize applying the verified commit to the clean local
+child project. The factory checks the applied revision again.
 
 If Pritha cannot safely continue, it records a typed blocker with bounded answer
 options. For example, when the installed Codex runtime lacks Goal support, the
@@ -172,9 +177,9 @@ or standard. Markdown remains the authored source of truth.
 
 ## Optional Functional UI And Voice
 
-Control Center and its integrated Voice interface are active, functional
-operator surfaces. They are optional because the full core workflow works in
-Codex without them.
+The desktop app includes Control Center. A source checkout can run the same
+operator interface in a browser. The repository workflow in Codex runs without
+Control Center or Voice.
 
 Prepare and start Control Center with:
 
@@ -183,12 +188,13 @@ node scripts/bootstrap.mjs --profile local --start control-center
 ```
 
 This installs the locked UI dependencies when needed, verifies the selected
-profile, and runs Control Center in the foreground on localhost. It does not
+profile, starts the local SearXNG search backend, and runs Control Center in the foreground on localhost. It does not
 install launchd, cron, Tailscale, credentials, or another durable service.
 
 The active routes include:
 
 - `/agents` for child-agent state and actions;
+- `/task-chat` for new agents and ongoing tasks with a configured provider;
 - `/voice` for realtime Voice operation;
 - `/settings` for local operator configuration;
 - `/dev` for read-only diagnostics.
@@ -224,8 +230,8 @@ must follow their own credential, privacy, and approval policies.
 - `local`: install portable local dependencies, rebuild SQLite and embeddings,
   and verify semantic memory and configured local tools.
 - `control-center`: add locked Control Center dependencies, typecheck, and build.
-- `control-center-tailscale`: detect Tailscale readiness only; it does not
-  install Tailscale, authenticate, or configure Serve.
+- `control-center-tailscale`: add read-only Tailscale readiness checks to Control Center.
+- `claude`, `openrouter`, `local-model`, `neuraldeep`: prepare Control Center for a specific provider. [Profiles and prerequisites](../START_HERE.md)
 
 Useful read-only plans:
 

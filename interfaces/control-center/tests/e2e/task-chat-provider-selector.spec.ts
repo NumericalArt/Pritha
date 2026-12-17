@@ -46,6 +46,30 @@ test('a direct request in a new draft starts a proposal with no manual slug or f
   const body=f.requests[0].body;expect(body.factoryIntent).toEqual({action:'create-new-agent',slug:'agent-'+body.clientThreadId.replaceAll('-','').slice(0,12)});
   expect(body.workspace).toEqual({mode:'read-only'});expect(body.subject).toBeUndefined();await f.finish(0,'chat_requested_factory');
 });
+test('new chat keeps NeuralDeep last when the selected provider loses readiness', async ({page}) => {
+  const f = await fixture(page);
+  f.changeDefault('neuraldeep');
+  let neuralDeepReady = true;
+  await page.route('**/api/task-runtime/providers', route => route.fulfill({ json: {
+    ok: true,
+    providers: ['neuraldeep', 'openrouter', 'codex', 'local', 'claude'].map(connectorId => ({
+      connectorId, status: connectorId === 'neuraldeep' && !neuralDeepReady ? 'configured' : 'ready',
+    })),
+  }}));
+  await page.goto('/task-chat');
+  await newDraft(page);
+  const provider = page.getByLabel('New chat provider', {exact: true});
+  const labels = ['Codex', 'Claude Code', 'OpenRouter', 'Local'];
+  await expect(provider.locator('option')).toHaveText([...labels, 'NeuralDeep']);
+  await expect(provider).toHaveValue('neuraldeep');
+  neuralDeepReady = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(provider.locator('option')).toHaveText([...labels, 'NeuralDeep · not ready']);
+  await expect(provider.locator('option[value="neuraldeep"]')).toHaveJSProperty('disabled', true);
+  await expect(provider).toHaveValue('neuraldeep');
+  expect(f.writes()).toBe(0);
+});
+
 for(const width of [1440,390])test(`new-chat provider/model/effort is explicit and ready-only at ${width}px`,async({page})=>{
   const f=await fixture(page);await page.setViewportSize({width,height:960});await page.goto('/task-chat?group=my_chats&chat=chat_native_saved');await newDraft(page,width);
   const provider=page.getByLabel('New chat provider',{exact:true});expect(await provider.locator('option').evaluateAll(options=>options.map(option=>(option as HTMLOptionElement).value))).toEqual(['codex','claude','openrouter']);

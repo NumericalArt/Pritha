@@ -3,9 +3,9 @@ id: child-provider-setup
 type: workflow
 status: active
 created: 2026-11-01
-updated: 2026-11-01
+updated: 2026-12-17
 topics: [agents-mother, child-runtime, providers, credentials]
-tools: [Node.js, Anthropic, NeuralDeep, OpenRouter]
+tools: [Node.js, Anthropic, OpenRouter, NeuralDeep]
 sources:
   - scripts/lib/child-provider-configuration.mjs
   - scripts/lib/child-model-client.mjs
@@ -31,8 +31,8 @@ Build executor создаёт продукт; Child model provider обслуж�
 готового продукта. Существующий контракт без нового выбора сохраняет прежний
 scaffold без API-зависимостей и новых credentials.
 
-1. В draft contract выбрать `Child model provider: claude | neuraldeep |
-   openrouter` и точный `Child model ID`. CLI принимает `--child-provider` и
+1. В draft contract выбрать `Child model provider: claude | openrouter |
+   neuraldeep` и точный `Child model ID`. CLI принимает `--child-provider` и
    `--child-model` при `init`, включая `--from-brief`. `none` оставляет клиент
    выключенным. Anthropic требует полный model ID; OpenRouter — `vendor/model`.
 2. Выполнить memory/current-source research по выбранному API. Новый выбор
@@ -45,7 +45,7 @@ scaffold без API-зависимостей и новых credentials.
 4. В `/agents` открыть Credentials этого ребёнка. Панель показывает выбранные
    provider/model/base URL и целевой `.env.local`. Save атомарно пишет введённый
    ключ, `<PROVIDER>_BASE_URL` и `<PROVIDER>_MODEL`. Prefix: `ANTHROPIC`,
-   `NEURALDEEP` или `OPENROUTER`. Nested target допустим только из manifest.
+   `OPENROUTER` или `NEURALDEEP`. Nested target допустим только из manifest.
    Изменённый после открытия панели выбор вызывает `provider_configuration_changed`;
    перечитать панель. Credentials API возвращает только маску.
 5. `node scripts/provider-pilot.mjs status` читает собственные config и dotenv,
@@ -57,7 +57,7 @@ scaffold без API-зависимостей и новых credentials.
    scheduler или rollout. Автоматические tests используют synthetic fetch.
 
 Anthropic использует fetch Messages client с API version `2026-10-21`.
-ND/OpenRouter используют фиксированный HTTPS Chat Completions endpoint;
+OpenRouter и NeuralDeep используют фиксированный HTTPS Chat Completions endpoint;
 redirects, model fallback, plugins и внешние media не допускаются. OpenRouter
 отключает backend fallbacks. Произвольный endpoint требует отдельного reviewed
 connector; Local использует отдельный offline runtime.

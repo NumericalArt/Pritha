@@ -17,6 +17,7 @@ export function NewChatProviderSelector({value,runtime,disabled,onChange}:{value
   }catch{if(!signal.aborted){setReady([]);setParallelLimits({});setChecked(true);}}},[]);
   useEffect(()=>{let controller=new AbortController();void load(controller.signal);const focus=()=>{controller.abort();controller=new AbortController();void load(controller.signal);};window.addEventListener('focus',focus);return()=>{controller.abort();window.removeEventListener('focus',focus);};},[load]);
   const connectorId=value?.connectorId || runtime?.connectorId || settings?.activeConnectorId || 'codex';
+  const visibleProviders = PROVIDER_CONNECTOR_IDS.filter(id => id === connectorId || ready.includes(id));
   const requestedSelection:DraftProviderSelection={connectorId,...(runtime?.selected?.modelId?{modelId:runtime.selected.modelId}:{}),...(runtime?.selected?.effortId?{effortId:runtime.selected.effortId}:{}),...(connectorId==='codex' && runtime?.selected?.serviceTierId?{serviceTierId:runtime.selected.serviceTierId}:{}),...value};
   const models=Array.isArray(runtime?.models)?runtime.models.filter(row=>row.id):[];
   // A ready preview belongs to this draft selection (the parent rejects stale
@@ -28,7 +29,11 @@ export function NewChatProviderSelector({value,runtime,disabled,onChange}:{value
   const effortIds=Array.isArray(model?.effortIds)?model.effortIds:[], serviceTierIds=Array.isArray(model?.serviceTierIds)?model.serviceTierIds:[];
   return <div className="new-chat-provider-selector" aria-label="New chat provider settings">
     <label>Provider<select aria-label="New chat provider" value={connectorId} disabled={disabled || !settings || !checked} onChange={event=>{const next=event.currentTarget.value as ProviderConnectorId;if(!ready.includes(next) || !settings)return;const preset=settings.providerPresets[next];onChange({connectorId:next,...(preset.modelId?{modelId:preset.modelId}:{}),effortId:preset.reasoningEffort});}}>
-      {!ready.includes(connectorId)?<option value={connectorId} disabled>{PROVIDER_LABELS[connectorId]} · {checked?'not ready':'checking'}</option>:null}{ready.map(id=><option key={id} value={id}>{PROVIDER_LABELS[id]}</option>)}
+      {visibleProviders.map(id => (
+        <option key={id} value={id} disabled={!ready.includes(id)}>
+          {PROVIDER_LABELS[id]}{!ready.includes(id) && (checked ? ' · not ready' : ' · checking')}
+        </option>
+      ))}
     </select></label>
     <label>Model<select aria-label="New chat model" value={selection.modelId || ''} disabled={disabled || !runtime || !models.length} onChange={event=>onChange({...selection,modelId:event.currentTarget.value})}>
       {!model?<option value={selection.modelId || ''} disabled>{selection.modelId || 'Choose in Settings'}</option>:null}{models.map(row=><option key={row.id} value={row.id}>{row.label}</option>)}

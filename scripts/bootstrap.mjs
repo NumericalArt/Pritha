@@ -384,8 +384,8 @@ async function main() {
   node scripts/bootstrap.mjs --profile local --start control-center
 
 Profiles: minimal, local, control-center, control-center-tailscale,
-          neuraldeep, claude, openrouter, local-model
-Optional --provider-profile codex|neuraldeep|claude|openrouter|local selects the
+          claude, openrouter, local-model, neuraldeep
+Optional --provider-profile codex|claude|openrouter|local|neuraldeep selects the
 provider independently. Profile local is the existing native local installation;
 local-model is the offline inference connector. Neither provisions credentials.
 

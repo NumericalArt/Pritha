@@ -1,30 +1,29 @@
 # Architecture
 
-Pritha is a local-first, Codex-native agent foundry and knowledge OS. Its core
-turns user intent and reviewed knowledge into focused, testable sibling-agent
-projects. Control Center and its integrated Voice interface form an active,
-functional operator layer, but they are not required for the core Codex
-workflow.
+Pritha uses reviewed engineering knowledge to build and check local agent projects.
+The desktop app runs Control Center and includes offline knowledge search.
+Task Chat runs agent workflows through a configured provider. For repository work,
+a Codex task can run the same project scripts without starting a web server.
 
 ## System At A Glance
 
 ```mermaid
 flowchart LR
-    A["User intent or source material"] --> B["Codex workbench and repository rules"]
+    A["Agent brief"] --> B["Task Chat, Voice handoff or Codex workbench"]
     B --> C["Accepted contract + separately approved Outcome Spec"]
     C --> D["Gated memory, source, and repository research"]
     D --> E["Disposable delivery worktree"]
     E --> F["Immutable Trials + revision-bound evidence"]
     F --> G["Verified or awaiting acceptance"]
     G --> H["Explicit user acceptance"]
-    C --> I["Local rebuildable search indexes"]
+    I["Reviewed Markdown and local search indexes"] --> D
 ```
 
 ## Core
 
-- **Codex workbench:** the primary interface is a Codex task opened on the
-  repository. `AGENTS.md`, workflows, and deterministic scripts guide setup and
-  implementation.
+- **Task Chat and Codex workbench.** Start a creation task in Control Center
+  or open the repository in Codex. Both use the project’s contract, research
+  and delivery workflows.
 - **Knowledge OS:** curated Markdown captures sources, briefs, reviews,
   standards, decisions, workflows, and lifecycle evidence.
 - **Agent foundry:** an accepted contract defines the mission, runtime,
@@ -78,8 +77,8 @@ while new public language uses Pritha.
 
 | Surface | Role | Status |
 | --- | --- | --- |
-| Control Center | Local operator UI for agents, settings, actions, readiness, and diagnostics | Active, optional |
-| Voice in Control Center | Realtime conversational operation and routing of deeper work to Codex | Active, optional |
+| Control Center | Local UI for the agent catalog, Task Chat, settings and diagnostics | Active, optional |
+| Voice in Control Center | Voice intake and routing to the selected task provider | Active, optional |
 | Tailscale | Private access from a trusted peer device | Opt-in and approval-gated |
 | Telegram, Obsidian, web search, hosted models | Intake, navigation, research, or model adapters | Opt-in according to configuration |
 | Deployment and services | Durable runtime placement and autostart | Explicit operator approval required |
@@ -125,7 +124,7 @@ Delivery states deliberately separate evidence from judgment:
 - `awaiting_acceptance`: operator judgment or demonstration remains;
 - `accepted`: the user explicitly accepted the revision-bound result.
 
-The worktree is not automatically merged, pushed, or deployed. Cleanup verifies
+Standalone delivery leaves the candidate in the build worktree. A factory Outcome can explicitly authorize a local fast-forward after the protected product and stop checks pass. The child project must still be clean and at its recorded revision. The factory verifies the applied commit again. Remote publication, deployment and service activation are separate operations. Cleanup verifies
 canonical paths, metadata, Git registration, branch identity, and cleanliness,
 then calls ordinary `git worktree remove` without force. Dirty worktrees remain
 with `cleanup_required`; verified and awaiting-acceptance runs are preserved.
@@ -145,8 +144,10 @@ Network evidence is normalized without changing App Server wire policy:
 `disabled` for workspace-write/read-only without network, and `restricted` for
 an external sandbox with limited network. `host` is not sandbox evidence.
 
-New autonomous contracts use a user-confirmed build-token budget, proposed as
-`1,000,000`; legacy accepted contracts inherit that default. Each Codex build
+The standalone interview proposes a build-token budget of `1,000,000` for a new
+autonomous contract. Legacy accepted contracts inherit that default. The Task Chat
+factory also tracks a shared default limit of 10,000,000 tokens and two hours of
+active work across preparation and build. A smaller approved build budget still binds. Each Codex build
 iteration gets an ephemeral App Server thread. Before `turn/start`, Pritha sets
 a bounded Goal containing only the run ID, spec ID, semantic lock, and
 verifiable objective, with the remaining token budget. After the turn it reads
@@ -163,10 +164,9 @@ after a completed turn, the result is preserved and no further iteration starts.
 
 Pritha is not a hosted SaaS, a hardened public or multi-user control plane, or a
 single general assistant with unlimited context and tools. Control Center and
-Voice are functional but remain optional to core onboarding. Codex remains the
-primary repository workbench. Task adapters support Codex, NeuralDeep, Claude
-Code, OpenRouter and an owned Local process, with separate readiness and
-capability checks. An implemented adapter does not establish account access or
+Voice are available to desktop and source users. The Codex repository workflow
+also works without them. Task adapters support Codex, Claude Code, OpenRouter,
+Local, and NeuralDeep, with separate readiness and capability checks. An implemented adapter does not establish account access or
 live acceptance. See [Start here](../START_HERE.md) for the current setup paths.
 
 See [Getting Started](getting-started.md) for the core and optional start paths,

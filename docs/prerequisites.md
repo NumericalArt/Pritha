@@ -3,7 +3,7 @@ id: pritha-prerequisites
 type: workflow
 status: active
 created: 2026-05-28
-updated: 2026-06-21
+updated: 2026-12-17
 topics:
   - pritha
   - prerequisites
@@ -44,7 +44,8 @@ temporal_status: current
 
 ## Search the knowledge base
 
-Install Node.js 24+ with npm on macOS or Linux. Extract the GitHub ZIP and run
+The desktop installer includes Node.js and the local library. For a source checkout,
+install Node.js 24+ with npm on macOS or Linux. Extract the GitHub ZIP and run
 `npm start` followed by `npm run search -- bootstrap`. Node includes SQLite for
 this path. Git is optional for downloading updates from a remote. The public
 sources are Markdown and the schema. Each instance builds its own index.
@@ -72,26 +73,18 @@ Profiles:
 - `minimal`: local setup, SQLite indexing, full-text search and validation.
 - `local`: local setup state plus portable Python packages.
 - `control-center`: Control Center lockfile install, typecheck and build.
-- `control-center-tailscale`: Tailscale readiness detection only.
+- `control-center-tailscale`: Control Center plus read-only Tailscale readiness checks.
+- `claude`, `openrouter`, `local-model`, `neuraldeep`: Control Center with a specific task provider.
 
 ## Python Packages
 
-Portable packages:
+For semantic search, `node scripts/bootstrap.mjs prepare --profile local` creates
+an instance-specific Python environment and installs `requirements-core.txt`
+there. It installs `sentence-transformers` for semantic search and `imageio-ffmpeg`
+for media transcription.
 
-```sh
-python3 -m pip install --user -r requirements-core.txt
-```
-
-The core package set covers:
-
-- `sentence-transformers` for local embeddings and semantic search.
-- `imageio-ffmpeg` for a managed ffmpeg binary used by media transcription.
-
-macOS local transcription helper:
-
-```sh
-python3 -m pip install --user -r requirements-macos.txt
-```
+On macOS the `local` profile also installs the transcription dependencies from
+`requirements-macos.txt` into the same environment.
 
 `requirements.txt` remains a compatibility wrapper that includes the core and
 macOS requirement files. Platform-specific adapter dependencies stay in their
@@ -105,12 +98,12 @@ Install from the committed lockfile:
 npm --prefix interfaces/control-center ci --ignore-scripts
 ```
 
-Bootstrap performs this step for the `control-center` and
-`control-center-tailscale` profiles.
+Bootstrap performs this step for profiles that include Control Center.
 
 ## Optional
 
-- Codex.app / Codex CLI for interactive agent work.
+- The Codex app for working directly in the repository. Tool-enabled Task Chat
+  requires the selected provider’s supported runtime. [Provider setup](../START_HERE.md)
 - `rg` for fast source search.
 - System `ffmpeg`, if a workflow needs it outside `imageio-ffmpeg`.
 - Tailscale client for private device access. Bootstrap may detect it, but does
