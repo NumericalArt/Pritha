@@ -4,10 +4,11 @@ import {createHash} from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import { PROVIDER_CONNECTOR_IDS } from './provider-profile.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
-const providers=['neuraldeep','claude','openrouter','local'];
 const network={neuraldeep:['neuraldeep-responses-adapter','neuraldeep-owned-runner'],claude:['claude-api-proxy','claude-owned-runner','claude-native-auth','claude-native-tunnel'],openrouter:['compatible-responses-adapter','compatible-owned-runner'],local:['compatible-responses-adapter','compatible-owned-runner','owned-local-server']};
+const providers = PROVIDER_CONNECTOR_IDS.filter(connector => Object.hasOwn(network, connector));
 const common={secrets:['provider-credentials','agent-credential-store','provider-process-environment','redaction-encoded-input','redaction-paths'],network:['provider-process-environment','provider-sandbox','provider-host-tools','provider-voice-factory']};
 export function providerBoundaryAuditPlan({kind,connector='neuraldeep'}={}){
   if(!Object.hasOwn(common,kind)||!providers.includes(connector)&&connector!=='all')throw new Error('provider_boundary_audit_selection_invalid');
@@ -36,7 +37,11 @@ export function runProviderBoundaryAudit(options){
 }
 export function providerBoundaryAuditCli(kind,args=process.argv.slice(2)){
   try{
-    if(args.includes('--help')){console.log('Offline boundary audit: [--connector neuraldeep|claude|openrouter|local|all] [--plan]. Uses synthetic credentials and real OS sandbox tests; does not verify live credentials.');return;}
+    if (args.includes('--help')) {
+      const choices = [...providers, 'all'].join('|');
+      console.log(`Offline boundary audit [--connector ${choices}] [--plan]. Runs real OS sandbox tests using only synthetic credentials.`);
+      return;
+    }
     let connector='neuraldeep',plan=false;
     for(let index=0;index<args.length;index++){
       if(args[index]==='--plan')plan=true;
