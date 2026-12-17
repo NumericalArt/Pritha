@@ -15,6 +15,7 @@ The format follows Keep a Changelog, and this project uses semantic versioning f
 - Give selected child agents a shared metric dictionary. Review each connection and choose whether the agent can read or also publish definitions.
 - Recover a completed Codex build after an empty, interrupted automatic Goal turn when its archive and measured usage agree.
 - Compare saved document-grounded answers against the same evidence and review which questions each version gained or lost.
+- Run up to three isolated test files at a time during the self-test, with a check that all nested test files are scheduled exactly once.
 
 ## 0.2.1 — First desktop conversation
 
