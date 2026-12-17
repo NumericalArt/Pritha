@@ -10,6 +10,8 @@ sources:
   - scripts/agents-mother/phase-usage.mjs
   - scripts/agents-mother/factory-budget.mjs
   - scripts/agents-mother/build-executors.mjs
+  - scripts/agents-mother/codex-goal-continuation.mjs
+  - 03_reviews/2026-12-17-native-delivery-prompt-ab.md
   - scripts/agents-mother/trial-runner.mjs
   - interfaces/control-center/src/lib/codex-chat/gateway.ts
   - https://github.com/openai/codex/blob/main/codex-rs/protocol/src/protocol.rs
@@ -21,8 +23,8 @@ related:
   decisions: [05_decisions/2026-09-05-delivery-goal-lifecycle-and-accounting.md]
 supersedes: []
 superseded_by: []
-source_version: phase usage v1; existing build ledger and executor receipts v2 retained; upstream main observed 2026-09-06
-verified: 2026-09-06
+source_version: Phase usage v1 with build ledger and executor receipts v2. Upstream main observed 2026-09-06. Native recovery verified with readers 0.166.0-alpha.5.1 and 0.153.0.
+verified: 2026-12-17
 temporal_status: version-bound
 memory_domain: agent-building-knowledge
 subject:
@@ -84,6 +86,12 @@ Build executor сохраняет прежние v2 receipts и добавляе
 Только реально полученная модель записывается как observed; запрошенное значение
 остаётся отдельным. Старые записи без такой информации остаются читаемыми,
 но не становятся доказательством сопоставимости для бюджетной калибровки.
+
+### Recovering a completed build followed by an interrupted Goal turn
+
+Use the existing delivery accounting retry when the native build receipt is unresolved. The executor reads the thread named in the receipt and verifies the primary turn against the host's run, iteration and worktree. A second turn qualifies only when Codex recorded an automatic Goal trigger, a terminal interruption, full empty items and no model, tool or user activity. The bound rollout must also show the paused authorized Goal. An additional turn, a different owner or an incomplete accounting record keeps the attempt unresolved.
+
+Every native response charge must belong to the primary turn. The cumulative input, cached input and output counts must agree with the final thread counter. The effective Goal charge is input minus cached input plus output. A previously measured thread-counter receipt keeps its original units. The delivery ledger reuses the primary thread and turn key, and the factory replaces the reservation under the original build iteration. For an existing archive recovery uses a thread read. For a terminal rollout still awaiting archival it confirms the archive before checkpointing. Protected Trials then evaluate the candidate already in the worktree. [Recovery implementation](../scripts/agents-mother/codex-goal-continuation.mjs) · [Astra and Sol archive replay](../03_reviews/2026-12-17-native-delivery-prompt-ab.md#recovery-replay-on-the-closed-study-2026-12-17)
 
 ## Границы доказательства
 

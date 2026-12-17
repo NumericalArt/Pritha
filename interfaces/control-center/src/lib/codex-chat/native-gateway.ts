@@ -854,7 +854,7 @@ export class CodexChatGateway {
   async operationDecision(chatId: string, runId: string, action: OperationAction, request?: OperationRequest) {
     const binding = await this.deliveryContext(chatId, Boolean(request));
     const release = request ? tryAcquireNativeThreadTurn(nativeThreadLeaseKey(binding.stateIdentityHash || binding.providerId, binding.nativeThreadId), `operation:${chatId}`) : null;
-    if (request && !release) throw new CodexChatGatewayError("turn_active", "Дождитесь завершения текущего действия.", 409);
+    if (request && !release) throw new CodexChatGatewayError("turn_active", "Wait for the current action to finish.", 409);
     const options = { root: this.root, stateRoot: this.store.stateRoot, runtime: operationRuntime(this.root, this.store.stateRoot) };
     try {
       if (request) return await resolveOperationDecision(binding, request, options);
@@ -862,7 +862,7 @@ export class CodexChatGateway {
       return { agentId, runId, action, planLock, enabled, label, summary, reason, pendingRequest };
     } catch (error) {
       if (error instanceof TaskDeliveryError) throw new CodexChatGatewayError(error.code, error.message, error.status);
-      throw new CodexChatGatewayError("operation_unavailable", "Операция пока недоступна. Проверьте Operations и сохранённое состояние.", 409);
+      throw new CodexChatGatewayError("operation_unavailable", "This operation is currently unavailable. Check Operations and the saved state.", 409);
     } finally { release?.(); }
   }
 
@@ -934,7 +934,7 @@ export class CodexChatGateway {
       let request = prior?.request;
       if (!request) {
         const runs = requestedRun ? [{ runId: requestedRun }] : listTaskDeliveries(current, options);
-        if (runs.length !== 1) throw new CodexChatGatewayError("delivery_scope_ambiguous", "Выберите одну связанную сборку в панели или укажите её run ID в команде бюджета.", 422);
+        if (runs.length !== 1) throw new CodexChatGatewayError("delivery_scope_ambiguous", "Select one linked build in the panel or include its run ID in the budget command.", 422);
         const run = readTaskDelivery(runs[0].runId, current, options);
         if (run.bindingStatus !== "bound") throw new CodexChatGatewayError("delivery_task_mismatch", "Link the selected build to this task before changing its budget.", 409);
         request = { runId: run.runId, requestId: input.clientMessageId, expectedRevision: run.revision, action: "budget", sourceTextHash,

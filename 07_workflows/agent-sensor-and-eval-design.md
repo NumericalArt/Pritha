@@ -3,7 +3,7 @@ id: agent-sensor-and-eval-design
 type: workflow
 status: experimental
 created: 2026-08-22
-updated: 2026-10-21
+updated: 2026-12-17
 topics:
   - agent-engineering
   - feedback-sensors
@@ -28,6 +28,7 @@ related:
     - 08_templates/agent-project-contract.md
   decisions:
     - 05_decisions/2026-08-16-outcome-driven-agent-delivery.md
+    - 05_decisions/2026-12-17-document-qa-evaluation.md
 supersedes: []
 superseded_by: []
 memory_domain: agent-building-knowledge
@@ -182,6 +183,23 @@ overfitting. Use multiple trials for stochastic behavior.
 At a major model/runtime change, run the same loop in simplification mode:
 remove or narrow one harness layer, re-run representative cases and retain the
 simpler form only when outcomes and guardrails remain acceptable.
+
+#### Document-grounded answer comparisons
+
+Use this procedure when a promised outcome is an answer grounded in a specified document corpus. Put the case set and comparison method in the contract's domain-eval entry. [Accepted decision](../05_decisions/2026-12-17-document-qa-evaluation.md)
+
+1. Freeze case IDs, questions, corpus revision, expected answerability and rubrics before generation. Include plausible questions for which the documents omit the requested detail. For a prompt or model comparison, give each version the exact same passages per case and keep answer keys with the grader.
+2. Save the original final answer, status, citation, case and version IDs, input fingerprint and run outcome for each attempt. Record model, prompt, transport, timing and measured usage. Keep run data in the selected instance's private evaluation workspace. Use public or synthetic fixtures when the source or answer cannot be retained.
+3. Review the saved answers with version labels hidden. For answerable cases, check whether sufficient evidence was retrieved, whether the text answers the whole question, and whether the cited passage supports it. For missing details, require the abstention status, a readable explanation and no invented answer or citation. Count a strict pass only when the text, status and citation agree.
+4. Recalculate scores from the saved judgments when only aggregation changes. If the meaning of a criterion changes, review the same saved answers under the new rubric and keep both grading versions. A new prompt, model or evidence packet calls for fresh answers. Record exactly what changed.
+5. Match by case ID and check the evidence fingerprints. Report supported answers, readable abstentions, and the IDs gained and lost as well as the total. Keep repeated trials distinguishable and use previously unseen cases to evaluate prompt changes after a set reaches its maximum score.
+
+For the public standards suite, `grade.py blind "$RUN_DIR"` prepares the review packets once. Record the judgments in `adjudication.json`. From the repository root, the following commands recalculate the grades and compare two reviewed runs offline. `BEFORE` and `AFTER` can each be a graded run directory or a portable public results JSON. To compare prompts within a run, pass the same input twice and choose `--candidate-arm B`.
+
+```sh
+python3 scripts/experiments/standards-qa/grade.py compare "$RUN_DIR"
+python3 scripts/experiments/standards-qa/compare-results.py "$BEFORE" "$AFTER" --baseline-arm A --candidate-arm A
+```
 
 ### 8. Convert incidents into cheaper controls
 

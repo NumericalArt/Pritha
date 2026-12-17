@@ -41,6 +41,9 @@ Object.assign(env, {
   PRITHA_INSTANCE_ID: "chat-evolution-test", PRITHA_INSTANCE_ROLE: "developer",
   PRITHA_CONTROL_CENTER_HOST: "127.0.0.1", PRITHA_CONTROL_CENTER_PORT: String(port),
   PRITHA_CONTROL_CENTER_DIST_DIR: dist, PRITHA_CONTROL_CENTER_ENV_FILE: path.join(state, "runtime.env"),
+  // Browser fixtures exercise the shipped offline model catalog on every host.
+  // Native discovery and sign-in have separate packaged-app coverage.
+  PRITHA_REALTIME_CODEX_BIN: path.join(temporary, "uninstalled-codex"),
   PRITHA_E2E_ISOLATED_STATE: "1", PRITHA_E2E_REPORT: path.join(app, "test-results/e2e-report.json"),
   PLAYWRIGHT_BASE_URL: `http://127.0.0.1:${port}`, NEXT_TELEMETRY_DISABLED: "1",
 });

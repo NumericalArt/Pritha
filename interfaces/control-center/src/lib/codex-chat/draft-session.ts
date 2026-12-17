@@ -68,3 +68,20 @@ export function writeDraftSession(value:DraftSession) {
     return true;
   } catch {return false;}
 }
+
+/** Stage a reviewed text conversation exactly like a new, unsent Task Chat draft. */
+export function stageConversationDraft(text: string): boolean {
+  try {
+    const saved = readDraftSession();
+    if (!saved && sessionStorage.getItem(KEY) !== null) return false;
+    const session: DraftSession = saved ?? {
+      version: 1, drafts: {}, revisions: {}, creationIds: {}, newDraftId: "", pending: {}, pendingNew: {},
+    };
+    const previous = session.newDraftId;
+    if (previous.startsWith("draft_") && session.drafts[previous] === text && !session.pendingNew[previous]) return true;
+    const id = "draft_" + crypto.randomUUID();
+    return writeDraftSession({ ...session, newDraftId: id, drafts: { ...session.drafts, [id]: text } });
+  } catch {
+    return false;
+  }
+}

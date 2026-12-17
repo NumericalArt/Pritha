@@ -10,6 +10,8 @@ import {providerProcessEnvironment,createProviderTemporaryDirectory} from './pro
 import {resolvePrithaPython} from './python-runtime.mjs';
 import {spawnSupervisedCli} from '../neuraldeep/process-supervisor.mjs';
 import {normalizeInterviewBrief,validateInterviewBrief,INTERVIEW_BRIEF_TEXT_FIELDS} from '../agents-mother/interview-brief.mjs';
+import { listFamilyDictionaries } from '../family-memory/storage.mjs';
+import { familyGrantInstructions } from '../family-memory/policy.mjs';
 import {RUNTIME_FAMILIES,SERVICE_MODES,contractData,validateContract} from '../agents-mother/contract.mjs';
 import {redactSensitiveText,quarantineUntrustedInstructionText} from './redaction.mjs';
 import {scaffoldCapability,assertScaffoldCapability} from '../agents-mother/scaffold/capabilities.mjs';
@@ -78,6 +80,10 @@ briefSchema.properties.technical.properties.runtimeFamily.enum=[...RUNTIME_FAMIL
 briefSchema.properties.technical.properties.serviceMode.enum=[...SERVICE_MODES];
 briefSchema.properties.technical.properties.preset.enum=['generic','local-feed','llm-app'];
 briefSchema.properties.technical.properties.sourceFormat.enum=['json','rss','atom','mixed'];
+Object.assign(briefSchema.properties.design.properties.familyMemoryMode, { enum:['off','create','reuse'],
+  description:'For each new agent decide whether it needs shared definitions. Default off. Reuse an existing dictionary shown in factory_status, or select create for a new one. Runtime access follows a separate host grant.' });
+Object.assign(briefSchema.properties.design.properties.familyRole, { enum:['reader','contributor','curator'] });
+briefSchema.properties.design.properties.familyDictionary.description = 'Lowercase dictionary slug. Required with create or reuse, together with familyRole.';
 export const PROVIDER_FACTORY_TOOL={name:'factory_step',description:'Operate only the host-bound child. ALWAYS read status first and continue its saved phase; never restart an existing factory. Prepare private drafts within the requested workflow, then request TWO separate approvals: approve_contract and approve_outcome. After approval, continue research, scaffold, bounded delivery and protected Trials without asking again for technical steps. Accepted documents and budgets stay pinned. No push, deploy, services, credential provisioning or final user acceptance. Never infer document approval from prose or change operation_id to repeat an uncertain action.',inputSchema:{type:'object',properties:{operation_id:{type:'string'},action:{type:'string',enum:actions},artifact:{type:'string',enum:['contract','outcome','research','pattern']},expected_sha256:{type:'string'},content:{type:'string'},brief:{type:'object'},build_token_budget:{type:'integer',minimum:1,maximum:10000000},sources:{type:'object'},selection:{type:'object'},answer:{type:'string'},offset:{type:'integer',minimum:0}},required:['action'],additionalProperties:false}};
 const fields={status:[],read_artifact:['artifact','offset'],init:['brief','build_token_budget','build_iteration_budget','build_elapsed_budget_ms'],write_draft:['artifact','expected_sha256','content'],patch_draft:['artifact','expected_sha256','edits','expected_result_sha256'],approve_contract:['expected_sha256'],prepare_product_trial:['expected_sha256','trial'],approve_outcome:['expected_sha256'],research_status:['offset'],research_collect:['sources','retry_failed'],research_recover:['sources'],research_apply:['selection'],configure_build:['effort'],configure_build_model:['model','effort'],delivery_resume:['answer'],delivery_extend:['expected_version','add_tokens','add_iterations','add_elapsed_ms']};
 const requiredFields={read_artifact:['artifact'],init:['brief','build_token_budget'],write_draft:['artifact','expected_sha256','content'],patch_draft:['artifact','expected_sha256','edits','expected_result_sha256'],approve_contract:['expected_sha256'],prepare_product_trial:['expected_sha256','trial'],approve_outcome:['expected_sha256'],research_recover:['sources'],research_apply:['selection'],configure_build:['effort'],configure_build_model:['model','effort'],delivery_extend:['expected_version']};
@@ -156,6 +162,10 @@ export function normalizeFactoryToolCall(name,input){
 export class ProviderFactoryTools {
   constructor(host){this.host=host;this.options=host.options;this.paths=voiceFactoryPaths({...this.options,...this.options.factory});if(this.options.factory.target!==this.paths.target)throw factoryFail('factory_binding_changed');}
   state(){return loadVoiceFactory(this.paths,this.options);}
+  familyDictionaryChoices(){
+    try { return { familyDictionaries: listFamilyDictionaries(this.paths) }; }
+    catch { return { familyDictionaries: null, familyDictionaryStatus: 'unavailable' }; }
+  }
   validate(input){
     if(!input || !actions.includes(input.action) || !/^[A-Za-z0-9_-]{8,128}$/.test(input.operation_id || '') || Object.keys(input).some(key=>!['operation_id','action',...(fields[input.action] || [])].includes(key)) || (requiredFields[input.action] || []).some(key=>input[key]===undefined) || Buffer.byteLength(JSON.stringify(input))>60000)throw new FactoryActionInputError(input?.action,input);
     if(input.retry_failed!==undefined && typeof input.retry_failed!=='boolean')throw factoryFail('factory_input_invalid');
@@ -180,9 +190,10 @@ export class ProviderFactoryTools {
       const accepted=deliveryStatus==='accepted',phase=accepted && !state.running && ['awaiting-manual-acceptance','delivery-accepted'].includes(state.phase)?'accepted':state?.phase || 'not-started';
       const modelId=state?.buildConfiguration?.modelId || this.options.factory.model;
       const profile=this.options.connectorId==='neuraldeep'?neuralDeepExecutionProfile(modelId):null;
-      return {continuation:nextFactoryAction(state,ledger),workflowBudget:readFactoryBudget({...this.paths,chatId:this.options.chatId,connectorId:this.options.connectorId}),recommendedBuildBudget:FACTORY_STABILITY_BUDGET,
+      const contract = state?.contract ? contractData(state.contract,{root:this.paths.root}) : null;
+      return {...this.familyDictionaryChoices(),continuation:nextFactoryAction(state,ledger),workflowBudget:readFactoryBudget({...this.paths,chatId:this.options.chatId,connectorId:this.options.connectorId}),recommendedBuildBudget:FACTORY_STABILITY_BUDGET,
         delivery:ledger?deliveryExplanation(ledger):null,slug:this.paths.slug,target:this.paths.target,revision:state?.revision || 0,phase,running:state?.running || null,
-        ...(state?.contract?{scaffoldCapability:scaffoldCapability(contractData(state.contract,{root:this.paths.root}))}:{}),
+        ...(contract?{scaffoldCapability:scaffoldCapability(contract),contractSettings:familyGrantInstructions(contract)}:{}),
         artifacts:Object.fromEntries(['contract','outcome','research','pattern'].filter(kind=>state?.[kind]).map(kind=>{const row=factoryArtifact(this.paths,state,kind);return [kind,{sha256:row.sha256,status:row.frontmatter.status}];})),runId:state?.runId || null,deliveryStatus,manualAcceptance:accepted?'accepted':'pending',buildConfiguration:state?.buildConfiguration || null,
         buildExecution:{connectorId:this.options.connectorId,modelId,requestedEffort:state?.buildConfiguration?.effort ?? this.options.factory.effort ?? null,buildEffort:state?.buildConfiguration?.effort ?? inheritedFactoryBuildEffort(this.options.connectorId,modelId,this.options.factory.effort) ?? null,effortControl:profile?.effortControl || 'runtime-defined',supportedEfforts:profile?.supportedEfforts || null},
         ...(!state?.contract?{nextStep:{action:'init',requiredFields:['brief','build_token_budget'],optionalFields:['build_iteration_budget','build_elapsed_budget_ms'],hint:'Use the structured brief from this task. This creates only a private draft; document and budget approvals remain separate.'}}:{})};

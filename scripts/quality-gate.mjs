@@ -3,6 +3,7 @@ import { runSyncProbe } from "./lib/sync-probe.mjs";
 import { commitMessageWarnings } from "./lib/commit-hygiene.mjs";
 
 import { existsSync, readdirSync, statSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import process from "node:process";
@@ -104,13 +105,16 @@ function run(id, name, command, commandArgs, options = {}) {
 }
 
 const unitTestFiles = listTestFiles(path.join(ROOT, "tests"));
+// Overlap isolated test files. Each integration fixture can also start its
+// own Git, Node and local service processes, so keep the worker pool small.
+const unitTestConcurrency = Math.min(3, availableParallelism());
 const allCheckSpecs = [
   ["env-doctor", "Environment doctor", "node", ["scripts/env-doctor.mjs", ...(strictEnv ? ["--strict"] : [])]],
   ["privacy-audit", "Privacy retention audit", "node", ["scripts/privacy-audit.mjs", "--strict"]],
   ["validate-memory", "Markdown memory validation", "node", ["scripts/validate-memory.mjs"]],
   ["rebuild-memory", "Memory rebuild", "node", ["scripts/rebuild-memory.mjs"], { timeoutMs: 180000 }],
   ["smoke-test", "Smoke test", "node", ["scripts/smoke-test.mjs"]],
-  ["unit-tests", "Unit tests", "node", ["--test", "--test-concurrency=1", ...unitTestFiles], {
+  ["unit-tests", "Unit tests", "node", ["--test", `--test-concurrency=${unitTestConcurrency}`, ...unitTestFiles], {
     timeoutMs: 900000,
     env: { PRITHA_QUALITY_GATE_CHILD: "1" },
     unsetEnv: [

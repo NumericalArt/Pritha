@@ -72,9 +72,14 @@ export class FactoryBudget {
     if(typeof id!=='string' || id.length>300 || !['preparation','build'].includes(phase))throw fail('factory_budget_receipt_invalid');
     return this.change(value=>{
       const key=digest(id),previous=value.attempts[key];
-      if(previous && (previous.phase!==phase || data.observedTokens<previous.observedTokens || data.activeMs<previous.activeMs))throw fail('factory_budget_receipt_conflict');
       if(!count(data.observedTokens) || !count(data.chargedTokens) || data.chargedTokens<data.observedTokens || !count(data.activeMs))throw fail('factory_budget_receipt_invalid');
-      value.attempts[key]={phase,observedTokens:data.observedTokens,chargedTokens:data.chargedTokens,activeMs:data.activeMs,usageKnown:data.usageKnown===true,
+      // The factory checkpoint precedes the delivery receipt. A recovered native
+      // build may therefore have an older elapsed-time observation for the same charge.
+      const replay = phase === 'build' && previous?.source === 'native-counter' && data.source === 'native-counter'
+        && data.usageKnown === true && (!previous.usageKnown || previous.observedTokens === data.observedTokens);
+      const activeMs = replay ? Math.max(previous.activeMs, data.activeMs) : data.activeMs;
+      if(previous && (previous.phase!==phase || data.observedTokens<previous.observedTokens || activeMs<previous.activeMs))throw fail('factory_budget_receipt_conflict');
+      value.attempts[key]={phase,observedTokens:data.observedTokens,chargedTokens:data.chargedTokens,activeMs,usageKnown:data.usageKnown===true,
         source:data.source==='native-counter'?'native-counter':data.source==='legacy-observation'?'legacy-observation':'request-receipts'};
       const next=view(value);
       if(admission && (next.chargedTokens>next.maxTokens || next.activeMs>=next.maxActiveMs))throw fail(next.chargedTokens>next.maxTokens?'factory_token_budget_exhausted':'factory_time_budget_exhausted');

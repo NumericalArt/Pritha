@@ -9,8 +9,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { directChat } from "./direct-chat.mjs";
 import { childProviderConfiguration, requestChildModel } from "./Pritha/scripts/lib/child-model-client.mjs";
-import { desktopChatModels } from "./Pritha/scripts/lib/desktop-chat-models.mjs";
+import { desktopChatModels, requestOpenAIText } from "./Pritha/scripts/lib/desktop-chat-models.mjs";
 import { prepareWorkspace } from "./workspace.mjs";
+import { tokenPattern as familyToken } from "./Pritha/scripts/family-memory/policy.mjs";
 import { prithaRootEnvironment, resolvePrithaStateRoot, resolvePrithaAgentParent } from "./Pritha/scripts/lib/paths.mjs";
 import { resolvePrithaMemoryDatabase } from "./Pritha/scripts/lib/state-files.mjs";
 
@@ -42,13 +43,16 @@ const secret = randomBytes(32).toString("base64url");
 let handle;
 let origin;
 const server = createServer((req, res) => {
-  if (!handle || req.headers.host !== new URL(origin).host || req.headers["x-pritha-desktop"] !== secret) {
+  // Managed children have their own scoped grant. Only this route can accept it.
+  const childDictionary = req.method === "POST" && req.url === "/api/family-memory" &&
+    !req.headers.origin && !req.headers["sec-fetch-site"] && familyToken.test(req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1] || "");
+  if (!handle || req.headers.host !== new URL(origin).host || (!childDictionary && req.headers["x-pritha-desktop"] !== secret)) {
     res.writeHead(403).end();
     return;
   }
   delete req.headers["x-pritha-desktop"];
   if (req.url === "/api/desktop/direct-chat" || req.url === "/api/desktop/direct-chat/models") {
-    void directChat(req, res, origin, { configure: childProviderConfiguration, requestModel: requestChildModel, listModels: desktopChatModels });
+    void directChat(req, res, origin, { configure: childProviderConfiguration, requestModel: requestChildModel, listModels: desktopChatModels, requestOpenAI: requestOpenAIText });
     return;
   }
   handle(req, res);

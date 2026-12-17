@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import {FACTORY_STABILITY_BUDGET} from './factory-budget.mjs';
+import { familySelection, renderFamilySelection } from '../family-memory/policy.mjs';
 import { resolvePrithaMemoryDatabase } from "../lib/state-files.mjs";
 import {childProviderConfiguration} from '../lib/child-provider-configuration.mjs';
 import {privateAgentArtifactReference} from '../lib/authored-agent-memory.mjs';
@@ -150,6 +151,10 @@ function usage() {
   ${CLI_COMMAND} skills status|select|audit [target] [--json]
   ${CLI_COMMAND} voice-kit [plan|list|copy --target <child-agent>]
   ${CLI_COMMAND} registry
+  ${CLI_COMMAND} family-memory list
+  ${CLI_COMMAND} family-memory grant --agent <authored-id> [--contract-sha256 <reviewed-hash> --yes]
+  ${CLI_COMMAND} family-memory revoke --agent <authored-id> --yes
+  ${CLI_COMMAND} family-memory rebuild --dictionary <name>
   ${CLI_COMMAND} validate <contract-path>
   ${CLI_COMMAND} list
 
@@ -681,7 +686,7 @@ Discovery produces advisory candidates only. It never authorizes cloning, instal
 - Indexing/search needs: ${scalar(data.indexingSearchNeeds, "none for v1 unless contract is updated")}
 - External verification needs: ${scalar(data.externalVerificationNeeds, "Pritha memory plus current official docs before scaffold")}
 - Source freshness requirements: ${scalar(data.sourceFreshnessRequirements, "verify volatile platform/API choices before scaffold")}
-
+${renderFamilySelection(data.familyMemory, data.familyMemoryOff)}
 ## Tools and integrations
 
 | Capability | Default boundary | Notes |
@@ -808,6 +813,9 @@ function applyInterviewTechnicalProposal(data, options = {}) {
   data.storedData = options.stored || "Markdown artifacts and private run state";
   data.sensitiveData = data.sensitiveData || options.sensitive || "unknown; resolve before production use";
   data.memoryModel = options.memory || "Markdown-first";
+  const familyMemory = familySelection(options['family-memory'], options['family-dictionary'], options['family-role']);
+  if (familyMemory) data.familyMemory = familyMemory;
+  else if (options['family-memory'] === 'off') data.familyMemoryOff = true;
   data.toolSystem = options.tools || "minimal structured CLI/script tools";
   data.executionOrchestration = options.orchestration || "outcome-driven build, independent Trials and typed blockers";
   data.testsHealthchecks = options.tests || "Outcome Trials plus structure validation and smoke test";
@@ -1852,6 +1860,12 @@ function printDeliveryState(state, worktree = null) {
 async function main() {
   const command = process.argv[2] || "help";
   const options = parseArgs(process.argv.slice(3));
+
+  if (command === 'family-memory') {
+    const { familyMemoryCli } = await import('../family-memory/cli.mjs');
+    console.log(JSON.stringify(familyMemoryCli({ root: ROOT }, options), null, 2));
+    return;
+  }
 
   if (command === "help") {
     usage();

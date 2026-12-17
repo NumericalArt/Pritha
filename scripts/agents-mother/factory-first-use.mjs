@@ -2,6 +2,7 @@ import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {factoryArtifact,factoryRead} from './voice-factory-state.mjs';
 import {verifyTrialResultFreshness} from './trial-runner.mjs';
+import {familyGrantInstructions} from '../family-memory/policy.mjs';
 import {contractData} from './contract.mjs';
 import {validateOutcomeSpecText} from './outcome-spec.mjs';
 import {firstUseExamples,validateProductTrial} from './factory-product-trial.mjs';
@@ -33,6 +34,6 @@ export function verifiedFirstUse(p,s,result){
   const application=s.localApplication?.status==='applied' && s.localApplication.to===fresh.current.head;
   if(application && !verifyTrialResultFreshness(receipt,p.target,{root:p.root,stateRoot:p.stateRoot,outcomeSpecPath:s.outcome}).ok)return null;
   const applied=Boolean(application);
-  return {directory:applied?p.target:dir,commit:fresh.current.head,commands:firstUseExamples(cases,data),observed,
+  return {...familyGrantInstructions(data),directory:applied?p.target:dir,commit:fresh.current.head,commands:firstUseExamples(cases,data),observed,
     disposition:applied?'applied-local-project':'verified-worktree',acceptance:result.state.accepted_by==='user'?'accepted':'pending'};
 }

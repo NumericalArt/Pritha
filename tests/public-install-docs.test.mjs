@@ -149,9 +149,10 @@ test("local Markdown links in the public packaging files resolve", () => {
   }
 });
 
-test("both desktop guides link to the four versioned installer filenames", () => {
+test("both desktop guides follow the four installers in the latest published release", () => {
   const { version } = JSON.parse(text("interfaces/desktop/package.json"));
-  const prefix = "https://github.com/NumericalArt/Pritha/releases/download/v" + version + "/";
+  assert.equal(JSON.parse(text("interfaces/control-center/package.json")).version, version, "source and desktop report the same Pritha release");
+  const prefix = "https://github.com/NumericalArt/Pritha/releases/latest/download/";
   for (const file of ["README.md", "README.ru.md"]) {
     for (const asset of ["Pritha-mac-arm64.dmg", "Pritha-mac-x64.dmg", "Pritha-win-x64.exe", "Pritha-linux-x64.deb"]) {
       assert.ok(text(file).includes("(" + prefix + asset + ")"), file + " should link to " + asset);

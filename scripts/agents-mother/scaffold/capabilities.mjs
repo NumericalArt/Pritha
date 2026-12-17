@@ -31,6 +31,12 @@ export function scaffoldCapability(data = {}) {
   const base = { schema: "pritha-scaffold-capability-v1", runtime: runtimeFamilies.has(runtime) ? runtime : "unknown",
     primaryInterface: primary, interfaces, operationsSelected: !noManagedOperations, readinessScope: "scaffold-only" };
   const unsupported = (reason, nextAction) => ({ ...base, supported: false, adapter: null, reason, nextAction });
+  if (data.familyMemory && data.serviceMode !== 'process') {
+    return unsupported('family-memory-managed-start-required', 'The shared dictionary client receives its connection through managed Start. Select it for a local process service or omit it for this runtime.');
+  }
+  if (data.familyMemory && data.cliEntrypoint === 'scripts/family-memory.mjs') {
+    return unsupported('api-cli-entrypoint-invalid', 'Choose a CLI entrypoint distinct from the generated shared dictionary client.');
+  }
   if (!runtimeFamilies.has(runtime)) return unsupported("runtime-unknown", "Choose a supported runtime in a reviewed contract revision.");
   if (data.cliEntrypoint && (runtime !== 'api' || data.serviceMode !== 'process' || !interfaces.includes('cli'))) {
     return unsupported('cli-entrypoint-adapter-missing', 'A selected CLI entrypoint currently requires API process runtime and a declared secondary CLI interface.');

@@ -43,6 +43,21 @@ test('unknown usage retains its conservative charge and measured settlement rele
   assert.equal(budget.view().chargedTokens,580_000);assert.equal(budget.view().observedTokens,80_000);
   assert.equal(budget.view().uncertainAttempts,1);
 });
+test('a stale delivery receipt settles a native build once and preserves the factory elapsed time', async t => {
+  const { budget } = fixture(t);
+  const id = 'codex-build:run:1';
+  await budget.observe(id, 'build', { source: 'native-counter', observedTokens: 0, chargedTokens: 1000, activeMs: 800, usageKnown: false });
+  const measured = { source: 'native-counter', observedTokens: 70, chargedTokens: 70, activeMs: 500, usageKnown: true };
+  await budget.observe(id, 'build', measured);
+  assert.equal(budget.view().activeMs, 800);
+  await budget.observe(id, 'build', { ...measured, activeMs: 1000 });
+  await budget.observe(id, 'build', measured);
+  const value = budget.view();
+  assert.equal(value.activeMs, 1000);
+  assert.equal(value.chargedTokens, 70);
+  assert.equal(value.reservationTokens, 0);
+  await assert.rejects(budget.observe(id, 'build', { ...measured, observedTokens: 69, chargedTokens: 69 }), { code: 'factory_budget_receipt_conflict' });
+});
 test('time is active request time, excludes approval gaps, and cannot be reset with a new object',async t=>{
   const {options,budget}=fixture(t);
   const first=row(40),second={...row(50),createdAt:'2026-11-09T18:00:00.000Z',finishedAt:'2026-11-09T18:00:02.000Z'};

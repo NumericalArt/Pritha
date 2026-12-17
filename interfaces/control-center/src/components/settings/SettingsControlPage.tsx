@@ -27,6 +27,7 @@ import { selectTheme, type ControlCenterTheme } from "@/lib/theme";
 import { useControlCenterTheme } from "@/components/shell/ThemeSync";
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/shell/PageHeader";
+import { PrithaUpdateSettings } from "@/components/shell/PrithaReleaseUpdates";
 import { ProviderSettingsSection } from "@/components/settings/ProviderSettingsSection";
 import { LimitsSettingsSection } from "@/components/settings/LimitsSettingsSection";
 import { MusicSettingsSection } from "@/components/settings/MusicSettingsSection";
@@ -1040,6 +1041,7 @@ function SettingsContent({ prefix, access, status }: AccessProps & { prefix: str
     <>
       <SettingsTabs activeSection={activeSection} onSelect={scrollToSection} controlsPrefix={prefix} />
       <SettingsAnchorSection prefix={prefix} section="general">
+        <PrithaUpdateSettings />
         <LanguageSection id={`${prefix}-language`} />
         <AppearanceSection />
         <DataStorageSection status={status} />

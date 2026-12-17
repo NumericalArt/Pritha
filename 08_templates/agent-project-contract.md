@@ -3,7 +3,7 @@ id: template-agent-project-contract
 type: template
 status: draft
 created: 2026-05-18
-updated: 2026-11-01
+updated: 2026-12-17
 template_for: agent-contract
 contract_schema_version: 2
 agent_kind: service | one-shot-cli | job-runner | tool-server | library | interactive-agent
@@ -381,6 +381,8 @@ values remain non-authorizing.
 - Incident-to-regression owner and review cadence:
 - Human judgment and acceptance boundary:
 
+For an agent that answers from documents, name the fixed question set and the offline grading and comparison procedure in the domain-eval entry above. [Document-grounded answer comparisons](../07_workflows/agent-sensor-and-eval-design.md#document-grounded-answer-comparisons)
+
 ## Data, memory and sources
 
 - Memory domains selected:
@@ -390,6 +392,7 @@ values remain non-authorizing.
 - Stored data:
 - Sensitive data:
 - Memory model:
+- Shared dictionary selection (optional, independent of personal memory): see [Shared metric dictionaries](../07_workflows/agents-mother.md#shared-metric-dictionaries) for the create/reuse decision, name and role.
 - Indexing/search needs:
 - External verification needs:
 - Source freshness requirements:

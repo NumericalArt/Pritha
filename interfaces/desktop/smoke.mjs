@@ -8,6 +8,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { issueFamilyConnection, reviewFamilyGrant, revokeFamilyConnection } from "../../scripts/family-memory/access.mjs";
+
 const require = createRequire(new URL("../control-center/package.json", import.meta.url));
 const { _electron: electron } = require("playwright");
 const desktop = path.dirname(fileURLToPath(import.meta.url));
@@ -18,9 +20,50 @@ const profile = await realpath(await mkdtemp(path.join(os.tmpdir(), "Pritha Desk
 // The GUI and its children must run without a host Node, npm, Git or model CLI.
 const emptyPath = path.join(profile, "empty-program-path");
 await mkdir(emptyPath);
+// A future release in the disposable profile exercises the real release API and
+// persistent reminder offline. No executable is downloaded during this smoke.
+const releaseCache = path.join(profile, "State", "private", "pritha-updates");
+await mkdir(releaseCache, { recursive: true });
+const releaseTag = "v99.1.0";
+const releaseAsset = { darwin: "Pritha-mac-" + process.arch + ".dmg", linux: "Pritha-linux-x64.deb", win32: "Pritha-win-x64.exe" }[process.platform];
+await writeFile(path.join(releaseCache, "check.json"), JSON.stringify({ checkedAt: Date.now(), failed: false,
+  release: { tag: releaseTag, notes: "Updated offline search.", assets: [releaseAsset] } }));
 const appEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   /^(systemroot|windir|comspec|pathext|temp|tmp|tmpdir|home|userprofile|localappdata|appdata|lang|display|xauthority|xdg_runtime_dir|dbus_session_bus_address)$/i.test(key)));
 appEnv.PATH = emptyPath;
+// A managed child connects outside Electron. Exercise the installed HTTP boundary
+// with an approved synthetic Contract, then revoke its connection before closing.
+async function checkChildDictionary(origin) {
+  const ctx = { root: path.join(profile, "Workspace"), stateRoot: path.join(profile, "State"), agentParent: path.join(profile, "Agents") };
+  const id = "desktop-dictionary-fixture";
+  const project = path.join(ctx.agentParent, id);
+  const contracts = path.join(ctx.stateRoot, "agents", "contracts");
+  const file = path.join(contracts, id + ".md");
+  await mkdir(project);
+  await mkdir(contracts, { recursive: true });
+  await writeFile(path.join(project, "AGENTS.md"), "# Disposable agent\n");
+  await writeFile(file, ["---", "id: desktop-dictionary-contract", "type: agent-contract", "agent_id: " + id,
+    "status: accepted", "---", "- Agent name: " + id, "- Target folder: " + project, "",
+    "## Shared family memory", "", "- Dictionary decision: create", "- Dictionary name: desktop-metrics", "- Dictionary role: curator", ""].join("\n"));
+  try {
+    const review = reviewFamilyGrant(ctx, id);
+    reviewFamilyGrant(ctx, id, review.contractHash);
+    const connection = issueFamilyConnection(ctx, id, project, Number(new URL(origin).port));
+    const headers = { authorization: "Bearer " + connection.PRITHA_FAMILY_MEMORY_TOKEN, "content-type": "application/json" };
+    const search = () => fetch(connection.PRITHA_FAMILY_MEMORY_URL, {
+      method: "POST", headers, body: JSON.stringify({ action: "search", query: "accounts" }),
+    });
+    const connected = await search();
+    assert.equal(connected.status, 200);
+    assert.deepEqual(await connected.json(), { matches: [] });
+    assert.equal((await fetch(origin + "/api/status", { headers })).status, 403);
+    revokeFamilyConnection(ctx, id, true);
+    assert.equal((await search()).status, 403);
+  } finally {
+    await rm(file, { force: true });
+    await rm(project, { recursive: true, force: true });
+  }
+}
 let application;
 let origin;
 try {
@@ -43,6 +86,26 @@ try {
     assert.equal(status.pritha.status, "ready", "an empty agent catalog permits a ready desktop");
     assert.ok(status.selfTest.memoryStats.documents > 0, "fresh desktop must show the built-in knowledge index");
     assert.equal(status.app.version, "v" + await application.evaluate(({ app }) => app.getVersion()));
+    const notice = page.getByRole("region", { name: "Pritha update available" });
+    const updates = await api("/api/pritha-release");
+    assert.equal(updates.body.release.tag, releaseTag);
+    if (visit === 1) {
+      await notice.getByRole("button", { name: "Review update" }).click();
+      const details = page.getByRole("dialog", { name: "Pritha " + releaseTag });
+      await details.getByText("Updated offline search.").waitFor();
+      assert.equal(await details.getByRole("link", { name: /Download for/ }).getAttribute("href"),
+        "https://github.com/NumericalArt/Pritha/releases/download/" + releaseTag + "/" + releaseAsset);
+      await details.getByRole("button", { name: "Remind me tomorrow" }).click();
+      await notice.waitFor({ state: "hidden" });
+      assert.ok((await api("/api/pritha-release")).body.snoozedUntil > Date.now());
+    } else {
+      assert.ok(updates.body.snoozedUntil > Date.now());
+      assert.equal(await notice.count(), 0);
+      await page.getByRole("navigation", { name: "Primary", exact: true }).getByText("Settings", { exact: true }).click();
+      const settings = page.getByRole("region", { name: "Pritha updates" });
+      await settings.getByRole("button", { name: "View release" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Close release details" }).click();
+    }
     if (visit === 1) {
       const runtime = await api("/api/codex-chat/v1/runtime");
       assert.equal(runtime.body.data.connectorId, "local");
@@ -69,10 +132,72 @@ try {
       console.log("Verified eight Control Center pages and " + checked + " packaged JavaScript chunks.");
       assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
       const connection = page.getByRole("combobox", { name: "Connection", exact: true });
-      await connection.selectOption("openrouter");
+      assert.equal(await connection.inputValue(), "help");
+      assert.match(await application.evaluate(({ app }) => app.getLocale()), /^en\b/i);
+      await page.context().addInitScript(() => Object.defineProperty(navigator, "language", { get: () => "ru-RU" }));
+      await page.evaluate(() => sessionStorage.setItem("pritha.desktop.setup-guide.v1", JSON.stringify([
+        { question: "Как работать с файлами?", topic: "tasks", language: "ru" },
+      ])));
+      await page.reload();
+      assert.equal(await page.locator("html").getAttribute("lang"), "en");
+      const guide = page.getByRole("log", { name: "Setup conversation" });
+      await guide.getByText("Как работать с файлами?", { exact: true }).waitFor();
+      await guide.getByText(/When you need files or tools, click Continue in Task Chat/).waitFor();
+      const continueInTaskChat = page.getByRole("button", { name: "Continue in Task Chat", exact: true });
+      await continueInTaskChat.waitFor();
+      await page.getByRole("button", { name: "Clear conversation" }).click();
+      const taskStarts = [];
+      const requests = [];
+      page.on("request", r => {
+        if (r.method() === "POST" && new URL(r.url()).pathname === "/api/codex-chat/v1/threads") taskStarts.push(r.url());
+        if (r.url().includes("/api/desktop/direct-chat")) requests.push(r.url());
+      });
+      await page.context().setOffline(true);
+      await page.getByLabel("Setup question").fill("У меня нет ключа, с чего начать?");
+      await page.getByRole("button", { name: "Ask guide" }).click();
+      await guide.getByText(/Sign in or create an OpenRouter account/).waitFor();
+      assert.deepEqual(requests, [], "the setup answer is available before any model request");
+      await page.context().setOffline(false);
+      await page.getByLabel("Setup question").fill("My pasted key is sk-test-fixture-only");
+      await continueInTaskChat.click();
+      const composer = page.getByLabel("Message Pritha", { exact: true });
+      await page.waitForFunction(() => document.querySelector('[aria-label="Message Pritha"]')?.value.includes("нет ключа"));
+      assert.match(await composer.inputValue(), /Only free models/);
+      assert.match(await composer.inputValue(), /Reply in English by default\./);
+      assert.equal(await page.getByLabel("Dictation language").locator('option[value="ru-RU"]').textContent(), "Russian");
+      assert.match(await composer.inputValue(), /My pasted key is \[API key removed\]/);
+      await composer.fill("Preserve my existing edited draft.");
+      await page.getByRole("navigation", { name: "Primary", exact: true }).getByText("Connect & chat", { exact: true }).click();
+      await page.getByRole("button", { name: "Open OpenRouter connection" }).click();
+      const filter = page.getByLabel("Only free models");
+      assert.ok(await filter.isChecked());
+      await page.reload();
+      await page.getByRole("checkbox", { name: "Only free models", checked: true }).waitFor();
+      const catalog = [{ id: "example/paid", label: "Paid fixture" }];
+      await page.route("**/api/desktop/direct-chat/models", route => route.fulfill({ json: { models: catalog } }));
+      await page.getByLabel("OpenRouter API key").fill("synthetic-value");
+      await page.getByRole("button", { name: "Find models" }).click();
+      await page.getByRole("alert").filter({ hasText: "No free models are available" }).waitFor();
+      assert.equal(await page.getByLabel("OpenRouter model ID").inputValue(), "");
+      catalog.push({ id: "example/test:free", label: "Free fixture" });
+      await page.getByRole("button", { name: "Find models" }).click();
+      const freeModels = page.getByRole("combobox", { name: "OpenRouter model ID" });
+      await freeModels.waitFor();
+      assert.deepEqual(await freeModels.locator("option").allTextContents(), ["Free fixture"]);
+      await page.unroute("**/api/desktop/direct-chat/models");
+      await filter.uncheck();
+      await filter.check();
+      await page.getByLabel("OpenRouter model ID").fill("example/paid");
+      const directMessage = page.getByRole("textbox", { name: "Message", exact: true });
+      await directMessage.fill("Check this model.");
+      const beforePaidAttempt = requests.length;
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      await page.getByRole("alert").filter({ hasText: "ending in :free" }).waitFor();
+      assert.equal(requests.length, beforePaidAttempt, "a paid ID must never reach the provider in free-only mode");
+      await filter.uncheck();
       await page.getByLabel("OpenRouter model ID").fill("invalid");
       await page.getByLabel("OpenRouter API key").fill("synthetic-value");
-      await page.getByLabel("Message", { exact: true }).fill("An offline validation check.");
+      await directMessage.fill("An offline validation check.");
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await page.getByRole("alert").filter({ hasText: "full ID" }).waitFor();
       // The window exercises selection and sends a first message against a deterministic reply.
@@ -92,9 +217,25 @@ try {
       await page.getByLabel("Claude API key").fill("synthetic-value");
       await page.getByRole("button", { name: "Find models" }).click();
       await page.getByRole("combobox", { name: "Claude model ID" }).waitFor();
-      await page.getByLabel("Message", { exact: true }).fill("Hello");
+      await directMessage.fill("Hello");
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await page.getByRole("log").getByText("First reply.").waitFor();
+      await directMessage.fill("Now check the file.");
+      await continueInTaskChat.click();
+      await page.waitForFunction(() => document.querySelector('[aria-label="Message Pritha"]')?.value.includes("Now check the file."));
+      const transferred = await composer.inputValue();
+      assert.match(transferred, /User\n> Hello/);
+      assert.match(transferred, /Assistant\n> First reply\./);
+      assert.match(transferred, /Reply in English by default\./);
+      assert.doesNotMatch(transferred, /synthetic-value/);
+      assert.ok(!page.url().includes("Hello"));
+      await page.reload();
+      await page.waitForFunction(text => document.querySelector('[aria-label="Message Pritha"]')?.value === text, transferred);
+      const drafts = await page.evaluate(() => JSON.parse(sessionStorage.getItem("pritha.task-chat.drafts.v1")).drafts);
+      assert.ok(Object.values(drafts).includes("Preserve my existing edited draft."));
+      assert.ok(!JSON.stringify(drafts).includes("synthetic-value"));
+      assert.deepEqual(taskStarts, [], "handoff and reload must never submit a turn");
+      await page.getByRole("navigation", { name: "Primary", exact: true }).getByText("Connect & chat", { exact: true }).click();
       await connection.selectOption("openrouter");
       assert.equal(await page.getByLabel("OpenRouter API key").inputValue(), "");
       assert.equal(await page.getByRole("log").innerText(), "");
@@ -149,6 +290,7 @@ try {
     await first.waitFor();
     await first.click();
     await page.getByRole("link", { name: "Back to results" }).waitFor();
+    if (visit === 2) await checkChildDictionary(origin);
     assert.deepEqual(await readdir(path.join(profile, "Agents")), []);
     await application.close(); application = null;
     let stopped = false;

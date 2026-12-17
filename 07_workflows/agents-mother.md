@@ -3,7 +3,7 @@ id: agents-mother
 type: workflow
 status: experimental
 created: 2026-05-18
-updated: 2026-11-09
+updated: 2026-12-17
 topics:
   - agent-engineering
   - agent-factory
@@ -511,7 +511,72 @@ selected Agent Skills through an adapter layer, with private/direct discovery by
 default for sibling agents, explicit trust registry, untrusted-input handling,
 auth policy and readiness checks.
 
+### Shared metric dictionaries
+
+During each agent design, Pritha chooses whether the product needs definitions
+that other children of this instance can cite. `factory_status.familyDictionaries`
+lists the existing dictionary names. In `brief.design`, choose
+`familyMemoryMode` as `off` (the default), `reuse` or `create`. The latter
+two also take `familyDictionary`, such as `metrics`, and `familyRole`.
+The CLI interview accepts `--family-memory`, `--family-dictionary` and
+`--family-role`. This selection is independent of the child's personal memory
+profile. The generated project includes its own small client and usage guide.
+
+The operator reviews the accepted Contract and authorizes its exact revision.
+The first grant for a `create` selection provisions the dictionary. A `reuse`
+selection requires an existing dictionary. Each grant belongs to one child and
+one dictionary. Use the authored agent ID from the Contract.
+
+```sh
+node scripts/pritha.mjs family-memory list
+node scripts/pritha.mjs family-memory grant --agent <agent-id>
+node scripts/pritha.mjs family-memory grant --agent <agent-id> --contract-sha256 <reviewed-hash> --yes
+node scripts/pritha.mjs family-memory revoke --agent <agent-id> --yes
+```
+
+Card Start gives a managed process a scoped local connection. Retrying Start
+preserves the running process's connection. Stop invalidates every connection
+issued under that grant. A changed Contract needs a fresh grant. Access enforcement for
+arbitrary child code also requires an OS boundary that prevents direct access
+to the host state directory.
+
+| Role | Operations |
+| --- | --- |
+| Reader | `search` current publications and `get` a key or cited revision |
+| Contributor | Reader operations, `propose` and list own pending `proposals` |
+| Curator | Contributor operations, review all proposals, `publish` and `withdraw` |
+
+For example, the analyst sends the following operations through
+`familyMemory(request)` in its generated `scripts/family-memory.mjs`.
+
+```json
+{"action":"propose","key":"metrics.active-client","baseRevision":0,"definition":"A customer with a purchase in the last 90 days.","source":"metrics-policy.v1","requestId":"analyst-new"}
+```
+
+The curator passes the returned `proposalId` to `publish` with its own
+`requestId`. A reporting agent can now search for `purchase` or read
+`{"action":"get","key":"metrics.active-client","revision":1}`. To change a
+definition, propose against the current revision. A stale publication returns
+`family_revision_conflict` with the current revision and retains the proposal.
+Retry an interrupted write with the same request ID and payload. For
+`family_busy`, retry after the current host operation finishes.
+
+Submit a short, shareable claim and an opaque evidence ID suitable for every
+reader. Optional `reviewBy` is a UTC date. Expired and withdrawn definitions
+leave ordinary search. Earlier citations report supersession or withdrawal.
+Personal notes, transcripts and user-model data stay in their owner's storage.
+
+The selected private state directory holds `family-memory/dictionaries/`
+and the grants. Each dictionary has an ordered Markdown journal and a
+rebuildable SQLite FTS5 index. Search checks the journal before serving
+results. The operator can also run `node scripts/pritha.mjs family-memory
+rebuild --dictionary metrics`. The standard platform index, factory registry
+and generated wiki have separate input sources. Promoting a family lesson into
+Pritha's authored knowledge requires the existing review workflow.
+
 ## Runtime Placement Decision Point
+
+The planned desktop placement choices, data-preserving moves and independent child software updates are recorded in the [container placement brief](../02_briefs/2026-12-17-child-container-placement-and-updates.md).
 
 Every non-trivial agent must decide where each class of inference work runs.
 Use:

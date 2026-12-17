@@ -10,6 +10,7 @@ function workflowRemaining(workflow){
 }
 import { redactFilesystemPaths } from "../lib/redaction.mjs";
 import { CodexAppServerConnection, ExecutionBackendError } from "./execution-backends.mjs";
+import { inspectGoalContinuation, validGoal } from "./codex-goal-continuation.mjs";
 import {NeuralDeepProviderService} from '../neuraldeep/provider-service.mjs';
 import {CompatibleProviderService} from '../openai-compatible/provider-service.mjs';
 import {startNeuralDeepRun} from '../neuraldeep-codex.mjs';
@@ -215,13 +216,6 @@ function worktreeIdentity(cwd) {
   return `sha256:${createHash("sha256").update(cwd).digest("hex")}`;
 }
 
-function validGoal(goal, receipt) {
-  return goal?.threadId === receipt.thread_id
-    && goal?.objective === receipt.goal_objective
-    && goal?.tokenBudget === receipt.token_budget
-    && Number.isSafeInteger(goal?.tokensUsed) && goal.tokensUsed >= 0;
-}
-
 const TERMINAL_TURN_STATUSES = new Set(["completed", "failed", "interrupted"]);
 
 export class CodexAppServerBuildExecutor {
@@ -393,17 +387,43 @@ export class CodexAppServerBuildExecutor {
 
   async recover(input, saved) {
     const cwd = worktreeRoot(input.worktree);
-    if (saved.schema !== BUILD_EXECUTOR_RESULT_SCHEMA || saved.run_id !== input.runId
+    if (saved.schema !== BUILD_EXECUTOR_RESULT_SCHEMA || saved.executor !== this.name || saved.run_id !== input.runId
+      || (input.iteration !== undefined && saved.iteration !== input.iteration)
       || saved.worktree_identity !== worktreeIdentity(cwd) || !saved.thread_id) {
       throw new ExecutionBackendError("executor_recovery_unavailable", "No compatible bound receipt is available for recovery");
     }
     await this.ensureReady(cwd, 10_000);
-    const read = await this.connection.request("thread/read", { threadId: saved.thread_id, includeTurns: true }, 10_000);
-    if (read.thread?.id !== saved.thread_id || path.resolve(read.thread.cwd || "") !== cwd || read.thread.ephemeral === true) {
-      throw new ExecutionBackendError("executor_recovery_mismatch", "Native recovery thread does not match the bound worktree");
+    const readBoundThread = async () => {
+      const { thread } = await this.connection.request("thread/read", { threadId: saved.thread_id, includeTurns: true }, 10_000);
+      if (thread?.id !== saved.thread_id || !thread.cwd || path.resolve(thread.cwd) !== cwd || thread.ephemeral === true) {
+        throw new ExecutionBackendError("executor_recovery_mismatch", "Native recovery thread does not match the bound worktree");
+      }
+      return thread;
+    };
+    const thread = await readBoundThread();
+    const turns = thread.turns || [];
+    if (turns.length > 1) {
+      const evidence = await inspectGoalContinuation(thread, saved, this.initializeResponse.codexHome);
+      let primary = turns[0];
+      if (!evidence.archived) {
+        // The archive acknowledgement can be lost. Re-read this exact thread
+        // and settle only if its verified rollout now lives in the archive.
+        try { await this.connection.request("thread/archive", { threadId: saved.thread_id }, 10_000); }
+        catch { /* The bound read below determines whether cleanup finished. */ }
+        const archived = await readBoundThread();
+        const confirmed = await inspectGoalContinuation(archived, saved, this.initializeResponse.codexHome);
+        if (!confirmed.archived) throw new ExecutionBackendError("executor_cleanup_pending", "The bound build archive is not confirmed");
+        if (archived.turns[0].id !== turns[0].id || archived.turns[1].id !== turns[1].id || confirmed.tokens !== evidence.tokens) {
+          throw new ExecutionBackendError("executor_recovery_mismatch", "The native build changed during archive cleanup");
+        }
+        primary = archived.turns[0];
+      }
+      const summary = saved.turn_status === "completed" && saved.summary ? {} : parseSummary(extractAgentText(primary));
+      return this.checkpoint(input, { ...saved, ...summary, turn_id: primary.id, status: "completed", turn_status: "completed",
+        duration_ms: saved.duration_ms || (Number.isSafeInteger(primary.durationMs) && primary.durationMs > 0 ? primary.durationMs : 0),
+        tokens_used: evidence.tokens, usage_status: "measured", usage_source: evidence.source, goal_status: "paused", thread_cleanup: "archived" });
     }
-    const turns = read.thread.turns || [];
-    if (turns.length > 1 || (saved.turn_id && turns.some((turn) => turn.id !== saved.turn_id))) {
+    if (saved.turn_id && turns.some((turn) => turn.id !== saved.turn_id)) {
       throw new ExecutionBackendError("executor_recovery_mismatch", "The attempt contains an unexpected native turn");
     }
     const receipt = { ...saved };
@@ -413,7 +433,7 @@ export class CodexAppServerBuildExecutor {
       return this.checkpoint(input, receipt);
     }
     receipt.turn_id ||= turn?.id || null;
-    if (read.thread.status?.type === "notLoaded" || (turn && !TERMINAL_TURN_STATUSES.has(turn.status))) {
+    if (thread.status?.type === "notLoaded" || (turn && !TERMINAL_TURN_STATUSES.has(turn.status))) {
       // Persisted Goal reads require a loaded thread in Codex 0.153. A terminal
       // archived attempt may therefore need loading too; this never sends input.
       // Cold resume may otherwise resolve a new account default rather than

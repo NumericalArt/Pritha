@@ -1,6 +1,6 @@
 {
   "name": "pritha-desktop",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "The local Pritha Control Center",
   "author": "NumericalArt",
   "homepage": "https://github.com/NumericalArt/Pritha",
@@ -33,6 +33,7 @@
     },
     "npmRebuild": false,
     "asar": true,
+    "electronLanguages": ["en"],
     "artifactName": "Pritha-${os}-${arch}.${ext}",
     "mac": {
       "target": "dmg",
@@ -50,6 +51,7 @@
     },
     "nsis": {
       "oneClick": true,
+      "multiLanguageInstaller": false,
       "perMachine": false,
       "deleteAppDataOnUninstall": false
     },

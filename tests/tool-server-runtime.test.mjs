@@ -93,3 +93,17 @@ test("only declared canonical HTTPS UI origins pass and changing one invalidates
     assert.throws(()=>toolServerLaunchEnvironment(m,{env_allowlist:[name]},{}),{code:"tool_server_runtime_invalid"});
   }
 });
+
+test('only an opted-in managed Start can pass a dictionary connection to a child process', async t => {
+  const folder=mkdtempSync(path.join(os.tmpdir(),'pritha-dictionary-launch-'));
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  const name='PRITHA_FAMILY_MEMORY_TOKEN', prior=process.env[name];
+  process.env[name]='ambient-fixture';
+  t.after(()=>{if(prior===undefined)delete process.env[name];else process.env[name]=prior;});
+  writeFileSync(path.join(folder,'probe.mjs'),"console.log(JSON.stringify({present:Object.hasOwn(process.env,'PRITHA_FAMILY_MEMORY_TOKEN'),issued:process.env.PRITHA_FAMILY_MEMORY_TOKEN==='issued-fixture'}));");
+  const params={action:'start',manifest:{agent_kind:'service'},command:{argv:[process.execPath,'probe.mjs']},cwd:folder,timeoutMs:1000};
+  const off=await production.executeStructuredAgentCommand({...params,env:{[name]:'allowlisted-fixture'}});
+  assert.deepEqual(JSON.parse(off.stdout),{present:false,issued:false});
+  const connected=await production.executeStructuredAgentCommand({...params,restrictedEnvironment:true,env:{[name]:'issued-fixture'}});
+  assert.deepEqual(JSON.parse(connected.stdout),{present:true,issued:true});
+});
