@@ -16,6 +16,24 @@ On a fresh profile, **Connect & chat** opens the offline setup guide. The deskto
 - **An existing key.** Select **OpenAI · API**, **Claude · Anthropic API** or the service that issued your key. Enter it in the key field and use **Find models**. API usage is billed to that provider account. OpenAI API keys use text Chat Completions. **Codex · App Server** uses the installed runtime and its own sign-in. [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) · [Anthropic API](https://platform.claude.com/docs/en/api/overview)
 - **Files and tools.** After a reply, choose **Continue in Task Chat**. The speakers, conversation and any unsent follow-up appear in an editable draft. Choose a ready task provider and workspace, then send. If setup is needed, visit **Settings → Providers** and return to Task Chat in the same window. For a conversation over the message limit, select or edit the context to carry forward.
 
+## Continuing work in Task Chat
+
+If a text send loses its confirmation, select **Check history** to look up that
+specific message. When a turn is running, **Queue** holds the next message.
+Providers that support **Steer now** can also receive a clarification during
+the current turn.
+
+When creating a local API agent in a Local factory chat, send a line such as
+`HTTP port: 3179`. A later explicit port selection updates your choice for that
+child. The factory checks ports declared by sibling agents and the Control
+Center's own port before it writes the Contract.
+
+To share a task between local agents, review the provider's capability
+enrollment and grant it to the caller, then enable delegation for the
+instance. Open the caller's card and use **Try this agent**. The caller
+sends the task fields named by its grant and reports an unavailable
+specialist. [Agent communication workflow](../07_workflows/agent-a2a-communication-selection.md)
+
 ## Files and updates
 
 **File → Open workspace folder** opens the writable Markdown and project files. Private application data lives under your operating system's Pritha data folder. `Workspace`, `State` and `Agents` are siblings. Quit Pritha before copying the whole data folder for a backup. Closing the last window stops the desktop server. Each launch binds to loopback. The app window has its own access token. A managed child with an approved dictionary connection can use its scoped token on the dictionary endpoint.

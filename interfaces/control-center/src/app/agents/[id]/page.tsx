@@ -1,3 +1,4 @@
+import {AgentInteraction} from '@/components/agents/AgentInteraction';
 import { notFound } from "next/navigation";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { controlCenterStatusForClient, getControlCenterAgent } from "@/lib/control-center/server";
@@ -23,7 +24,13 @@ export default async function AgentStatusPage({ params }: { params: Promise<{ id
   const deliveryDetail = agent.lifecycle.delivery.runId
     ? `run ${agent.lifecycle.delivery.runId}${agent.lifecycle.delivery.phase ? ` · ${agent.lifecycle.delivery.phase}` : ""}`
     : agent.lifecycle.delivery.path || agent.lifecycle.delivery.reason || "not started";
+  const caller = agent.communication?.caller;
+  const provider = agent.communication?.provider;
   const readinessRows = [
+    ...(caller ? [["Delegation", caller.ready ? "ready" : "unavailable",
+      caller.delegationSwitch === "enabled" ? "Requested capabilities: " + caller.consumes.join(", ") : "Delegation is switched off for this instance."]] : []),
+    ...(provider ? [["Offered capability", provider.ready ? "ready" : "unavailable",
+      [provider.capabilityId, provider.verified, provider.available].filter(Boolean).join(" · ")]] : []),
     ...(agent.identity ? [["Identity", agent.identity.status, agent.identity.status === "conflict" ? "Contract and project identity need review" : agent.identity.status === "legacy" ? "Legacy attribution; approval is checked separately" : "Stable ID within this Pritha instance"]] : []),
     ["Folder", agent.folder.status, agent.folder.relativePath || agent.folder.name || "not available"],
     ["Outcome Spec", agent.lifecycle.outcome.status, agent.lifecycle.outcome.path || agent.lifecycle.outcome.reason || "not available"],
@@ -75,6 +82,7 @@ export default async function AgentStatusPage({ params }: { params: Promise<{ id
           </div>
         ))}
       </section>
+      <AgentInteraction agentId={agent.id}/>
       <section className="agent-status-note">
         <h2>{noRuntimeRequired ? "No persistent service required" : canOpenDirect ? "Runtime available" : "Runtime not open"}</h2>
         <p>

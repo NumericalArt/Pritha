@@ -16,12 +16,16 @@ for(const provider of ['neuraldeep','openrouter','anthropic'])test(`${provider}:
   writeFileSync(manifest, JSON.stringify({ local_upstream_url: "http://127.0.0.1:9", credentials: [{ name, label: label+" API key", provider, required: true, validation: "format", storage_target: "mvp/.env.local", browser_exposure: "server_only",provider_configuration:{base_url:baseUrl,model_id:modelId},note:'Selected model: '+modelId+'. API: '+baseUrl+'. Child-owned key only.' }] }));
   writeFileSync(env, "DATABASE_URL=synthetic-database-fixture\nASSISTANT_ENABLED=false\n", { mode: 0o600 });
   try {
+    const response = await page.request.get("/api/status");
+    const agent = (await response.json()).childAgents.find((item: { name: string }) => item.name === "Fixture Managed");
+    expect(agent).toBeTruthy();
+    // The test changes the manifest on disk. Reload its credential definitions before the first page render.
+    const refreshed = await page.request.get(`/api/agents/${agent.id}/credentials`);
+    expect(refreshed.ok()).toBe(true);
+    expect((await refreshed.json()).credentials.definitions).toEqual(expect.arrayContaining([expect.objectContaining({name})]));
     for (const viewport of [{ width: 1440, height: 1080 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(viewport);
       await page.goto("/agents");
-      const response = await page.request.get("/api/status");
-      const agent = (await response.json()).childAgents.find((item: { name: string }) => item.name === "Fixture Managed");
-      expect(agent).toBeTruthy();
       const all = page.getByRole("button", { name: "All", exact: true }).filter({ visible: true });
       if (await all.count()) await all.first().click();
       await page.locator(`[data-testid="agent-credentials-button"][data-agent-id="${agent.id}"]:visible`).click();

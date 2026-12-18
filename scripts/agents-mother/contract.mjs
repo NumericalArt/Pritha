@@ -8,6 +8,7 @@ import { authoredAgentId } from "./identity.mjs";
 import { readAgentKind } from "./agent-kind.mjs";
 import {childProviderConfiguration} from '../lib/child-provider-configuration.mjs';
 import { readFamilySelection } from '../family-memory/policy.mjs';
+import { contractCommunication, parseCommunicationSection } from './communication.mjs';
 
 export const RUNTIME_FAMILIES = new Set(["codex-native", "cli", "api", "local-model", "hybrid", "environment-specific"]);
 export const TELEGRAM_MODES = new Set(["none", "primary-chat", "intake-channel", "notifications-only", "operator-control"]);
@@ -416,6 +417,9 @@ export function validateContract(contractPath, options = {}) {
     if (!/(allowlist|user id|allowed user|telegram)/i.test(auth)) issues.push("Telegram mode selected but User authorization model does not define Telegram allowlist/user id");
   }
 
+  // Judged only when the section says `A2A enabled: true`; absent or not enabled, it adds nothing.
+  issues.push(...parseCommunicationSection(text).issues);
+
   if (!text.includes("## Harness inventory")) issues.push("missing Harness inventory section");
   if (!text.includes("## Security and permissions")) issues.push("missing Security and permissions section");
   if (!text.includes("## Acceptance checklist")) issues.push("missing Acceptance checklist section");
@@ -537,6 +541,8 @@ export function contractData(contractPath, options = {}) {
     userAuthorizationModel: bodyValue(text, "User authorization model"),
     coreFunctions: sectionItems(text, "V1 core functions"),
     criticalWorkflows: sectionItems(text, "Critical user workflows"),
+    // null without the A2A section (a legacy Contract); see contractCommunication.
+    communication: contractCommunication(text),
     fingerprint: contractFingerprint(text),
   };
 }

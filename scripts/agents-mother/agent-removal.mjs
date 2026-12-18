@@ -8,6 +8,12 @@
 // lineage. A folder without it is the user's own project and is refused.
 // A running service, a running factory step or an executing build blocks the
 // plan; the user stops the agent first.
+//
+// Communication with other agents goes with the agent. Its capability
+// enrollment moves into the archive like its documents and comes back on
+// restore. Every grant that names it, as caller or as provider, is revoked,
+// and so is its peer token: a revocation is final, so a restored agent has no
+// grant until the user issues one again.
 
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -16,6 +22,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readAgentCatalog, findCatalogAgent } from "./identity.mjs";
 import { hasFamilyGrant, revokeFamilyConnection } from '../family-memory/access.mjs';
+import { enrollmentDirectory } from "../agent-communication/directory.mjs";
+import { listGrants, listPeerTokens, revokeGrant, revokePeerToken } from "../agent-communication/policy.mjs";
 import { prithaRootEnvironment, resolvePrithaAgentMemoryRoot, resolvePrithaAgentParent, resolvePrithaRoot, resolvePrithaStateRoot } from "../lib/paths.mjs";
 
 export const AGENT_REMOVAL_PLAN_SCHEMA = "pritha-agent-removal-plan-v1";
@@ -67,6 +75,48 @@ function buildRuns(ctx, agent, runIds) {
   });
 }
 
+const namedBy = (grant, agentId) => grant.caller_agent_id === agentId || grant.provider_agent_id === agentId;
+
+/** The communication records that name this agent: its enrollment file, every
+ * grant not yet revoked (an expired one too, so that no clock decides) and a
+ * live peer token. Null when there is none, which is every agent that never
+ * took part in communication. */
+function communicationRecords(ctx, agent) {
+  // An authored ID is a plain identifier (the catalog refuses any other), so it is safe as a file name.
+  const agentId = agent.agentId;
+  if (!agentId) return null;
+  const file = path.join(enrollmentDirectory(ctx), `${agentId}.json`);
+  const enrolled = fs.existsSync(file);
+  const portable = enrolled ? readJson(file)?.portable : undefined;
+  const grants = listGrants(ctx).filter((grant) => !grant.revoked_at && namedBy(grant, agentId)).map((grant) => ({
+    grantId: grant.grant_id, role: grant.caller_agent_id === agentId ? "caller" : "provider",
+    peerAgentId: grant.caller_agent_id === agentId ? grant.provider_agent_id : grant.caller_agent_id,
+    capabilityId: grant.capability_id, versionMajor: grant.version_major, expiresAt: grant.expires_at,
+  }));
+  const peerToken = listPeerTokens(ctx).some((token) => token.agent_id === agentId && token.state === "live");
+  if (!enrolled && !grants.length && !peerToken) return null;
+  return {
+    file: enrolled ? file : null,
+    plan: {
+      agentId,
+      enrollment: enrolled ? { capabilityId: portable?.capability_id ?? null, capabilityVersion: portable?.capability_version ?? null } : null,
+      grants, peerToken,
+    },
+  };
+}
+
+/** Revokes the given grants and the agent's peer token. Returns the grant IDs
+ * revoked and the ones that could not be. */
+function revokeCommunication(ctx, agentId, grantIds) {
+  const revoked = [], failed = [];
+  for (const grantId of grantIds) {
+    try { revokeGrant(grantId, ctx); revoked.push(grantId); } catch { failed.push(grantId); }
+  }
+  let peerTokenRevoked = false;
+  try { peerTokenRevoked = revokePeerToken(agentId, ctx); } catch { /* a token cannot be used without a grant */ }
+  return { revoked, failed, peerTokenRevoked };
+}
+
 function removalTarget(ctx, target) {
   const catalog = readAgentCatalog({ root: ctx.root, stateRoot: ctx.stateRoot, memoryRoot: ctx.memoryRoot, agentParent: ctx.agentParent, fresh: true });
   const agent = findCatalogAgent(catalog, target);
@@ -113,6 +163,11 @@ function removalPlan(ctx, agent) {
   }
   for (const item of agent.artifacts) if (inside(ctx.memoryRoot, item.path)) add("memory", item.path);
   if (agent.projectPath) add("proposal", path.join(ctx.stateRoot, "agents", "proposals", path.basename(agent.projectPath)));
+  // Grants that cannot be read cannot be revoked, and a removal that left them in force would not be one.
+  let communication = null;
+  try { communication = communicationRecords(ctx, agent); }
+  catch { blockers.push({ code: "communication_unreadable", message: "The grants and enrollments of this instance could not be read, so this agent's grants could not be revoked." }); }
+  add("enrollment", communication?.file);
   if (!moves.length && !blockers.length) blockers.push({ code: "nothing_to_remove", message: "No files belong to this agent." });
   // A rename keeps the archive instant and reversible; it needs one volume.
   const archiveRoot = path.join(ctx.stateRoot, "archive", "agents");
@@ -122,7 +177,8 @@ function removalPlan(ctx, agent) {
   }
   const sorted = moves.sort((a, b) => `${a.kind}:${a.from}`.localeCompare(`${b.kind}:${b.from}`));
   const body = { schema: AGENT_REMOVAL_PLAN_SCHEMA, agentId: agent.id, name: agent.name, projectPath: agent.projectPath || null, moves: sorted, blockers, archiveRoot,
-    ...(agent.agentId && hasFamilyGrant(ctx, agent.agentId) ? { familyGrantToRevoke: agent.agentId } : {}) };
+    ...(agent.agentId && hasFamilyGrant(ctx, agent.agentId) ? { familyGrantToRevoke: agent.agentId } : {}),
+    ...(communication ? { communication: communication.plan } : {}) };
   return { ...body, removable: blockers.length === 0, confirmationPhrase: `REMOVE ${agent.name}`, planHash: `sha256:${sha256(JSON.stringify(body))}` };
 }
 
@@ -133,7 +189,7 @@ export function planAgentRemoval(target, options = {}) {
 }
 
 function archiveTarget(ctx, archiveDir, move) {
-  const base = move.kind === "project" ? ctx.agentParent : move.kind === "memory" ? ctx.memoryRoot : ctx.stateRoot;
+  const base = move.kind === "project" ? ctx.agentParent : move.kind === "memory" || move.kind === "enrollment" ? ctx.memoryRoot : ctx.stateRoot;
   return path.join(archiveDir, move.kind, path.relative(base, move.from));
 }
 
@@ -164,7 +220,9 @@ export function applyAgentRemoval(target, { planHash, confirmation, actor = "use
   fs.mkdirSync(archiveDir, { recursive: true, mode: 0o700 });
   const manifestFile = path.join(archiveDir, "manifest.json");
   const manifest = { schema: AGENT_REMOVAL_MANIFEST_SCHEMA, agentId: plan.agentId, name: plan.name, projectPath: plan.projectPath, actor, planHash: plan.planHash,
-    removedAt: new Date().toISOString(), moves: plan.moves.map((move) => ({ ...move, to: archiveTarget(ctx, archiveDir, move) })), completed: [] };
+    removedAt: new Date().toISOString(), moves: plan.moves.map((move) => ({ ...move, to: archiveTarget(ctx, archiveDir, move) })), completed: [],
+    // Restore revokes by this identifier whatever a removal left unrevoked.
+    ...(plan.communication ? { communication: { agentId: plan.communication.agentId, grantsRevoked: [], grantsNotRevoked: plan.communication.grants.map((grant) => grant.grantId) } } : {}) };
   const save = () => fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + "\n", { mode: 0o600 });
   save();
   try {
@@ -195,11 +253,23 @@ export function applyAgentRemoval(target, { planHash, confirmation, actor = "use
   }
   manifest.status = "removed";
   save();
+  // Authority goes only now that the agent is gone: the moves above can be put
+  // back, a revocation cannot. A grant that could not be revoked is reported,
+  // names an agent that no longer exists, and is revoked before any restore;
+  // so is a grant issued in the instant since the plan, which is not among these.
+  let communication = null;
+  if (plan.communication) {
+    const result = revokeCommunication(ctx, plan.communication.agentId, manifest.communication.grantsNotRevoked);
+    Object.assign(manifest.communication, { grantsRevoked: result.revoked, grantsNotRevoked: result.failed, peerTokenRevoked: result.peerTokenRevoked });
+    save();
+    communication = { grantsRevoked: result.revoked.length, ...(result.failed.length ? { grantsNotRevoked: result.failed.length } : {}) };
+  }
   const registryRebuilt = rebuildRegistry(ctx);
-  return { ok: true, archive: archiveDir, moved: manifest.moves.length, name: plan.name, registryRebuilt };
+  return { ok: true, archive: archiveDir, moved: manifest.moves.length, name: plan.name, registryRebuilt, ...communication };
 }
 
-/** Move an archived agent back, if none of its original places is taken again. */
+/** Move an archived agent back, if none of its original places is taken again.
+ * Its enrollment comes back with it; its grants do not. */
 export function restoreAgentRemoval(archiveDir, options = {}) {
   const ctx = context(options);
   if (!inside(path.join(ctx.stateRoot, "archive", "agents"), path.resolve(archiveDir))) throw new AgentRemovalError("archive_outside_state", "Restore only from this instance's agent archive.");
@@ -207,12 +277,25 @@ export function restoreAgentRemoval(archiveDir, options = {}) {
   if (manifest?.schema !== AGENT_REMOVAL_MANIFEST_SCHEMA || manifest.status !== "removed") throw new AgentRemovalError("archive_invalid", "This archive holds no completed removal.");
   const taken = manifest.moves.filter((move) => fs.existsSync(move.from));
   if (taken.length) throw new AgentRemovalError("restore_conflict", `Already present again: ${taken.map((move) => move.from).join(", ")}`);
+  // Before anything comes back: a grant the removal could not revoke would be usable again with the agent.
+  // The grants are read again here; if they cannot be read, nobody knows that none is left, and nothing is restored.
+  const authored = manifest.communication?.agentId;
+  let left = null;
+  if (typeof authored === "string") {
+    let unrevoked = null;
+    try { unrevoked = listGrants(ctx).filter((grant) => !grant.revoked_at && namedBy(grant, authored)).map((grant) => grant.grant_id); } catch { /* refused below */ }
+    left = unrevoked && revokeCommunication(ctx, authored, unrevoked);
+    if (!left || left.failed.length) throw new AgentRemovalError("restore_grants_not_revoked", "Grants that name this agent could not be revoked, so nothing was restored. Revoke them with `node scripts/pritha.mjs communication revoke <grant-id> --yes`, then restore again.");
+    // Recorded before the files move, so that a manifest this cannot be written into stops the restore while nothing is back yet.
+    Object.assign(manifest.communication, { grantsRevoked: [...manifest.communication.grantsRevoked, ...left.revoked], grantsNotRevoked: [] });
+  }
   for (const move of manifest.moves) { fs.mkdirSync(path.dirname(move.from), { recursive: true }); fs.renameSync(move.to, move.from); }
   manifest.status = "restored";
   manifest.restoredAt = new Date().toISOString();
   fs.writeFileSync(path.join(archiveDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", { mode: 0o600 });
   const registryRebuilt = rebuildRegistry(ctx);
-  return { ok: true, restored: manifest.moves.length, name: manifest.name, registryRebuilt };
+  return { ok: true, restored: manifest.moves.length, name: manifest.name, registryRebuilt,
+    ...(left ? { communication: { enrollmentRestored: manifest.moves.some((move) => move.kind === "enrollment"), grantsRestored: 0, grantsRevoked: manifest.communication.grantsRevoked.length } } : {}) };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

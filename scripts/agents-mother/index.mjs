@@ -22,6 +22,7 @@ import { redactSensitiveText, redactStructuredText } from "../lib/redaction.mjs"
 import { readBoundedRegularFile } from "../lib/safe-file-read.mjs";
 import { resolvePrithaAgentMemoryRoot, resolvePrithaAgentParent, resolvePrithaRoot, resolvePrithaStateRoot } from "../lib/paths.mjs";
 import { prepareInterviewOptions } from './interview-options.mjs';
+import { communicationContractSection } from './communication.mjs';
 import { slug as makeSlug } from "../lib/slug.mjs";
 import { today } from "../lib/date.mjs";
 import {
@@ -155,6 +156,10 @@ function usage() {
   ${CLI_COMMAND} family-memory grant --agent <authored-id> [--contract-sha256 <reviewed-hash> --yes]
   ${CLI_COMMAND} family-memory revoke --agent <authored-id> --yes
   ${CLI_COMMAND} family-memory rebuild --dictionary <name>
+  ${CLI_COMMAND} communication status | describe <agent-id> | plan-enroll <declaration.json>
+  ${CLI_COMMAND} communication enroll <declaration.json> --plan-lock <sha256:…> --reviewed-by user --yes [--replace]
+  ${CLI_COMMAND} communication grant --caller <agent-id> --provider <agent-id> --capability <id> --categories <a,b> --max-reserved-tokens <N> --valid-days <N> [--plan-lock <sha256:…> --approved-by user --yes]
+  ${CLI_COMMAND} communication revoke <grant-id> [--yes] | disable [--yes] | enable [--approved-by user --yes] | prune [--yes]
   ${CLI_COMMAND} validate <contract-path>
   ${CLI_COMMAND} list
 
@@ -663,7 +668,7 @@ ${data.interviewPreset==='llm-app'?'| Product generation | explicitly selected p
 
 Discovery produces advisory candidates only. It never authorizes cloning, installation, execution, vendoring or registry mutation. Reference-only use requires current evidence bound to every exact selected repository. In selected-module v1, the module must be a verified directory tree at the immutable pin and carry module-local LICENSE/manifest evidence whose Git blob SHA, SHA-256 content identity and detected SPDX identifier are bound to that pin. GitHub HEAD license metadata is advisory only. Every adoption field, current evidence item and memory synthesis must pass before scaffold.
 
-## Harness inventory
+${communicationContractSection(data.communication)}## Harness inventory
 
 - Information boundaries: ${scalar(data.informationBoundaries)}
 - Runtime placement: ${runtimePlacementProfile}; local inference ${localInferenceRequired}; fallbacks ${scalar(data.providerFallbacks, "frontier hosted model or manual review")}
@@ -757,6 +762,8 @@ function applyInterviewTechnicalProposal(data, options = {}) {
   data.sources=options.sources;data.constraints=options.constraints;
   data.allowedNetworkAccess=options['allowed-network'];data.allowedFilesystemAccess=options['allowed-filesystem'];data.userAuthorizationModel=options.authorization;
   data.riskNotes=options.risks;
+  // Set only when the brief selects communication: a brief without it keeps its Contract and request fingerprint.
+  if(options.communication)data.communication=options.communication;
   data.coreFunctions = Array.isArray(data.coreFunctions) && data.coreFunctions.length
     ? data.coreFunctions
     : listFromText(options.core, [data.primaryMission || "TBD"]);
@@ -2187,6 +2194,13 @@ async function main() {
     const target = options._[0];
     if (!target) throw new Error("Missing project path.");
     evolveProject(target, options);
+    return;
+  }
+  if (command === "communication") {
+    // Loaded on demand, so every other command starts exactly as before.
+    const { runCommunicationCommand } = await import("../agent-communication/cli.mjs");
+    const { exitCode } = await runCommunicationCommand(process.argv.slice(3), { root: ROOT });
+    if (exitCode) process.exitCode = exitCode;
     return;
   }
   if (command === "registry" || command === "lineage") {

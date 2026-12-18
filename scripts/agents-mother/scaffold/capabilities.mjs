@@ -1,4 +1,5 @@
 import { apiProcessPortConfiguration } from './api-process.mjs';
+import { delegatesToPeers } from '../communication.mjs';
 
 const runtimeFamilies = new Set(["codex-native", "cli", "api", "local-model", "hybrid", "environment-specific"]);
 function interfaceName(value) {
@@ -38,6 +39,16 @@ export function scaffoldCapability(data = {}) {
     return unsupported('api-cli-entrypoint-invalid', 'Choose a CLI entrypoint distinct from the generated shared dictionary client.');
   }
   if (!runtimeFamilies.has(runtime)) return unsupported("runtime-unknown", "Choose a supported runtime in a reviewed contract revision.");
+  // Communication between agents. A section that Contract validation refuses
+  // builds nothing. An agent that delegates needs the peer client files, and
+  // only the managed API process adapter writes them (scaffold/peer-client.mjs).
+  // Any other runtime is refused here; it is never replaced by that adapter.
+  if (data.communication?.mode === "invalid") {
+    return unsupported("communication-section-invalid", "Correct the A2A inter-agent communication section named by Contract validation, or remove it, before scaffold.");
+  }
+  if (delegatesToPeers(data.communication) && !(runtime === "api" && data.serviceMode === "process")) {
+    return unsupported("peer-client-adapter-missing", "An agent that delegates to another agent requires the managed API process adapter. Choose runtime api with process service mode and a web or API primary interface before Contract approval, or use communication mode disabled or discovery-only.");
+  }
   if (data.cliEntrypoint && (runtime !== 'api' || data.serviceMode !== 'process' || !interfaces.includes('cli'))) {
     return unsupported('cli-entrypoint-adapter-missing', 'A selected CLI entrypoint currently requires API process runtime and a declared secondary CLI interface.');
   }

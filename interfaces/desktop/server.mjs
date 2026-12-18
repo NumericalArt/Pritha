@@ -43,10 +43,15 @@ const secret = randomBytes(32).toString("base64url");
 let handle;
 let origin;
 const server = createServer((req, res) => {
-  // Managed children have their own scoped grant. Only this route can accept it.
-  const childDictionary = req.method === "POST" && req.url === "/api/family-memory" &&
-    !req.headers.origin && !req.headers["sec-fetch-site"] && familyToken.test(req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1] || "");
-  if (!handle || req.headers.host !== new URL(origin).host || (!childDictionary && req.headers["x-pritha-desktop"] !== secret)) {
+  // The host handlers authenticate the grant. A child never receives the window credential.
+  const bearer = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1] || "";
+  const childRequest = !req.headers.origin && !req.headers["sec-fetch-site"];
+  const childDictionary = childRequest && req.method === "POST" && req.url === "/api/family-memory" && familyToken.test(bearer);
+  const nativePeer = req.method === "POST" && req.url === "/api/agent-communication";
+  const a2aPeer = (req.method === "GET" || req.method === "POST") &&
+    /^\/api\/a2a\/[A-Za-z0-9][A-Za-z0-9._-]{0,159}(?:\?A2A-Version=\d+(?:\.\d+){0,2})?$/.test(req.url || "");
+  const childPeer = childRequest && (nativePeer || a2aPeer) && /^[a-f0-9]{64}$/.test(bearer);
+  if (!handle || req.headers.host !== new URL(origin).host || (!childDictionary && !childPeer && req.headers["x-pritha-desktop"] !== secret)) {
     res.writeHead(403).end();
     return;
   }

@@ -1,3 +1,4 @@
+import {handoffPeerAccess} from './factory-peer-design.mjs';
 import {verifiedFirstUse} from './factory-first-use.mjs';
 import {applyVerifiedFactoryResult} from './factory-application.mjs';
 import {FactoryBudget} from './factory-budget.mjs';
@@ -234,7 +235,9 @@ export async function executeVoiceFactoryStep(request,dependencies={}){
       const card=await checkCardReadiness(state.agentId,{...options,baseUrl:false});
       const accepted=result.state.status==='accepted';
       const firstUse=verifiedFirstUse(p,state,result);
-      value={firstUse,deliveryStatus:result.state.status,localApplication:state.localApplication,manualAcceptance:accepted?'accepted':'pending',card,next:card.status!=='ready'?'Complete local application or resolve the reported card configuration blockers.':accepted?'Result accepted. Publication retains its separate approval boundary.':'The checked local project is ready for first use. Services remain stopped; final user acceptance is separate.'};
+      const peerAccess=await handoffPeerAccess(p,state.agentId,contract());
+      value={firstUse,...(peerAccess?{peerAccess}:{}),deliveryStatus:result.state.status,localApplication:state.localApplication,manualAcceptance:accepted?'accepted':'pending',card,next:card.status!=='ready'?'Complete local application or resolve the reported card configuration blockers.':accepted?'Result accepted. Publication retains its separate approval boundary.':'The checked local project is ready for first use. Services remain stopped; final user acceptance is separate.'};
+      if(peerAccess && !peerAccess.ready)value.next+=' Review the missing peer capability grants in peerAccess.steps before using delegation.';
       if(firstUse?.familyMemory)value.next+=' Review the grant for dictionary '+firstUse.familyMemory.dictionary+' before Start: '+firstUse.familyMemory.grantReviewCommand;
       state.phase=card.status==='ready'?(accepted?'accepted':'awaiting-manual-acceptance'):'card-blocked';break;
     }

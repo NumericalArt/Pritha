@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { checkPeerGateway } from "../../tests/helpers/agent-communication-http-check.mjs";
 import { issueFamilyConnection, reviewFamilyGrant, revokeFamilyConnection } from "../../scripts/family-memory/access.mjs";
 
 const require = createRequire(new URL("../control-center/package.json", import.meta.url));
@@ -290,7 +291,14 @@ try {
     await first.waitFor();
     await first.click();
     await page.getByRole("link", { name: "Back to results" }).waitFor();
-    if (visit === 2) await checkChildDictionary(origin);
+    if (visit === 2) {
+      await checkChildDictionary(origin);
+      await checkPeerGateway(origin, {
+        root: path.join(profile, "Workspace"),
+        stateRoot: path.join(profile, "State"),
+        agentParent: path.join(profile, "Agents"),
+      }, { desktop: true });
+    }
     assert.deepEqual(await readdir(path.join(profile, "Agents")), []);
     await application.close(); application = null;
     let stopped = false;

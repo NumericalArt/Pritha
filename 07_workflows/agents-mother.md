@@ -354,6 +354,19 @@ node scripts/pritha.mjs delivery status <run-id>
 node scripts/pritha.mjs delivery resume <run-id> --answer <option-id>
 node scripts/pritha.mjs delivery accept <run-id> --accepted-by user
 
+# Delegation between agents of one instance. A command that changes something
+# prints its plan and applies only with --yes. The flags --reviewed-by user and
+# --approved-by user are the user's own: no agent or model passes them.
+node scripts/pritha.mjs communication status
+node scripts/pritha.mjs communication describe <agent-id>
+node scripts/pritha.mjs communication plan-enroll <declaration.json>
+node scripts/pritha.mjs communication enroll <declaration.json> --plan-lock <sha256:…> --reviewed-by user --yes
+node scripts/pritha.mjs communication grant --caller <agent-id> --provider <agent-id> --capability <id> --categories <a,b> --max-reserved-tokens <N> --valid-days <N>
+node scripts/pritha.mjs communication revoke <grant-id> --yes
+node scripts/pritha.mjs communication enable --approved-by user --yes
+node scripts/pritha.mjs communication disable --yes
+node scripts/pritha.mjs communication prune
+
 # Compatibility aliases retained for v0.1:
 node scripts/agents-mother.mjs questions
 node scripts/agents-mother.mjs interview
@@ -509,7 +522,8 @@ every descendant. When selected, use
 `07_workflows/agent-a2a-communication-selection.md`. A2A should expose only
 selected Agent Skills through an adapter layer, with private/direct discovery by
 default for sibling agents, explicit trust registry, untrusted-input handling,
-auth policy and readiness checks.
+auth policy and readiness checks. What the factory does for two agents of the
+same instance is in "Delegation between agents of one instance" below.
 
 ### Shared metric dictionaries
 
@@ -990,6 +1004,23 @@ change an accepted budget. Actual execution uncertainty, identity changes and
 protected evidence failures keep their existing recovery boundaries. Tune
 economic defaults later from recorded successful outcomes, token usage,
 active time and correction histories.
+
+
+## Delegation between agents of one instance
+
+The public factory accepts a `communication` object in the creation brief.
+An agent that delegates selects `mode: client` or `mode: both` and lists the
+capabilities it consumes. The Contract and Outcome retain their separate
+approval steps. The managed API scaffold adds the peer client and a
+protected product Trial that exercises successful delegation and the
+unavailable-peer fallback with a local responder.
+
+The operator reviews the provider enrollment, grants the caller the required
+capability and enables delegation for the instance. Open a verified caller's
+**Try this agent** form to submit an input. Pritha supplies a short-lived
+task context for that request and tracks the task through completion.
+The workflow includes the grant, status, revocation and removal commands.
+[Agent communication workflow](agent-a2a-communication-selection.md)
 
 ## Completion criteria
 

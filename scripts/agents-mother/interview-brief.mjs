@@ -3,6 +3,7 @@ import { slug } from "../lib/slug.mjs";
 import { parseBoundedJson } from '../lib/bounded-json.mjs';
 import { redactSensitiveText } from '../lib/redaction.mjs';
 import { familySelection } from '../family-memory/policy.mjs';
+import { activeCommunication, briefCommunication, communicationBriefIssues } from './communication.mjs';
 
 export const INTERVIEW_BRIEF_SCHEMA_VERSION = 1;
 export const INTERVIEW_PRESETS = new Set(["generic", "local-feed", "llm-app"]);
@@ -51,6 +52,8 @@ export function normalizeInterviewBrief(value = {}) {
     workflows: items(value.workflows), sources: items(value.sources), constraints: items(value.constraints), nonGoals: items(value.nonGoals),
     permissions: { network: items(value.permissions?.network), filesystem: items(value.permissions?.filesystem), authorization: clean(value.permissions?.authorization) },
     technical, design,
+    // Present only when the brief has it, so a brief without communication keeps its bytes.
+    ...(value.communication !== undefined ? { communication: briefCommunication(value.communication) } : {}),
   };
 }
 
@@ -70,6 +73,7 @@ export function validateInterviewBrief(value, { requireComplete = false } = {}) 
       if (!present) issues.push(`Interview brief requires ${key}`);
     }
   }
+  if (brief.communication !== undefined) issues.push(...communicationBriefIssues(brief.communication));
   if (JSON.stringify(brief).length > 128_000) issues.push("Interview brief exceeds 128000 characters");
   return issues;
 }
@@ -182,5 +186,10 @@ export function interviewBriefOptions(value) {
   };
   // A brief cannot inject Markdown fields, approval events or credentials into
   // an authored contract. Its multiline lists become bounded single-line data.
-  return Object.fromEntries(Object.entries(map).filter(([, value]) => Boolean(value)).map(([key,value])=>[key,redactSensitiveText(value).replace(/\s+/gu,' ').trim()]));
+  const options = Object.fromEntries(Object.entries(map).filter(([, value]) => Boolean(value)).map(([key,value])=>[key,redactSensitiveText(value).replace(/\s+/gu,' ').trim()]));
+  // The one option that is not text: the canonical object, which holds only
+  // listed words and capability references. `disabled` selects nothing, so it
+  // leaves the options, and with them the Contract, as they are without it.
+  const communication = activeCommunication(brief.communication);
+  return communication ? { ...options, communication } : options;
 }

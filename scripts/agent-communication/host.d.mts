@@ -1,0 +1,12 @@
+export type CommunicationHostOptions={root?:string;stateRoot?:string;agentParent?:string};
+export const PEER_ROUTE:'/api/agent-communication';
+export const A2A_ROUTE:'/api/a2a';
+export const INTERACTION_CONTEXT_TTL_MS:number;
+export function callerEligibility(agentId:string|null|undefined,options?:CommunicationHostOptions):{eligible:boolean;reason:string|null};
+export function peerStartEnvironment(input:{agentId:string|null|undefined;port:number},options?:CommunicationHostOptions):Record<string,string>;
+export function revokePeerAccess(agentId:string|null|undefined,options?:CommunicationHostOptions):boolean;
+export function interactionTaskContext(agentId:string|null|undefined,options?:CommunicationHostOptions):string|null;
+export function trackInteraction(agentId:string|null|undefined,options?:CommunicationHostOptions):()=>void;
+export function servePeerHttpRequest(request:Request,options?:CommunicationHostOptions):Promise<Response>;
+export function serveA2aHttpRequest(request:Request,options?:CommunicationHostOptions&{agent?:string}):Promise<Response>;
+export function closeCommunicationHost(options?:CommunicationHostOptions):Promise<void>;
