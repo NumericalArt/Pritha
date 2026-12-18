@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format follows Keep a Changelog, and this project uses semantic versioning for public releases.
 
+## 0.4.0 — Agent delegation and Task Chat recovery
+
+- Give one local agent permission to delegate a specific task to another. The operator reviews the capability, grants access and enables delegation for the instance. A caller reports when its specialist is unavailable.
+- Use **Check history** after an interrupted Task Chat send to see whether Pritha recorded that message. The check is read-only and matches the original message ID.
+- See what **Queue** and **Steer now** will do in a new Task Chat. The hint follows the selected provider and model.
+- Set an agent's HTTP port in a Local factory chat. Pritha remembers the latest explicit selection when you resume and reports a conflict before creating the Contract.
+
 ## 0.3.0 — Desktop updates, chat setup and agent dictionaries
 
 - See new stable GitHub releases inside Control Center and read the changes before downloading. Desktop offers the matching installer and the source edition offers the tagged ZIP.

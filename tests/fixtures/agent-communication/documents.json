@@ -1,0 +1,367 @@
+{
+  "_comment": "Valid example of every communication document. Hashes are golden values: a change means canonical JSON or a contract changed. Regenerate only with a reviewed contract version change.",
+  "descriptor": {
+    "schema": "pritha-capability-descriptor-v1",
+    "portable": {
+      "agent_id": "fixture-bullet-summarizer",
+      "capability_id": "text.summarize-bullets",
+      "capability_version": "1.0.0",
+      "summary": "Summarizes plain text into a fixed number of short bullet points.",
+      "operations": [
+        "invoke"
+      ],
+      "unsupported": [
+        "file input",
+        "translation"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000
+          },
+          "bullets": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          }
+        },
+        "required": [
+          "text",
+          "bullets"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "bullets": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 400
+            },
+            "minItems": 1,
+            "maxItems": 5
+          }
+        },
+        "required": [
+          "bullets"
+        ],
+        "additionalProperties": false
+      },
+      "media_types": {
+        "input": [
+          "application/json"
+        ],
+        "output": [
+          "application/json"
+        ]
+      },
+      "example": {
+        "input": {
+          "text": "Alpha beta. Gamma delta. Epsilon zeta.",
+          "bullets": 2
+        },
+        "output": {
+          "bullets": [
+            "Alpha beta.",
+            "Gamma delta."
+          ]
+        }
+      },
+      "side_effect_class": "none",
+      "data_categories": [
+        "user-supplied-text"
+      ],
+      "limits": {
+        "max_input_bytes": 16384,
+        "max_output_bytes": 65536,
+        "max_deadline_ms": 60000,
+        "max_concurrency": 1
+      },
+      "retry_policy": "no-automatic-retry",
+      "verification": {
+        "caller_checks": [
+          "output_schema"
+        ],
+        "evidence_format": "pritha-product-demo-v2"
+      },
+      "protocols": [
+        "pritha-native-v1"
+      ]
+    },
+    "evidence": {
+      "contract_revision": "sha256:dc160f979d502ed73a2728601b7756019e4ef2c3ec09b86b4c3f37131ab0b136",
+      "implementation_revision": "0123456789abcdef0123456789abcdef01234567",
+      "evidence_revision": "sha256:d67534bacbf7460683b9cdb4596fab13c2f71fb3f222d15b619253567dd41e2a",
+      "verified_at": "2026-11-15T09:00:00.000Z",
+      "status": "verified"
+    },
+    "availability": {
+      "state": "running",
+      "observed_at": "2026-11-15T09:05:00.000Z",
+      "valid_for_ms": 30000
+    },
+    "binding_ref": "binding:fixture0specialist01",
+    "descriptor_revision": "sha256:455c7e1067e3f2d8bd1f05e67dfd367e06cc5615cec8367d287a4f6cee88f8aa"
+  },
+  "grant": {
+    "schema": "pritha-peer-grant-v1",
+    "grant_id": "grant_fixture000000000001",
+    "caller_agent_id": "fixture-briefing-caller",
+    "provider_agent_id": "fixture-bullet-summarizer",
+    "capability_id": "text.summarize-bullets",
+    "version_major": 1,
+    "pinned_descriptor_revision": "sha256:455c7e1067e3f2d8bd1f05e67dfd367e06cc5615cec8367d287a4f6cee88f8aa",
+    "data_categories": [
+      "user-supplied-text"
+    ],
+    "quota": {
+      "max_calls": 10,
+      "window_ms": 600000
+    },
+    "deadline_ms": 60000,
+    "root_budget": {
+      "max_subtasks": 3,
+      "max_reserved_tokens": 20000
+    },
+    "issued_by": "user",
+    "issued_at": "2026-11-15T09:00:00.000Z",
+    "expires_at": "2026-12-15T09:00:00.000Z",
+    "revoked_at": null
+  },
+  "taskContext": {
+    "schema": "pritha-peer-task-context-v1",
+    "context_id": "ctx_fixture00000000000001",
+    "root_ref": "root_fixture0000000000001",
+    "caller_agent_id": "fixture-briefing-caller",
+    "depth": 0,
+    "issued_at": "2026-11-15T09:10:00.000Z",
+    "expires_at": "2026-11-15T09:14:00.000Z",
+    "root_budget": {
+      "max_subtasks": 3,
+      "max_reserved_tokens": 20000
+    },
+    "token_sha256": "2082a9d9bba75fecc35046b974d048fb2948ccb077ae34784db062c9899cceb4"
+  },
+  "delegationRequest": {
+    "schema": "pritha-peer-delegation-request-v1",
+    "capability_ref": {
+      "capability_id": "text.summarize-bullets",
+      "version_major": 1
+    },
+    "goal": "Summarize the supplied notes into two bullets for a briefing.",
+    "inputs": [
+      {
+        "media_type": "application/json",
+        "data_category": "user-supplied-text",
+        "data": {
+          "text": "Alpha beta. Gamma delta. Epsilon zeta.",
+          "bullets": 2
+        }
+      }
+    ],
+    "constraints": [
+      "Keep the original wording."
+    ],
+    "non_goals": [
+      "Do not translate."
+    ],
+    "deadline_ms": 30000,
+    "idempotency_key": "fixture-key-0001"
+  },
+  "envelope": {
+    "schema": "pritha-task-envelope-v1",
+    "root_ref": "root_fixture0000000000001",
+    "parent_ref": null,
+    "delegation_ref": "del_fixture000000000000001",
+    "caller_agent_id": "fixture-briefing-caller",
+    "receiver_agent_id": "fixture-bullet-summarizer",
+    "capability_id": "text.summarize-bullets",
+    "capability_version": "1.0.0",
+    "descriptor_revision": "sha256:455c7e1067e3f2d8bd1f05e67dfd367e06cc5615cec8367d287a4f6cee88f8aa",
+    "goal": "Summarize the supplied notes into two bullets for a briefing.",
+    "input_refs": [
+      {
+        "sha256": "542a49195631326f3c6d302a36bbf512fe25eb0736f4cf68d38afec1ed97f727",
+        "media_type": "application/json",
+        "data_category": "user-supplied-text",
+        "bytes": 61
+      }
+    ],
+    "expected_output": "descriptor",
+    "constraints": [
+      "Keep the original wording."
+    ],
+    "non_goals": [
+      "Do not translate."
+    ],
+    "deadline_ms": 30000,
+    "deadline_at": "2026-11-15T09:10:31.000Z",
+    "idempotency_key": "fixture-key-0001",
+    "payload_hash": "5c314bd029eb88c4a073d37398e32bd187b366fadc59959a0eb233a13efe34f7",
+    "grant_ref": "grant_fixture000000000001",
+    "budget_reservation_ref": "385558ff185f0d6a47e24bff27218f7b6dea7e364b28c0d1dfcfff7d9655565c",
+    "trace_ref": "trace_fixture00000000000001",
+    "depth": 1,
+    "created_at": "2026-11-15T09:10:01.000Z"
+  },
+  "receipt": {
+    "schema": "pritha-peer-receipt-v1",
+    "task_ref": "5f50f9f917684f6a527a86d12d7cc02413a263111a37a5f6ca9dd70c7a3b4760",
+    "state": "admitted",
+    "descriptor_revision": "sha256:455c7e1067e3f2d8bd1f05e67dfd367e06cc5615cec8367d287a4f6cee88f8aa",
+    "deadline_at": "2026-11-15T09:10:31.000Z",
+    "budget_reserved": {
+      "subtasks": 1,
+      "tokens": 6000
+    },
+    "created": true
+  },
+  "result": {
+    "schema": "pritha-peer-result-v1",
+    "task_ref": "5f50f9f917684f6a527a86d12d7cc02413a263111a37a5f6ca9dd70c7a3b4760",
+    "state": "completed",
+    "cancel_requested": false,
+    "result": {
+      "bullets": [
+        "Alpha beta.",
+        "Gamma delta."
+      ]
+    },
+    "provenance": {
+      "provider_agent_id": "fixture-bullet-summarizer",
+      "implementation_revision": "0123456789abcdef0123456789abcdef01234567",
+      "evidence_revision": "sha256:d67534bacbf7460683b9cdb4596fab13c2f71fb3f222d15b619253567dd41e2a",
+      "descriptor_revision": "sha256:455c7e1067e3f2d8bd1f05e67dfd367e06cc5615cec8367d287a4f6cee88f8aa"
+    },
+    "validation": {
+      "output_schema": "passed"
+    },
+    "incomplete": false,
+    "usage": {
+      "specialist_tokens": 412,
+      "usage_known": true,
+      "reserved_charged": 6000
+    },
+    "timing": {
+      "admitted_at": "2026-11-15T09:10:01.000Z",
+      "dispatched_at": "2026-11-15T09:10:01.050Z",
+      "finished_at": "2026-11-15T09:10:03.200Z"
+    }
+  },
+  "error": {
+    "schema": "pritha-peer-error-v1",
+    "code": "peer_unavailable",
+    "retryable": true,
+    "reason": "not_running"
+  },
+  "enrollment": {
+    "schema": "pritha-capability-enrollment-v1",
+    "agent_id": "fixture-bullet-summarizer",
+    "instance_key": "pritha-0123456789abcdef01234567",
+    "portable": {
+      "agent_id": "fixture-bullet-summarizer",
+      "capability_id": "text.summarize-bullets",
+      "capability_version": "1.0.0",
+      "summary": "Summarizes plain text into a fixed number of short bullet points.",
+      "operations": [
+        "invoke"
+      ],
+      "unsupported": [
+        "file input",
+        "translation"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000
+          },
+          "bullets": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          }
+        },
+        "required": [
+          "text",
+          "bullets"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "bullets": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 400
+            },
+            "minItems": 1,
+            "maxItems": 5
+          }
+        },
+        "required": [
+          "bullets"
+        ],
+        "additionalProperties": false
+      },
+      "media_types": {
+        "input": [
+          "application/json"
+        ],
+        "output": [
+          "application/json"
+        ]
+      },
+      "example": {
+        "input": {
+          "text": "Alpha beta. Gamma delta. Epsilon zeta.",
+          "bullets": 2
+        },
+        "output": {
+          "bullets": [
+            "Alpha beta.",
+            "Gamma delta."
+          ]
+        }
+      },
+      "side_effect_class": "none",
+      "data_categories": [
+        "user-supplied-text"
+      ],
+      "limits": {
+        "max_input_bytes": 16384,
+        "max_output_bytes": 65536,
+        "max_deadline_ms": 60000,
+        "max_concurrency": 1
+      },
+      "retry_policy": "no-automatic-retry",
+      "verification": {
+        "caller_checks": [
+          "output_schema"
+        ],
+        "evidence_format": "pritha-product-demo-v2"
+      },
+      "protocols": [
+        "pritha-native-v1"
+      ]
+    },
+    "binding": {
+      "route": "/summarize"
+    },
+    "contract_revision": "sha256:dc160f979d502ed73a2728601b7756019e4ef2c3ec09b86b4c3f37131ab0b136",
+    "evidence_revision": "sha256:d67534bacbf7460683b9cdb4596fab13c2f71fb3f222d15b619253567dd41e2a",
+    "reviewed_by": "user",
+    "enrolled_at": "2026-11-15T09:00:00.000Z"
+  }
+}

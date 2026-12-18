@@ -5,6 +5,7 @@ import { NeuralDeepChatHistoryStore,ChatHistoryError } from '../neuraldeep/chat-
 import { privateStateFile } from './private-state-path.mjs';
 import { isProviderConnectorId } from './provider-profile.mjs';
 import {normalizeChatSubject} from './chat-subject.mjs';
+import {slug as childSlug} from './slug.mjs';
 
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const now=()=>new Date().toISOString();
@@ -12,6 +13,35 @@ const model=/^[A-Za-z0-9][A-Za-z0-9._:/+\-]{0,199}$/;
 const client=/^[A-Za-z0-9_-]{8,128}$/;
 const immutable=['chatId','connectorId','providerId','modelId','effortId','timeoutMs','workspacePath','workspace','capabilitySnapshot','executionConfig','stateIdentityHash','clientThreadId','createHash','subject','voiceTopicId','voiceTopicGeneration','origin','group'];
 const fail=(code,message='The saved task identity does not match this request.')=>new ChatHistoryError(code,message);
+
+// Only an operator's port declaration or a structured brief for this child is binding.
+// Port numbers in URLs, tool errors, examples for other agents and attachments are not.
+function declaredFactoryPort(text,slug){
+  const ports=new Set();
+  function add(port){
+    if(!['number','string'].includes(typeof port) || !/^\d{1,5}$/.test(String(port)) || Number(port)<1 || Number(port)>65535)
+      throw fail('factory_requested_port_invalid');
+    ports.add(String(Number(port)));
+  }
+  function readBrief(source){
+    if(!source.trimStart().startsWith('{'))return;
+    let value;try{value=JSON.parse(source);}catch{return;}
+    const brief=value?.brief ?? value;
+    const identity=brief?.identity;
+    const subject=identity?.slug || (typeof identity?.name==='string' && identity.name.trim()?childSlug(identity.name):null);
+    if(subject===slug && Object.hasOwn(brief.technical || {},'port'))add(brief.technical.port);
+  }
+  readBrief(text);
+  for(const block of text.matchAll(/^```json[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/gim))readBrief(block[1]);
+  for(const line of text.split('\n')){
+    const declaration=/^\s*(?:HTTP port|HTTP-порт|technical\.port)\s*[:=]\s*(\S+)\s*$/i.exec(line)
+      || /^\s*(?:use (?:HTTP )?port|listen on (?:HTTP )?port|используй(?:те)? (?:HTTP-)?порт)\s+([0-9]+)[.!]?\s*$/iu.exec(line);
+    if(declaration)add(declaration[1]);
+    else readBrief(line);
+  }
+  if(ports.size>1)throw fail('factory_requested_port_invalid');
+  return ports.values().next().value ?? null;
+}
 
 /** Provider-owned transcripts share the reviewed bounded history engine, never native Codex history. */
 export class ProviderChatRegistry {
@@ -25,6 +55,15 @@ export class ProviderChatRegistry {
     this.history.db.exec('CREATE TABLE IF NOT EXISTS provider_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,chat TEXT NOT NULL,record TEXT NOT NULL); CREATE INDEX IF NOT EXISTS provider_events_chat ON provider_events(chat,sequence);');
   }
   close(){this.history.close();}
+  requestedFactoryPort(binding,turnId){
+    if(binding.connectorId!=='local' || binding.origin!=='chat' || !binding.workspace.factorySlug)return null;
+    const rows=this.history.statement('SELECT id FROM turns WHERE chat=? AND sequence<=(SELECT sequence FROM turns WHERE chat=? AND id=?) ORDER BY sequence DESC');
+    for(const row of rows.iterate(binding.chatId,binding.chatId,turnId)){
+      const port=declaredFactoryPort(this.history.originalUserText(binding.chatId,row.id),binding.workspace.factorySlug);
+      if(port!==null)return port;
+    }
+    return null;
+  }
   hasAttachments(chatId){this.require(chatId);return Boolean(this.history.statement('SELECT 1 FROM attachment_refs WHERE chat=? LIMIT 1').get(chatId));}
   attachmentReference(chatId,id){
     this.require(chatId);

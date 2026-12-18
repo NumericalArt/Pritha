@@ -27,6 +27,7 @@ import { apiProcessFiles, apiProcessManifest } from "./api-process.mjs";
 import { hybridProcessFiles, hybridProcessManifest } from "./hybrid-process.mjs";
 import { toolServerFiles, toolServerManifest } from "./tool-server.mjs";
 import {withChildProvider} from './provider.mjs';
+import {withPeerClient} from './peer-client.mjs';
 
 const ROOT = resolvePrithaRoot();
 const AGENT_MEMORY_ROOT = resolvePrithaAgentMemoryRoot({ root: ROOT });
@@ -1213,7 +1214,11 @@ LOG_LEVEL=info
   });
   files.push({ path: "logs/.gitkeep", content: "" });
   const capability = scaffoldCapability(data);
-  const finish=list=>withChildTests(withFamilyMemory(withChildProvider(list,data),data),capability);
+  const finish = list => {
+    const filesWithProvider = withChildProvider(list, data);
+    const filesWithMemory = withFamilyMemory(filesWithProvider, data);
+    return withChildTests(withPeerClient(filesWithMemory, data, capability), capability);
+  };
   if (capability.adapter === "headless-cli-v1") return finish(headlessCliFiles(files, data, capability, selected));
   if (capability.adapter === "api-process-v1") return finish(apiProcessFiles(files, data, capability, selected));
   if (capability.adapter === "hybrid-editor-process-v1") return finish(hybridProcessFiles(files, data, capability));

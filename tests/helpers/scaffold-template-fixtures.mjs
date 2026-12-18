@@ -16,5 +16,8 @@ export function scaffoldTemplateCases() {
     ["launchd", { ...base, serviceMode: "launchd", autostart: "launchd-on-approval", startCommand: "node server.mjs", stopCommand: "node stop.mjs", proactiveMode: "scheduled", schedule: "manual review", primaryInterface: "web" }],
     ["repository", { ...base, repositoryAdoptionMode: "selected-module", selectedGitHubRepositories: "https://github.com/example/fixture", selectedRepositoryModule: "module", repositoryPin: "a".repeat(40) }],
     ["escaping", { ...base, agentName: 'Fixture "quote" <xml> $value', mission: "Quotes ` and ${literal} and {{pritha:agentName}}\nnext line", logPath: "logs/", healthcheckCommand: "node scripts/smoke-test.mjs" }],
+    // The "api" case with a declaration that lets the agent delegate: the peer client files are added.
+    ["api-peer-client", { ...base, runtimeFamily: "api", primaryInterface: "web", serviceMode: "process",
+      communication: { mode: "client", consumes: ["text.summarize-bullets@1"], fallback: "report-unavailable", data_scope: "explicit-task-inputs" } }],
   ];
 }

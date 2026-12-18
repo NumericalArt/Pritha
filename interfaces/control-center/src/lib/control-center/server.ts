@@ -57,6 +57,9 @@ import { getPrithaRealtimeStatus } from "../realtime/pritha-runtime";
 import { runAsyncProbe, createProbeCache, sharedProbeCache } from "../../../../../scripts/lib/async-probe.mjs";
 import { credentialFilePath, normalizeCredentialTarget, readCredentialFile, updateCredentialFile } from "../../../../../scripts/lib/credential-store.mjs";
 import {childCredentialConfiguration, type ChildCredentialConfiguration} from '../../../../../scripts/lib/child-provider-configuration.mjs';
+import {interactionTaskContext,peerStartEnvironment,revokePeerAccess,serveA2aHttpRequest,servePeerHttpRequest,trackInteraction} from '../../../../../scripts/agent-communication/host.mjs';
+import {withAgentCommunication} from '../../../../../scripts/agent-communication/agent-view.mjs';
+import {childInteractionDefinition,requestChildProduct} from '../../../../../scripts/lib/child-interaction.mjs';
 import { projectAgentCardIdentity } from "../../../../../scripts/agents-mother/card-projection.mjs";
 import { resolveToolServerManifest, toolServerLaunchEnvironment, toolServerRuntimeBinding } from "../../../../../scripts/agents-mother/tool-server-runtime.mjs";
 import { deliveryStateView } from "./delivery-state";
@@ -706,6 +709,49 @@ function findProfile(_root: string, agent: RegistryRecord) {
 
 function findContract(_root: string, agent: RegistryRecord) {
   return agent.artifacts.find((artifact) => artifact.type === "agent-contract")?.path || null;
+}
+
+async function childInteractionContext(agentId:string){
+  const {status,agent}=await getControlCenterAgent(agentId);if(!agent)return null;
+  const record=findCatalogAgent(readAgentCatalog({root:status.root,fresh:true}),agent.id);
+  if(record?.identityStatus==='conflict')return null;
+  // While a revision is being built, two Outcomes are approved. The form belongs to the one whose
+  // protected verifier is the file in the project, i.e. the applied version, never to the pending one.
+  const outcomes=record?.artifacts.filter(a=>a.type==='agent-outcome-spec' && a.fm.status==='approved') || [];
+  if(!record?.projectPath || !outcomes.length)return null;
+  let definition:ReturnType<typeof childInteractionDefinition>=null;
+  for(const [index,outcome] of outcomes.entries()){
+    try{definition=childInteractionDefinition(record.projectPath,readCatalogArtifact(record,outcome.path,{root:status.root}));}
+    catch(error){if((error as {code?:string})?.code!=='agent_verification_changed' || index===outcomes.length-1)throw error;continue;}
+    if(definition)break;
+  }
+  if(!definition)return null;
+  return {agent,definition,projectPath:record.projectPath,root:status.root,authoredId:record.agentId};
+}
+export async function getAgentInteraction(agentId:string){
+  const context=await childInteractionContext(agentId);if(!context)return null;
+  return {examples:context.definition.examples,running:context.agent.ui.activity==='active',verified:context.agent.resultReadiness?.verification.status==='verified'};
+}
+export async function runAgentInteraction(agentId:string,input:unknown,signal?:AbortSignal){
+  const context=await childInteractionContext(agentId);
+  if(!context || context.agent.resultReadiness?.verification.status!=='verified')throw Object.assign(Error(),{code:'agent_verification_required'});
+  if(context.agent.ui.activity!=='active' || !context.agent.operations.localUrl)throw Object.assign(Error(),{code:'agent_runtime_unavailable'});
+  // An agent that may delegate (host switch on, Contract role client or both, an active grant from the user)
+  // gets a host-minted task context with this request. For every other agent the request is exactly as before.
+  const taskContext=interactionTaskContext(context.authoredId,{root:context.root});
+  const ended=trackInteraction(context.authoredId,{root:context.root});
+  try{return await requestChildProduct({projectPath:context.projectPath,upstream:context.agent.operations.localUrl,definition:context.definition,input,signal,...(taskContext?{taskContext}:{})});}
+  finally{ended();}
+}
+
+/** Child-facing route of agent communication: a caller agent's process reaches the host communicator here. */
+export async function runPeerRequest(request:Request){
+  return servePeerHttpRequest(request,{root:resolvePrithaRoot()});
+}
+
+/** A2A 1.0 binding of the same communicator for one provider agent: its private Agent Card and its JSON-RPC endpoint. */
+export async function runA2aRequest(request:Request,agent:string){
+  return serveA2aHttpRequest(request,{root:resolvePrithaRoot(),agent});
 }
 
 function findOutcomeSpec(_root: string, agent: RegistryRecord) {
@@ -1625,8 +1671,10 @@ function hasShellMetacharacter(value: string) {
   return /[;&|<>`$\\\n\r]/.test(value);
 }
 
-function safeExecutionText(value: unknown, maxChars = 1_500) {
-  const text = String(value || "")
+function safeExecutionText(value: unknown, maxChars = 1_500, secrets: string[] = []) {
+  let raw=String(value || "");
+  for(const secret of secrets.filter(Boolean))raw=raw.replaceAll(secret,'[redacted]');
+  const text = raw
     .replace(/(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}/g, "[redacted-key]")
     .replace(/([A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD)[A-Z0-9_]*=)[^\s]+/gi, "$1[redacted]")
     .replace(/\s+/g, " ")
@@ -2410,10 +2458,15 @@ async function readControlCenterStatus(options: { freshIdentity?: boolean } = {}
   const registry = parseRegistry(root, options.freshIdentity);
   const records = liveRegistryRecords(root, registry.records);
   const accessPromise = accessLinks(options.freshIdentity);
-  const [access, selfTest, launchdWarnings, allAgents] = await Promise.all([
+  const [access, selfTest, launchdWarnings, builtAgents] = await Promise.all([
     accessPromise, selfTestStatus(root), launchdRootWarnings(root),
     accessPromise.then(access => Promise.all(records.map(record => buildAgent(root, record, access)))),
   ]);
+  // Communication between agents is read once for the instance, after the cards: each card's
+  // result readiness is the evidence its capability is judged by, so nothing is verified twice.
+  const communicationScope = { root, stateRoot: resolvePrithaStateRoot(root), agentParent: resolvePrithaAgentParent(root) };
+  const communication = await withAgentCommunication(builtAgents, { ...communicationScope, readiness: agent => readAgentResultReadinessAsync(agent.agentId, { ...communicationScope, codeRoot: root }) });
+  const allAgents: ControlCenterAgent[] = communication.cards;
   const childAgents = allAgents.filter((agent) => agent.name !== "Techscope" && agent.name !== "Pritha");
   const voiceRuntime = await getPrithaRealtimeStatus();
   const caps = capabilities(root, records.length > 0, childAgents, voiceRuntime);
@@ -2422,6 +2475,7 @@ async function readControlCenterStatus(options: { freshIdentity?: boolean } = {}
     ...childAgents.flatMap((agent) => (agent.ui.issueText ? [`${agent.name}: ${agent.ui.issueText}`] : [])),
     ...(selfTest.warnings || []).map((warning) => `Self-test: ${warning.message}`),
     ...launchdWarnings,
+    ...(communication.issue ? ["Agent communication: grants and enrollments could not be read; the agent cards show none."] : []),
   ];
 
   return {
@@ -3138,10 +3192,20 @@ async function executeStructuredAgentCommand(params: {
   env: Record<string, string>;
   timeoutMs: number;
   restrictedEnvironment?: boolean;
+  peerEnvironment?: Record<string, string>;
 }) {
   const argv = params.command.argv || [];
+  const output = (value: unknown) => safeExecutionText(value, 1500, [
+    params.env.PRITHA_FAMILY_MEMORY_TOKEN,
+    params.peerEnvironment?.PRITHA_PEER_TOKEN || "",
+  ]);
+  // Only a scoped Start can pass a host-issued dictionary connection.
   const inheritHost = !params.restrictedEnvironment && params.manifest?.agent_kind !== "tool-server";
   const environment = { ...(inheritHost ? process.env : {}), ...params.env };
+  // Only the host can supply a peer connection, even when a command inherits its environment.
+  delete environment.PRITHA_PEER_URL;
+  delete environment.PRITHA_PEER_TOKEN;
+  Object.assign(environment, params.peerEnvironment);
   if (!params.restrictedEnvironment) {
     delete environment.PRITHA_FAMILY_MEMORY_URL;
     delete environment.PRITHA_FAMILY_MEMORY_TOKEN;
@@ -3170,7 +3234,7 @@ async function executeStructuredAgentCommand(params: {
         signal: null,
         pid: child.pid,
         stdout: "",
-        stderr: safeExecutionText(spawnError.message),
+        stderr: output(spawnError.message),
         readiness: {
           status: "failed" as const,
           detail: "Process failed to spawn.",
@@ -3204,7 +3268,7 @@ async function executeStructuredAgentCommand(params: {
     shell: false,
   });
   const exitOk = result.status !== null && successExitCodes.includes(result.status);
-  const stderr = safeExecutionText(result.stderr || result.error?.message || "");
+  const stderr = output(result.stderr || result.error?.message || "");
   const readiness =
     params.action === "start"
       ? await waitForRuntimeReadiness({ manifest: params.manifest, command: params.command, cwd: params.cwd, timeoutMs: Math.min(params.timeoutMs, 8_000) })
@@ -3226,7 +3290,7 @@ async function executeStructuredAgentCommand(params: {
     status: status as "running" | "stopped" | "failed" | "degraded",
     exitCode: result.status,
     signal: result.signal,
-    stdout: safeExecutionText(result.stdout),
+    stdout: output(result.stdout),
     stderr,
     readiness,
   };
@@ -3301,27 +3365,39 @@ export async function runAgentRuntimeAction(
   const context = { root: status.root, stateRoot: resolvePrithaStateRoot(status.root) };
   const familyId = agent.identity?.agentId;
   const usesDictionary = Boolean(familyId && ((action === "stop" && hasFamilyGrant(context, familyId)) || approvedFamilyContract(context, familyId)));
+  const authoredId = familyId || findCatalogAgent(readAgentCatalog({root:status.root}), agent.id)?.agentId || null;
+  let peerEnvironment: Record<string, string> = {};
   let connection: Record<string, string> = {};
   let execution: Awaited<ReturnType<typeof executeStructuredAgentCommand>>;
   try {
+    if (action === "stop") revokePeerAccess(authoredId, context);
+    else {
+      try { peerEnvironment = peerStartEnvironment({agentId:authoredId, port:APP_PORT}, context); }
+      catch { revokePeerAccess(authoredId, context); }
+    }
+    const scopedPeer=Boolean(peerEnvironment.PRITHA_PEER_TOKEN);
     let environment = validation.env;
     if (usesDictionary && familyId) {
       if (action === "stop") revokeFamilyConnection(context, familyId);
       else connection = issueFamilyConnection(context, familyId, folder.absolutePath, APP_PORT);
+    }
+    if (usesDictionary || scopedPeer) {
       const base = manifest?.agent_kind === "tool-server" ? validation.env : {
         ...Object.fromEntries(["PATH", "HOME", "LANG", "TMPDIR", "SystemRoot", "USERPROFILE", "TEMP"].filter(key => process.env[key]).map(key => [key, process.env[key]!])),
-        ...Object.fromEntries(Object.entries(validation.env).filter(([key]) => key.endsWith("_PORT"))),
+        ...(usesDictionary ? Object.fromEntries(Object.entries(validation.env).filter(([key]) => key.endsWith("_PORT"))) : validation.env),
       };
       environment = { ...base, ...connection };
     }
     execution = await executeStructuredAgentCommand({
       action, manifest, command: validation.command, cwd: validation.cwd,
-      env: environment, timeoutMs: validation.timeoutMs, restrictedEnvironment: usesDictionary,
+      env: environment, timeoutMs: validation.timeoutMs, restrictedEnvironment: usesDictionary || scopedPeer, peerEnvironment,
     });
+    if (execution.status === "failed" && peerEnvironment.PRITHA_PEER_TOKEN) revokePeerAccess(authoredId, context);
     if (execution.status === "failed" && familyId && connection.PRITHA_FAMILY_MEMORY_TOKEN) {
       revokeFamilyConnection(context, familyId, false, connection.PRITHA_FAMILY_MEMORY_TOKEN);
     }
   } catch (error) {
+    if (peerEnvironment.PRITHA_PEER_TOKEN) revokePeerAccess(authoredId, context);
     if (familyId && connection.PRITHA_FAMILY_MEMORY_TOKEN) revokeFamilyConnection(context, familyId, false, connection.PRITHA_FAMILY_MEMORY_TOKEN);
     const code = (error as {code?: string})?.code;
     if ((code === "family_grant_required" || code === "family_connection_limit") && familyId) {

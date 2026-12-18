@@ -14,9 +14,9 @@ const code=ts.transpileModule(declarations.map(n=>n.getText(tree)).join('\n'),{
   compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022},
 }).outputText.replace(/^export /gm,'');
 
-function fixture({family=false,granted=family}={}){
-  let root='/fixture/main',mode='ok',executions=0,reads=0;
-  const running=new Map(),audits=[],familyActions=[];
+function fixture({family=false,granted=family,peer='none'}={}){
+  let root='/fixture/main',mode='ok',executions=0,reads=0,peerIssued=0,peerRevoked=0,lastEnv=null;
+  const running=new Map(),audits=[],commandEnv={FIXTURE_PORT:'3441'},peerCalls=[],familyActions=[];
   // Freeze cache time: the next read must observe the action without waiting
   // for expiry. Only process execution and host diagnostics are fixtures.
   const context={
@@ -35,8 +35,21 @@ function fixture({family=false,granted=family}={}){
     issueFamilyConnection:(_context,id)=>{familyActions.push(['issue',id]);return {PRITHA_FAMILY_MEMORY_TOKEN:'fixture-connection'};},
     revokeFamilyConnection:(_context,id,_remove,token)=>familyActions.push(['revoke',id,token]),
     APP_PORT:3420,
-    validateStructuredOperationsCommand:()=>({ok:true,command:{argv:['fixture']},env:{FIXTURE_PORT:'3441'},warnings:[]}),
-    executeStructuredAgentCommand:async({action,env,restrictedEnvironment})=>{
+    // Agent communication: the catalog names the authored agent; `peer` says whether it may delegate.
+    readAgentCatalog:()=>({agents:[]}),
+    findCatalogAgent:(_catalog,id)=>({agentId:'authored-'+id}),
+    peerStartEnvironment:(input,options)=>{
+      peerCalls.push(['start',input,options]);
+      if(peer==='throws')throw Object.assign(Error('fixture peer failure'),{code:'fixture_peer_failure'});
+      if(peer!=='eligible')return {};
+      peerIssued++;return {PRITHA_PEER_URL:'http://127.0.0.1:3420/api/agent-communication',PRITHA_PEER_TOKEN:'synthetic-peer'};
+    },
+    revokePeerAccess:(agentId,options)=>{peerCalls.push(['revoke',agentId,options]);peerRevoked++;return true;},
+    console:{error:()=>{}},
+    validateStructuredOperationsCommand:()=>({ok:true,command:{argv:['fixture']},env:commandEnv,warnings:[]}),
+    executeStructuredAgentCommand:async({action,env,restrictedEnvironment,peerEnvironment})=>{
+      lastEnv=peerEnvironment?.PRITHA_PEER_TOKEN?{...env,...peerEnvironment}:env;
+      if(peerEnvironment?.PRITHA_PEER_TOKEN)assert.equal(restrictedEnvironment,true);
       if(family){
         assert.equal(restrictedEnvironment,true);
         assert.equal(env.PRITHA_FAMILY_MEMORY_TOKEN, action==='start'?'fixture-connection':undefined);
@@ -51,7 +64,8 @@ function fixture({family=false,granted=family}={}){
     appendManualCheckAudit:(_status,result)=>audits.push(result),
   };
   const api=new Function(...Object.keys(context),code+'\nreturn {getControlCenterStatus,runAgentRuntimeAction};')(...Object.values(context));
-  return {...api,familyActions,setRoot:r=>{root=r;},setMode:m=>{mode=m;},stats:()=>({reads,executions,audits:audits.length})};
+  return {...api,familyActions,setRoot:r=>{root=r;},setMode:m=>{mode=m;},stats:()=>({reads,executions,audits:audits.length}),
+    peer:()=>({issued:peerIssued,revoked:peerRevoked,env:lastEnv,commandEnv,calls:peerCalls})};
 }
 
 test('the first catalog read after Start and Stop observes the completed action',async()=>{
@@ -101,4 +115,61 @@ test('managed dictionary Start binds the authored child and failed Start and Sto
   assert.deepEqual(f.familyActions.slice(2),[['issue','authored-child'],['revoke','authored-child',undefined]]);
   const revoked=fixture({family:true,granted:false});
   assert.equal((await revoked.runAgentRuntimeAction('agent','stop','confirm')).status,'stopped');
+});
+
+test('an agent that may not delegate starts and stops with exactly its previous environment',async()=>{
+  // Not scoped: the command gets the validated environment itself, not a copy with anything added.
+  const plain=fixture();
+  for(const action of ['start','stop']){
+    await plain.runAgentRuntimeAction('agent',action,'confirm');
+    assert.equal(plain.peer().env,plain.peer().commandEnv,action);
+  }
+  assert.deepEqual([plain.peer().issued,plain.peer().revoked],[0,1],'Stop revokes; nothing was issued');
+  assert.deepEqual(plain.peer().calls[0],['start',{agentId:'authored-agent',port:3420},{root:'/fixture/main',stateRoot:'/fixture/main/state'}]);
+});
+
+test('an agent that may delegate gets its peer token at Start; failed Start, thrown execution and Stop revoke it',async()=>{
+  {
+    const f=fixture({peer:'eligible'});
+    assert.equal((await f.runAgentRuntimeAction('agent','start','confirm')).ok,true);
+    const env=f.peer().env;
+    assert.deepEqual([env.PRITHA_PEER_URL,env.PRITHA_PEER_TOKEN,env.FIXTURE_PORT],['http://127.0.0.1:3420/api/agent-communication','synthetic-peer','3441']);
+    assert.deepEqual(f.peer().commandEnv,{FIXTURE_PORT:'3441'},'the validated environment itself is not changed');
+    assert.deepEqual([f.peer().issued,f.peer().revoked],[1,0]);
+    await f.runAgentRuntimeAction('agent','stop','confirm');
+    assert.deepEqual([f.peer().issued,f.peer().revoked],[1,1]);
+    assert.deepEqual(f.peer().calls.at(-1),['revoke','authored-agent',{root:'/fixture/main',stateRoot:'/fixture/main/state'}]);
+  }
+  for(const mode of ['failed','throw']){
+    const f=fixture({peer:'eligible'});f.setMode(mode);
+    if(mode==='throw')await assert.rejects(f.runAgentRuntimeAction('agent','start','confirm'),/fixture execution error/);
+    else assert.equal((await f.runAgentRuntimeAction('agent','start','confirm')).ok,false);
+    assert.deepEqual([f.peer().issued,f.peer().revoked],[1,1],mode);
+  }
+  // A failed or thrown Stop does not revoke twice, and never issues.
+  const stop=fixture({peer:'eligible'});stop.setMode('failed');
+  await stop.runAgentRuntimeAction('agent','stop','confirm');
+  assert.deepEqual([stop.peer().issued,stop.peer().revoked],[0,1]);
+});
+
+test('a peer token that cannot be issued does not block Start',async()=>{
+  const f=fixture({peer:'throws'});
+  assert.equal((await f.runAgentRuntimeAction('agent','start','confirm')).ok,true);
+  assert.equal(f.peer().env,f.peer().commandEnv,'the agent starts with its previous environment');
+  assert.deepEqual([f.peer().issued,f.peer().revoked,f.stats().executions],[0,1,1]);
+});
+
+test('a child with dictionary and peer access receives both at Start and releases both after a failed Start', async () => {
+  const f = fixture({ family: true, peer: 'eligible' });
+  f.setMode('failed');
+  await f.runAgentRuntimeAction('agent', 'start', 'confirm');
+  assert.equal(f.peer().env.PRITHA_FAMILY_MEMORY_TOKEN, 'fixture-connection');
+  assert.equal(f.peer().env.PRITHA_PEER_TOKEN, 'synthetic-peer');
+  assert.deepEqual(f.familyActions, [['issue', 'authored-child'], ['revoke', 'authored-child', 'fixture-connection']]);
+  assert.deepEqual(f.peer().calls.map(([operation]) => operation), ['start', 'revoke']);
+
+  const unavailable = fixture({ family: true, peer: 'throws' });
+  assert.equal((await unavailable.runAgentRuntimeAction('agent', 'start', 'confirm')).ok, true);
+  assert.equal(unavailable.peer().env.PRITHA_FAMILY_MEMORY_TOKEN, 'fixture-connection');
+  assert.equal(unavailable.peer().env.PRITHA_PEER_TOKEN, undefined);
 });

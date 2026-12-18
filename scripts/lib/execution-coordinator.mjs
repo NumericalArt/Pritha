@@ -82,6 +82,83 @@ function validKey(value) {
 
 function decoded(row) { return row ? JSON.parse(row.value) : null; }
 
+const thenable = value => value !== null && (typeof value === "object" || typeof value === "function") && typeof value.then === "function";
+
+/** Runs inside an open transaction; callers own BEGIN/COMMIT. */
+function writeIntent(coordinator, id, patch, expectedRevision) {
+  const current = decoded(coordinator.db.prepare("SELECT value FROM execution_intents WHERE key=?").get(id));
+  if (!current) throw new ExecutionConflict("execution_not_found");
+  if (expectedRevision !== undefined && current.revision !== expectedRevision) throw new ExecutionConflict("execution_revision_conflict");
+  const value = { ...current, ...patch, id, hash: current.hash, kind: current.kind, revision: current.revision + 1, updatedAt: now() };
+  coordinator.db.prepare("UPDATE execution_intents SET state=?,revision=?,value=? WHERE key=?")
+    .run(value.state, value.revision, JSON.stringify(value), id);
+  coordinator.appendEvent({ executionId: id, chatId: value.chatId || null, taskId: value.taskId || null, nativeThreadId: value.nativeThreadId || null, storage: value.storage || value.stateIdentityHash || null, state: value.state, revision: value.revision });
+  return value;
+}
+
+/** Counts intents of one kind, optionally by state, one top-level field and a
+ * creation window (inclusive). Runs inside the caller's transaction. */
+function countIntents(coordinator, { kind, states, field, value, createdSince } = {}) {
+  if (typeof kind !== "string" || !kind) throw new ExecutionConflict("execution_count_invalid");
+  const clauses = ["kind=?"], parameters = [kind];
+  if (states !== undefined) {
+    if (!Array.isArray(states) || !states.length || states.some(state => typeof state !== "string")) throw new ExecutionConflict("execution_count_invalid");
+    clauses.push(`state IN (${states.map(() => "?").join(",")})`); parameters.push(...states);
+  }
+  if (field !== undefined) {
+    // The field name is interpolated into the JSON path, so only plain identifiers pass.
+    if (typeof field !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(field) || !["string", "number"].includes(typeof value)) throw new ExecutionConflict("execution_count_invalid");
+    clauses.push(`json_extract(value, '$.${field}')=?`); parameters.push(value);
+  }
+  if (createdSince !== undefined) {
+    const since = new Date(createdSince);
+    if (typeof createdSince !== "string" || !Number.isFinite(since.getTime())) throw new ExecutionConflict("execution_count_invalid");
+    clauses.push("json_extract(value, '$.createdAt')>=?"); parameters.push(since.toISOString());
+  }
+  return Number(coordinator.db.prepare(`SELECT COUNT(*) AS count FROM execution_intents WHERE ${clauses.join(" AND ")}`).get(...parameters).count);
+}
+
+/** A view of the open transaction for a synchronous callback. It may read
+ * intents and update at most one, always against an expected revision. It
+ * stops working once the callback returns, so an asynchronous continuation can
+ * never write outside the transaction. */
+function transactionScope(coordinator) {
+  let open = true, updated = false;
+  const check = () => { if (!open) throw new ExecutionConflict("execution_scope_closed"); };
+  return {
+    api: Object.freeze({
+      getIntent: key => { check(); return decoded(coordinator.db.prepare("SELECT value FROM execution_intents WHERE key=?").get(validKey(key))); },
+      countIntents: options => { check(); return countIntents(coordinator, options); },
+      updateIntent: (key, patch, expectedRevision) => {
+        check();
+        if (updated) throw new ExecutionConflict("execution_scope_update_limit");
+        if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) throw new ExecutionConflict("execution_revision_required");
+        const value = writeIntent(coordinator, validKey(key), patch, expectedRevision);
+        updated = true;
+        return value;
+      },
+    }),
+    close: () => { open = false; },
+  };
+}
+
+/** Calls `callback(...args, scope)` and refuses an asynchronous result; the
+ * enclosing transaction then rolls back everything the callback wrote. */
+function runInScope(coordinator, callback, args, code) {
+  const scope = transactionScope(coordinator);
+  let result;
+  try { result = callback(...args, scope.api); }
+  finally { scope.close(); }
+  if (thenable(result)) {
+    result.then(undefined, () => {}); // Its writes are refused or rolled back below.
+    throw new ExecutionConflict(code);
+  }
+  return result;
+}
+
+/** The only kinds `deleteIntents` accepts: records of agent communication. */
+const DELETABLE_KINDS = new Set(["peer-task", "peer-root"]);
+
 /** Instance-local coordination, never a generated memory database. No RPC runs inside a transaction. */
 export class ExecutionCoordinator {
   constructor({ stateRoot, directory = path.join(stateRoot, "execution") }) {
@@ -171,8 +248,13 @@ export class ExecutionCoordinator {
     }
   }
 
-  reserveIntent(key, hash, value, { limit, initialState = "reserved" } = {}) {
+  /** `guard(intent, scope)` runs only when a new intent would be created, after
+   * the limit check and inside the same transaction. It can veto by throwing,
+   * or update one other intent (for example a shared budget) with an expected
+   * revision; a veto rolls both back. A replay of the same key never runs it. */
+  reserveIntent(key, hash, value, { limit, initialState = "reserved", guard } = {}) {
     if (!["reserved","queued"].includes(initialState)) throw new ExecutionConflict("execution_initial_state_invalid");
+    if (guard !== undefined && typeof guard !== "function") throw new ExecutionConflict("execution_guard_invalid");
     const id = validKey(key);
     if (typeof hash !== "string" || !hash) throw new ExecutionConflict("execution_hash_invalid");
     return this.transaction(() => {
@@ -188,6 +270,8 @@ export class ExecutionCoordinator {
         if (rows.length >= limit.max || (limit.scopeField && rows.filter(row=>row[limit.scopeField]===value[limit.scopeField]).length >= limit.scopeMax)) throw new ExecutionConflict("execution_queue_full");
       }
       const intent = { ...value, id, hash, state: initialState, revision: 1, createdAt: now(), updatedAt: now() };
+      // The guard sees exactly what will be stored and cannot change it.
+      if (guard) runInScope(this, guard, [JSON.parse(JSON.stringify(intent))], "execution_guard_must_be_synchronous");
       this.db.prepare("INSERT INTO execution_intents VALUES (?,?,?,?,?,?)")
         .run(id, hash, String(value.kind || "operation"), intent.state, intent.revision, JSON.stringify(intent));
       if(initialState!=="reserved") this.appendEvent({executionId:id,chatId:value.chatId || null,taskId:value.taskId || null,state:initialState,revision:1});
@@ -203,26 +287,33 @@ export class ExecutionCoordinator {
 
   updateIntent(key, patch, expectedRevision) {
     const id = validKey(key);
-    return this.transaction(() => {
-      const current = decoded(this.db.prepare("SELECT value FROM execution_intents WHERE key=?").get(id));
-      if (!current) throw new ExecutionConflict("execution_not_found");
-      if (expectedRevision !== undefined && current.revision !== expectedRevision) throw new ExecutionConflict("execution_revision_conflict");
-      const value = { ...current, ...patch, id, hash: current.hash, kind: current.kind, revision: current.revision + 1, updatedAt: now() };
-      this.db.prepare("UPDATE execution_intents SET state=?,revision=?,value=? WHERE key=?")
-        .run(value.state, value.revision, JSON.stringify(value), id);
-      this.appendEvent({ executionId: id, chatId: value.chatId || null, taskId: value.taskId || null, nativeThreadId: value.nativeThreadId || null, storage: value.storage || value.stateIdentityHash || null, state: value.state, revision: value.revision });
-      return value;
-    });
+    return this.transaction(() => writeIntent(this, id, patch, expectedRevision));
   }
 
-  listIntents({ states, kind, chatId, turnId, limit = 200 } = {}) {
+  /** In creation order; `newestFirst` reverses it, so a bounded listing holds
+   * the most recent intents instead of the oldest. */
+  listIntents({ states, kind, chatId, turnId, limit = 200, newestFirst = false } = {}) {
     const clauses = [], parameters = [];
     if (states?.length) { clauses.push(`state IN (${states.map(() => "?").join(",")})`); parameters.push(...states); }
     if (kind) { clauses.push("kind=?"); parameters.push(kind); }
     if (chatId) { clauses.push("json_extract(value, '$.chatId')=?"); parameters.push(chatId); }
     if (turnId) { clauses.push("json_extract(value, '$.turnId')=?"); parameters.push(turnId); }
-    return this.db.prepare(`SELECT value FROM execution_intents${clauses.length ? ` WHERE ${clauses.join(" AND ")}` : ""} ORDER BY rowid LIMIT ?`)
+    return this.db.prepare(`SELECT value FROM execution_intents${clauses.length ? ` WHERE ${clauses.join(" AND ")}` : ""} ORDER BY rowid${newestFirst === true ? " DESC" : ""} LIMIT ?`)
       .all(...parameters, Math.max(1, Math.min(limit, 1000))).map(decoded);
+  }
+
+  /** Retention for communication records, which own no execution once they
+   * are settled: deletes intents of one `peer-*` kind by id, each only while it
+   * is in one of `states`. Chat and provider intents can never be deleted
+   * here. Events stay as the audit trail. Returns the ids deleted. */
+  deleteIntents(kind, ids, { states } = {}) {
+    if (!DELETABLE_KINDS.has(kind)) throw new ExecutionConflict("execution_delete_kind_invalid");
+    if (!Array.isArray(ids) || ids.length > 1000 || ids.some(id => typeof id !== "string" || !/^[a-f0-9]{64}$/.test(id))) throw new ExecutionConflict("execution_id_invalid");
+    if (!Array.isArray(states) || !states.length || states.some(state => typeof state !== "string" || !state)) throw new ExecutionConflict("execution_delete_states_invalid");
+    return this.transaction(() => {
+      const statement = this.db.prepare(`DELETE FROM execution_intents WHERE key=? AND kind=? AND state IN (${states.map(() => "?").join(",")})`);
+      return ids.filter(id => Number(statement.run(id, kind, ...states).changes) > 0);
+    });
   }
 
   appendEvent(value) {
@@ -308,21 +399,28 @@ export class ExecutionCoordinator {
     return this.transaction(() => Number(this.db.prepare("DELETE FROM execution_claims WHERE owner=? AND generation=?").run(owner, generation).changes));
   }
 
-  /** Direct voice HTTP has no subprocess that can outlive its server owner.
-   * Native/provider CLI leases still require their separate process-tree proof.
-   * Record uncertain HTTP outcomes in the same transaction before releasing. */
-  reconcileVoiceHttpRequests(recordOutcome) {
+  /** HTTP work the host sends itself has no subprocess that can outlive its
+   * server owner, so a proven owner-process exit ends it. Native/provider CLI
+   * leases still require their separate process-tree proof, hence the `-http`
+   * suffix. `recordOutcome(detail, scope)` records the uncertain outcome in the
+   * same transaction before the claim is released; if it throws, nothing is
+   * released. */
+  reconcileHttpClaims(executionKind, recordOutcome) {
+    if (typeof executionKind !== "string" || !/^[a-z][a-z0-9-]{0,58}-http$/.test(executionKind)) throw new ExecutionConflict("execution_kind_invalid");
+    if (typeof recordOutcome !== "function") throw new ExecutionConflict("execution_reconcile_invalid");
     return this.transaction(() => {
       const released = new Set();
       for (const row of this.claims()) {
-        if (row.kind !== "turn" || row.detail.executionKind !== "voice-http" || released.has(row.owner) || !metadataOwnerGone(row)) continue;
-        recordOutcome(row.detail);
+        if (row.kind !== "turn" || row.detail.executionKind !== executionKind || released.has(row.owner) || !metadataOwnerGone(row)) continue;
+        runInScope(this, recordOutcome, [row.detail], "execution_reconcile_must_be_synchronous");
         this.db.prepare("DELETE FROM execution_claims WHERE owner=? AND generation=?").run(row.owner, row.generation);
         released.add(row.owner);
       }
       return released.size;
     });
   }
+
+  reconcileVoiceHttpRequests(recordOutcome) { return this.reconcileHttpClaims("voice-http", recordOutcome); }
 
   /** Add resources to an already verified logical owner without releasing earlier claims. */
   extend(owner, generation, resources, { mode = "write" } = {}) {

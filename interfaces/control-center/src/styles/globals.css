@@ -787,8 +787,17 @@ a {
 
 .agent-status-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 22px;
 }
+
+.agent-interaction form { margin-top: 16px; }
+.agent-interaction label { display: block; margin-bottom: 12px; color: var(--text-secondary); }
+.agent-interaction textarea { display: block; box-sizing: border-box; width: 100%; min-width: 0; margin-top: 6px; padding: 12px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--surface-panel-flat); color: var(--text-primary); font: inherit; resize: vertical; }
+.agent-interaction pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-interaction button:disabled { opacity: .6; cursor: default; }
+.agent-interaction { min-width: 0; overflow-wrap: anywhere; }
 
 .agent-status-hero {
   display: flex;
@@ -889,6 +898,9 @@ a {
 }
 
 @media (max-width: 620px) {
+  .agent-status-page .header-actions { flex-wrap: wrap; }
+  .agent-status-page .status-strip { flex-wrap: wrap; min-width: 0; }
+  .agent-status-page .status-segment { flex: 1 1 40%; padding: 6px 10px; }
   .agent-status-grid {
     grid-template-columns: 1fr;
   }
@@ -6941,11 +6953,29 @@ button:active,
 .codex-delivery-unknown {
   margin-bottom: 10px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   border: 1px solid var(--orange-border);
   border-radius: 12px;
+}
+
+.codex-delivery-unknown > span {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.codex-delivery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.codex-delivery-found {
+  margin-bottom: 10px;
 }
 
 .codex-history-refresh-error {
@@ -7427,3 +7457,5 @@ button:active,
 .codex-factory-context code { white-space: pre-wrap; }
 .codex-admission-status { display:flex; flex-wrap:wrap; gap:0.3rem 1rem; padding:0.4rem 1rem; color:var(--text-muted); font-size:0.7rem; }
 .provider-parallel-limit { flex-basis:100%; color:var(--text-muted); font-size:0.7rem; }
+.provider-steer-hint { flex-basis:100%; min-width:0; color:var(--text-muted); font-size:0.7rem; line-height:1.5; overflow-wrap:anywhere; }
+.provider-steer-hint strong { color:var(--text-secondary); font-weight:600; }

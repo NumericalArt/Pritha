@@ -107,3 +107,24 @@ test('only an opted-in managed Start can pass a dictionary connection to a child
   const connected=await production.executeStructuredAgentCommand({...params,restrictedEnvironment:true,env:{[name]:'issued-fixture'}});
   assert.deepEqual(JSON.parse(connected.stdout),{present:true,issued:true});
 });
+
+test('a child receives only host-issued peer credentials and can use them alongside a dictionary', async t => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), 'pritha-peer-launch-'));
+  t.after(() => rmSync(folder, {recursive:true, force:true}));
+  writeFileSync(path.join(folder, 'probe.mjs'), `
+    if (process.env.PRITHA_PEER_TOKEN) console.error(process.env.PRITHA_PEER_TOKEN);
+    console.log(JSON.stringify({
+      peer: process.env.PRITHA_PEER_TOKEN === 'issued-peer',
+      hasPeer: Boolean(process.env.PRITHA_PEER_URL || process.env.PRITHA_PEER_TOKEN),
+      dictionary: process.env.PRITHA_FAMILY_MEMORY_TOKEN === 'issued-dictionary'
+    }));
+  `);
+  const params = {action:'start', manifest:{agent_kind:'service'}, command:{argv:[process.execPath, 'probe.mjs']}, cwd:folder, timeoutMs:1000};
+  const env = {PRITHA_PEER_TOKEN:'ambient-peer', PRITHA_PEER_URL:'http://localhost', PRITHA_FAMILY_MEMORY_TOKEN:'issued-dictionary'};
+  const off = await production.executeStructuredAgentCommand({...params, env});
+  assert.deepEqual(JSON.parse(off.stdout), {peer:false, hasPeer:false, dictionary:false});
+  const peerEnvironment = {PRITHA_PEER_TOKEN:'issued-peer', PRITHA_PEER_URL:'http://localhost/peer'};
+  const both = await production.executeStructuredAgentCommand({...params, env, restrictedEnvironment:true, peerEnvironment});
+  assert.deepEqual(JSON.parse(both.stdout), {peer:true, hasPeer:true, dictionary:true});
+  assert.equal(both.stderr.trim(), '[redacted]');
+});

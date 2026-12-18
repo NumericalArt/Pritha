@@ -332,7 +332,7 @@ values remain non-authorizing.
 ## A2A inter-agent communication
 
 - A2A enabled: false | true | later
-- A2A role: none | provider | client | both
+- A2A role: none | provider | client | both | discovery-only
 - A2A discovery: none | private-direct | local-registry | well-known | external-registry
 - A2A Agent Card visibility: none | private | authenticated | public
 - A2A Agent Card path:

@@ -16,6 +16,7 @@ export class ProviderChatRegistry {
   constructor(options:{stateRoot:string;privateRoot:string;connectorId:Exclude<ProviderConnectorId,'codex'>});
   readonly history:{chatForTask(taskId:string):string|null};
   close():void;
+  requestedFactoryPort(binding:ProviderChatBinding,turnId:string):string|null;
   hasAttachments(chatId:string):boolean;
   attachmentReference(chatId:string,id:string):(AttachmentView & {sha256:string})|null;
   imageReference(chatId:string,sha256:string,mediaType:string,size:number):(AttachmentView & {sha256:string})|null;

@@ -1,3 +1,6 @@
+import {declaredAgentPorts,suggestAgentPort} from '../agents-mother/agent-ports.mjs';
+import {factoryPeerStatus} from '../agents-mother/factory-peer-design.mjs';
+import {COMMUNICATION_MODES,COMMUNICATION_FALLBACKS,COMMUNICATION_DATA_SCOPES,MAX_CONSUMED_CAPABILITIES} from '../agents-mother/communication.mjs';
 import {nextFactoryAction,factoryOperationId,supportsLocalApiContinuation} from '../agents-mother/factory-continuation.mjs';
 import {deliveryExplanation} from '../agents-mother/delivery-explanation.mjs';
 import {validateOutcomeSpecText} from '../agents-mother/outcome-spec.mjs';
@@ -15,7 +18,7 @@ import { familyGrantInstructions } from '../family-memory/policy.mjs';
 import {RUNTIME_FAMILIES,SERVICE_MODES,contractData,validateContract} from '../agents-mother/contract.mjs';
 import {redactSensitiveText,quarantineUntrustedInstructionText} from './redaction.mjs';
 import {scaffoldCapability,assertScaffoldCapability} from '../agents-mother/scaffold/capabilities.mjs';
-import {productExamples,validateProductTrial,reviewProductTrials} from '../agents-mother/factory-product-trial.mjs';
+import {productExamples,validateProductTrial,reviewProductTrials,PRODUCT_PEER_ERRORS} from '../agents-mother/factory-product-trial.mjs';
 import {localApplicationAuthorized} from '../agents-mother/factory-local-application-policy.mjs';
 import {voiceFactoryPaths,loadVoiceFactory,validateVoiceFactory,factoryArtifact,factoryRead,factoryHash,factoryFail,requireFactoryApprovals,validateFactoryBudgetProposal,validateFactoryDelivery,patchFactoryDraft,FACTORY_BUILD_EFFORTS,validateFactoryBuildEffort,inheritedFactoryBuildEffort} from '../agents-mother/voice-factory-state.mjs';
 import {deliveryStatus} from '../agents-mother/delivery-loop.mjs';
@@ -48,6 +51,8 @@ class FactoryActionInputError extends Error {
   }
 }
 export function factoryBriefErrorDetail(error){
+  if(error?.code==='factory_requested_port_invalid')return {error:error.code,field:'brief.technical.port',hint:'Send one HTTP port from 1 to 65535 on its own line, for example “HTTP port: 3120”.'};
+  if(error?.code==='factory_requested_port_in_use')return {error:error.code,field:'brief.technical.port',hint:error.detail};
   if(error?.code==='factory_managed_stop_trial_required')return {error:error.code,hint:'Call prepare_product_trial to include the host-owned managed Stop verifier. Preserve both independent verifiers and review the updated Outcome before approval. Product JSON alone does not prove safe process ownership.'};
   if(error instanceof FactoryContractValidationError)return {error:error.code,issues:error.issues.slice(0,20).map(issue=>quarantineUntrustedInstructionText(redactSensitiveText(issue)).slice(0,500)),hint:'Correct the draft with write_draft and its current SHA-256, then request Contract approval again. No approval card was created and no document was accepted.'};
   if(error?.code==='scaffold_adapter_unavailable' && error.capability)return {error:error.code,capability:error.capability,hint:'The draft cannot be approved with this interface/runtime combination. Revise the draft and read scaffold_plan before requesting Contract approval.'};
@@ -69,6 +74,13 @@ function normalizeFactoryBrief(value){
   try{return normalizeInterviewBrief(value);}catch{throw factoryFail('factory_brief_invalid');}
 }
 const briefSchema={type:'object',properties:{
+  communication:{type:'object',required:['mode'],additionalProperties:false,properties:{
+    mode:{type:'string',enum:[...COMMUNICATION_MODES]},
+    consumes:{type:'array',maxItems:MAX_CONSUMED_CAPABILITIES,items:{type:'string'},description:'Capability references capability.id@major this agent may ask another agent of this instance for, e.g. text.summarize@1. Required for discovery-only, client and both. Take them from factory_status.peerCapabilities.'},
+    provides:{type:'string',description:'The one capability ID this agent offers to other agents, e.g. text.summarize. Required for provider and both.'},
+    fallback:{type:'string',enum:[...COMMUNICATION_FALLBACKS]},
+    data_scope:{type:'string',enum:[...COMMUNICATION_DATA_SCOPES]},
+  },description:'Optional. Omit it for an agent that works alone; an existing agent without it is unchanged. It records in the Contract how this agent relates to other agents of the same Pritha instance: client delegates a narrow task to an existing capability, provider offers one, both does both, discovery-only records a capability without delegating, disabled is the same as omitting it. This is a declaration only. It grants no access: the user enrolls a provider and grants a caller separately, and creation never does either.'},
   identity:{type:'object',properties:{name:{type:'string'},slug:{type:'string'}},required:['name'],additionalProperties:false},
   goal:{type:'string'},user:{type:'string'},
   ...Object.fromEntries(['successCriteria','coreFunctions','workflows','sources','constraints','nonGoals'].map(key=>[key,{type:'array',items:{type:'string'}}])),
@@ -99,7 +111,7 @@ Object.assign(PROVIDER_FACTORY_TOOL.inputSchema.properties,{
   add_elapsed_ms:{type:'integer',minimum:0,maximum:86400000},
   trial:{type:'object',additionalProperties:false,properties:{
     cli:{type:'array',minItems:2,maxItems:8,items:{type:'object',additionalProperties:false,required:['argv','covers'],properties:{argv:{type:'array',minItems:2,maxItems:24,items:{type:'string'}},expected_json:{type:'object',additionalProperties:true},expected_exit:{type:'integer',minimum:0,maximum:125},covers:{type:'array',minItems:1,items:{type:'string'}}}}},
-    http:{type:'array',minItems:2,maxItems:8,items:{type:'object',additionalProperties:false,required:['argv','port_variable','path','input_json','covers'],properties:{argv:{type:'array',minItems:2,maxItems:2,items:{type:'string'}},port_variable:{type:'string'},path:{type:'string'},input_json:{type:'object',additionalProperties:true},expected_json:{type:'object',additionalProperties:true},expected_status:{type:'integer',minimum:200,maximum:499},covers:{type:'array',minItems:1,items:{type:'string'}}}}},
+    http:{type:'array',minItems:2,maxItems:8,items:{type:'object',additionalProperties:false,required:['argv','port_variable','path','input_json','covers'],properties:{peer_output:{type:'object',additionalProperties:true},peer_error:{type:'string',enum:[...PRODUCT_PEER_ERRORS]},peer_capability:{type:'string'},argv:{type:'array',minItems:2,maxItems:2,items:{type:'string'}},port_variable:{type:'string'},path:{type:'string'},input_json:{type:'object',additionalProperties:true},expected_json:{type:'object',additionalProperties:true},expected_status:{type:'integer',minimum:200,maximum:599,description:'Use 200 for success, 400–499 for input errors, or 500–599 for a delegating agent’s fallback.'},covers:{type:'array',minItems:1,items:{type:'string'}}}}},
   },description:'prepare_product_trial only: bounded Node CLI and POST HTTP cases. Include HTTP and every selected CLI surface. argv starts with node and a scripts/*.mjs entrypoint. Use arrays: {http:[{argv,port_variable,path,input_json,expected_json,covers}],cli:[{argv,expected_json,covers}]}. For each interface include at least two distinct successful inputs with different expected JSON plus specified edge cases. Each covers array names only the requiredCoverage IDs tested by that example (read_artifact outcome). expected_status (HTTP 4xx) or expected_exit (CLI nonzero) can test invalid input. Untested criteria retain separate Trials. The verifier also checks that README documents its first-use commands. No test or model runs during preparation.'},
   effort:{type:'string',enum:FACTORY_BUILD_EFFORTS,description:'configure_build only: request a supported build effort for the unchanged bound provider/model. Requires explicit operator approval. Does not change this chat, documents, budgets or recorded usage.'},
   edits:{type:'array',minItems:1,maxItems:8,items:{type:'object',additionalProperties:false,required:['from','to'],properties:{from:{type:'string',minLength:1},to:{type:'string'}}},description:'patch_draft only: ordered literal replacements. Each from must occur exactly once at its step; no regex, paths or commands. Accepted artifacts cannot be edited.'},
@@ -161,6 +173,10 @@ export function normalizeFactoryToolCall(name,input){
 }
 export class ProviderFactoryTools {
   constructor(host){this.host=host;this.options=host.options;this.paths=voiceFactoryPaths({...this.options,...this.options.factory});if(this.options.factory.target!==this.paths.target)throw factoryFail('factory_binding_changed');}
+  get requestedPort(){
+    if(this.turnPort===undefined)this.turnPort=this.options.readRequestedFactoryPort?.() ?? null;
+    return this.turnPort;
+  }
   state(){return loadVoiceFactory(this.paths,this.options);}
   familyDictionaryChoices(){
     try { return { familyDictionaries: listFamilyDictionaries(this.paths) }; }
@@ -191,7 +207,8 @@ export class ProviderFactoryTools {
       const modelId=state?.buildConfiguration?.modelId || this.options.factory.model;
       const profile=this.options.connectorId==='neuraldeep'?neuralDeepExecutionProfile(modelId):null;
       const contract = state?.contract ? contractData(state.contract,{root:this.paths.root}) : null;
-      return {...this.familyDictionaryChoices(),continuation:nextFactoryAction(state,ledger),workflowBudget:readFactoryBudget({...this.paths,chatId:this.options.chatId,connectorId:this.options.connectorId}),recommendedBuildBudget:FACTORY_STABILITY_BUDGET,
+      const peerStatus=await factoryPeerStatus(this.paths,state,contract,{applied:state?.localApplication?.status==='applied',modelLed:false});
+      return {...peerStatus,...this.familyDictionaryChoices(),continuation:nextFactoryAction(state,ledger),workflowBudget:readFactoryBudget({...this.paths,chatId:this.options.chatId,connectorId:this.options.connectorId}),recommendedBuildBudget:FACTORY_STABILITY_BUDGET,
         delivery:ledger?deliveryExplanation(ledger):null,slug:this.paths.slug,target:this.paths.target,revision:state?.revision || 0,phase,running:state?.running || null,
         ...(contract?{scaffoldCapability:scaffoldCapability(contract),contractSettings:familyGrantInstructions(contract)}:{}),
         artifacts:Object.fromEntries(['contract','outcome','research','pattern'].filter(kind=>state?.[kind]).map(kind=>{const row=factoryArtifact(this.paths,state,kind);return [kind,{sha256:row.sha256,status:row.frontmatter.status}];})),runId:state?.runId || null,deliveryStatus,manualAcceptance:accepted?'accepted':'pending',buildConfiguration:state?.buildConfiguration || null,
@@ -245,6 +262,15 @@ export class ProviderFactoryTools {
       if(brief.technical.runtimeFamily!==undefined && !RUNTIME_FAMILIES.has(brief.technical.runtimeFamily))throw factoryFail('factory_runtime_family_invalid');
       if(brief.technical.serviceMode!==undefined && !SERVICE_MODES.has(brief.technical.serviceMode))throw factoryFail('factory_service_mode_invalid');
       if(brief.identity.slug && brief.identity.slug!==p.slug)throw factoryFail('factory_subject_changed');
+      if(brief.technical.runtimeFamily==='api' && brief.technical.port){
+        const requested=Number(brief.technical.port), own=Number(process.env.PRITHA_CONTROL_CENTER_PORT || 3420);
+        const siblings=declaredAgentPorts(p.parent,{exclude:p.target});
+        if(siblings.has(requested) || requested===own){
+          const suggested=suggestAgentPort(siblings,{reserved:[own]});
+          const message='Port '+requested+' is already declared by another agent or used by the Control Center.'+(suggested?' An available choice is '+suggested+'.':'');
+          throw Object.assign(new Error(message),{code:'factory_requested_port_in_use',field:'brief.technical.port',detail:message});
+        }
+      }
       const issues=validateInterviewBrief(brief,{requireComplete:true});
       if(issues.length)throw new FactoryBriefValidationError(issues);
     }
@@ -263,7 +289,7 @@ export class ProviderFactoryTools {
       const issues=validateContract(state.contract,{root:p.root,print:false});
       if(issues.length)throw new FactoryContractValidationError(issues);
     }
-    if(input.action==='prepare_product_trial')validateProductTrial(input.trial,data);
+    if(input.action==='prepare_product_trial')validateProductTrial(input.trial,data,{paths:p});
     const trialInputs=input.action==='approve_outcome'?reviewProductTrials(p,factoryArtifact(p,state,'outcome'),data):null;
     if(input.action==='deliver')reviewProductTrials(p,factoryArtifact(p,state,'outcome'),data,{includeInputs:false});
     if(['configure_build','configure_build_model'].includes(input.action)){

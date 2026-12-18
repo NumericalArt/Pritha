@@ -1,5 +1,6 @@
 import type { AgentKindView, OperationsApplicability } from "../../../../../scripts/agents-mother/agent-kind.mjs";
 import type { ResultReadiness } from "../../../../../scripts/agents-mother/result-readiness.mjs";
+import type { AgentCommunicationView } from "../../../../../scripts/agent-communication/agent-view.mjs";
 
 export type CapabilityStatus =
   | "ready"
@@ -176,6 +177,8 @@ export type ControlCenterAgent = {
   id: string;
   agentKind?: AgentKindView;
   resultReadiness?: ResultReadiness;
+  /** Communication with other agents: present only for an agent with a declared role, an enrollment or a grant. */
+  communication?: AgentCommunicationView;
   identity?: { agentId: string | null; instanceKey: string; status: "identified" | "legacy" | "conflict"; diagnostics: string[]; routeAliases: string[] };
   name: string;
   mission: string;

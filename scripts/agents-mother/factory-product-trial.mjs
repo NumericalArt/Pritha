@@ -1,3 +1,9 @@
+import {delegatesToPeers} from './communication.mjs';
+import {childCommunicationConfiguration} from './scaffold/peer-client.mjs';
+import {peerClientSourceFiles} from '../lib/peer-client-sources.mjs';
+import {readEnrollments} from '../agent-communication/directory.mjs';
+import {validateAgainstSchema} from '../agent-communication/contracts.mjs';
+
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -14,10 +20,115 @@ import {LOCAL_APPLICATION_POLICY,LOCAL_APPLICATION_TEXT} from './factory-local-a
 
 const verifierPath = 'verification/product.mjs';
 const provenance = 'host-template:api-cli-product-v2';
+const peerProvenance = 'host-template:api-cli-product-v3';
+const provenanceOf = data => delegatesToPeers(data.communication) ? peerProvenance : provenance;
 const stopPath = 'verification/managed-stop.mjs';
 const stopProvenance = 'host-template:api-managed-stop-v1';
 const sha256 = content => createHash('sha256').update(content).digest('hex');
-const fail = code => { throw Object.assign(new Error('Prepare and review an independent HTTP/CLI product Trial before approving this Outcome.'), { code }); };
+const fail = (code, detail) => { throw Object.assign(new Error('Prepare and review an independent HTTP/CLI product Trial before approving this Outcome.'), detail ? { code, detail } : { code }); };
+
+export const PEER_TEXT = '__PRITHA_PEER_TEXT__';
+/** The `peer_error` values of an example, and how the local responder shows
+ * each one, as the host does: no candidate at discover, a refusal of the
+ * delegation with an HTTP status, a task that ends in its receipt, or a task
+ * that ends in its result. The third value is the error's reason. */
+export const PRODUCT_PEER_FAILURES = Object.freeze({
+  peer_no_match: ['discover'],
+  peer_authorization_denied: ['delegate', 403, 'grant_revoked'],
+  peer_budget_exhausted: ['delegate', 429, 'quota'],
+  peer_evidence_stale: ['delegate', 409],
+  peer_busy: ['receipt', 'rejected', 'provider_busy'],
+  peer_unavailable: ['receipt', 'rejected', 'not_running'],
+  peer_deadline_exceeded: ['result', 'failed'],
+  peer_executor_error: ['result', 'failed'],
+  peer_result_invalid: ['result', 'failed', 'response_invalid'],
+  peer_outcome_unknown: ['result', 'outcome_unknown'],
+});
+export const PRODUCT_PEER_ERRORS = Object.freeze(Object.keys(PRODUCT_PEER_FAILURES));
+const PEER_FIELDS = Object.freeze(['peer_output', 'peer_error', 'peer_capability']);
+const MAX_PEER_PROOF_BYTES = 48000;
+const plainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const peerUnavailable = detail => fail('factory_product_trial_peer_capability_unavailable', detail);
+
+/**
+ * The declared interface of every capability a delegating agent consumes, read
+ * from the user-reviewed enrollments of the selected instance: `[{ reference,
+ * portable }]` in the order of the references, `portable` without the
+ * provider's agent ID. Empty for every other agent. A protected Trial can
+ * verify a caller only against one declared interface, so a capability that
+ * is not enrolled, or that agents of this instance declare differently, is
+ * refused. Nothing here says that the provider is verified, running or
+ * granted: those are decided when the agent delegates.
+ */
+export function consumedPeerCapabilities(data, paths) {
+  if (!delegatesToPeers(data.communication)) return [];
+  if (!paths?.root || !paths?.stateRoot) peerUnavailable('The capabilities this agent consumes are read from the capability directory of the selected Pritha instance, and this step did not name the instance.');
+  const { records } = readEnrollments({ root: paths.root, stateRoot: paths.stateRoot });
+  const capabilities = childCommunicationConfiguration(data).consumes.map(reference => {
+    const [id, major] = reference.split('@');
+    const declared = new Map();
+    for (const { portable } of records) {
+      if (portable.capability_id !== id || portable.capability_version.split('.')[0] !== major) continue;
+      const { agent_id: _provider, ...shared } = portable;
+      declared.set(canonical(shared), shared);
+    }
+    if (!declared.size) peerUnavailable('No agent of this Pritha instance is enrolled for the capability ' + reference + '. Consume an enrolled capability, or implement the function in this agent.');
+    if (declared.size > 1) peerUnavailable('Agents of this Pritha instance declare the capability ' + reference + ' differently, so one protected Trial cannot verify a caller of it.');
+    return { reference, portable: [...declared.values()][0] };
+  });
+  const text = JSON.stringify(capabilities);
+  if (Buffer.byteLength(text) > MAX_PEER_PROOF_BYTES || redactSensitiveText(text) !== text) peerUnavailable('The declaration of a consumed capability is too large for a protected Trial or contains text that resembles a private value.');
+  return capabilities;
+}
+
+/** The capabilities a Trial is checked against: the ones a hash-pinned
+ * verifier already carries (`context.peerCapabilities`), or the current
+ * enrollments of `context.paths`. */
+function peerCapabilitiesOf(data, context) {
+  if (!delegatesToPeers(data.communication)) return [];
+  const given = context?.peerCapabilities;
+  if (given === undefined) return consumedPeerCapabilities(data, context?.paths);
+  const consumes = childCommunicationConfiguration(data).consumes;
+  if (!Array.isArray(given) || given.length !== consumes.length || given.some((item, index) => item?.reference !== consumes[index]
+      || !plainObject(item.portable?.output_schema) || !plainObject(item.portable?.limits))) {
+    peerUnavailable('The protected verifier was prepared for other capabilities than the Contract consumes now. Prepare the product Trial again.');
+  }
+  return given;
+}
+
+/** Checks the peer fields of one http example of a delegating agent. Returns
+ * true for a successful example that shows a delegation. */
+function validatePeerExample(check, at, success, status, peers) {
+  const has = key => check[key] !== undefined;
+  if (!has('peer_output') && !has('peer_error')) {
+    if (has('peer_capability')) fail('factory_product_trial_invalid', at + 'peer_capability belongs to an example with peer_output or peer_error.');
+    return false;
+  }
+  if (has('peer_output') && has('peer_error')) fail('factory_product_trial_invalid', at + 'use peer_output for the answer of the other agent or peer_error for its failure, not both.');
+  const peer = has('peer_capability') ? peers.find(item => item.reference === check.peer_capability) : peers.length === 1 ? peers[0] : null;
+  if (!peer) {
+    fail('factory_product_trial_invalid', at + (has('peer_capability')
+      ? 'peer_capability must be one of the capability references the Contract consumes.'
+      : 'this agent consumes several capabilities, so the example must name one of them in peer_capability.'));
+  }
+  if (!success && (status < 500 || !Object.hasOwn(check, 'expected_json'))) {
+    fail('factory_product_trial_invalid', at + 'an example in which the other agent fails or its answer is refused is the fallback: expected_status 500–599 with the expected_json of that error.');
+  }
+  if (has('peer_error')) {
+    if (!PRODUCT_PEER_ERRORS.includes(check.peer_error) || success) fail('factory_product_trial_invalid', at + 'peer_error is one of ' + PRODUCT_PEER_ERRORS.join(', ') + ' and belongs to an error example.');
+    return false;
+  }
+  if (!plainObject(check.peer_output)) fail('factory_product_trial_invalid', at + 'peer_output must be a JSON object: the result the other agent returns.');
+  const text = JSON.stringify(check.peer_output);
+  if (success && (!text.includes(PEER_TEXT) || !JSON.stringify(check.expected_json).includes(PEER_TEXT) && check.model_output === undefined)) {
+    fail('factory_product_trial_peer_proof_required', at + 'peer_output of a successful example must contain ' + PEER_TEXT + ', and expected_json must contain it too unless the example has model_output. The host replaces it with fresh text on every run, which shows that the answer comes from the other agent.');
+  }
+  const sample = JSON.parse(text.replaceAll(PEER_TEXT, 'a'.repeat(40)));
+  if (validateAgainstSchema(peer.portable.output_schema, sample).length || Buffer.byteLength(canonical(sample)) > peer.portable.limits.max_output_bytes) {
+    fail('factory_product_trial_invalid', at + 'peer_output must satisfy the output schema of ' + peer.reference + ', with ' + PEER_TEXT + ' standing for 40 letters and digits: the host delivers no other result.');
+  }
+  return success;
+}
 
 export function managedStopVerifier(data) {
   const template = fs.readFileSync(new URL('./scaffold/templates/managed-stop-trial.mjs.tmpl', import.meta.url), 'utf8');
@@ -42,7 +153,7 @@ function nodeCommand(argv) {
   }
 }
 
-export function validateProductTrial(trial, data) {
+export function validateProductTrial(trial, data, context = {}) {
   let json;
   try {
     json = JSON.stringify(trial);
@@ -54,24 +165,28 @@ export function validateProductTrial(trial, data) {
   if (capability.adapter !== 'api-process-v1' || !trial.http || capability.interfaces.includes('cli') !== Boolean(trial.cli)) {
     fail('factory_product_trial_interfaces');
   }
+  const peers=peerCapabilitiesOf(data,context);
+  const delegating=delegatesToPeers(data.communication);
+  let delegated=0;
   for (const [kind, cases] of Object.entries(trial)) {
     if (!Array.isArray(cases) || cases.length < 2 || cases.length > 8) fail('factory_product_trial_variants_required');
     const signatures = new Map(), outputs = new Set();
     for (const check of cases) {
-      const fields = kind === 'cli' ? ['argv','expected_exit'] : ['argv','port_variable','path','input_json','expected_status'];
+      const fields = kind === 'cli' ? ['argv','expected_exit'] : ['argv','port_variable','path','input_json','expected_status',...(delegating?PEER_FIELDS:[])];
       if (!check || Array.isArray(check) || Object.keys(check).some(key => ![...fields,'expected_json','covers'].includes(key))
           || !Array.isArray(check.covers) || !check.covers.length || check.covers.some(id=>typeof id!=='string' || id.length>200)) fail('factory_product_trial_invalid');
       nodeCommand(check.argv);
       if (kind==='cli' && check.argv[1] !== (data.cliEntrypoint || 'scripts/agent-cli.mjs')) fail('factory_product_trial_interfaces');
       const status=kind==='cli'?(check.expected_exit??0):(check.expected_status??200);
       const success=status===(kind==='cli'?0:200);
-      if (!Number.isInteger(status) || !success && (kind==='cli'?status<1 || status>125:status<400 || status>499)) fail('factory_product_trial_invalid');
+      if (!Number.isInteger(status) || !success && (kind==='cli'?status<1 || status>125:status<400 || status>(delegating?599:499))) fail('factory_product_trial_invalid');
       if ((success || Object.hasOwn(check,'expected_json')) && (!check.expected_json || Array.isArray(check.expected_json) || typeof check.expected_json!=='object')) fail('factory_product_trial_invalid');
       if (kind==='http' && check.port_variable!==capability.apiPort.variable) {
         throw Object.assign(new Error('The HTTP Trial must use the Contract port variable.'), {code:'factory_product_trial_port_mismatch', expectedPortVariable:capability.apiPort.variable});
       }
       if (kind==='http' && (check.argv.length!==2 || check.argv[1]!=='scripts/server.mjs'
           || !/^\/[A-Za-z0-9/_-]{0,120}$/.test(check.path) || check.path.startsWith('//') || !check.input_json || Array.isArray(check.input_json) || typeof check.input_json!=='object')) fail('factory_product_trial_invalid');
+      if(kind==='http' && validatePeerExample(check,'HTTP example: ',success,status,peers))delegated++;
       const signature=canonical(kind==='http'?[check.path,check.input_json]:check.argv);
       if(signatures.has(signature))fail('factory_product_trial_invalid');
       signatures.set(signature,success);
@@ -79,6 +194,7 @@ export function validateProductTrial(trial, data) {
     }
     if([...signatures.values()].filter(Boolean).length<2 || outputs.size<2)fail('factory_product_trial_variants_required');
   }
+  if(delegating && !delegated)fail('factory_product_trial_peer_proof_required','Include a successful HTTP example that returns a fresh result from the peer.');
 }
 
 const canonical=value=>JSON.stringify(value,(_key,val)=>val && typeof val==='object' && !Array.isArray(val)?Object.fromEntries(Object.keys(val).sort().map(k=>[k,val[k]])):val);
@@ -90,8 +206,34 @@ export function firstUseExamples(trial,data){
     server:port.variable+'='+port.port+' node scripts/server.mjs',
     http:'curl -sS -H '+quote('Content-Type: application/json')+' --data '+quote(JSON.stringify(http.input_json))+' '+quote('http://127.0.0.1:'+port.port+http.path)};
 }
+/** What the verifier of a delegating agent is bound to: the recorded
+ * declaration, the reviewed peer client, how each failure is shown, and the
+ * declared interface of every consumed capability. */
+function peerTrialProof(data,capabilities){
+  return {configuration:childCommunicationConfiguration(data),files:Object.fromEntries(peerClientSourceFiles().map(file=>[file.path,sha256(file.content)])),failures:PRODUCT_PEER_FAILURES,capabilities};
+}
+/** The `capabilities` a prepared verifier of a delegating agent carries, or
+ * undefined when the text has no such line. */
+export function verifierPeerCapabilities(content){
+  const match=/^const peerProof = ([^\n]+);\n/m.exec(content || '');
+  if(!match)return undefined;
+  try{return JSON.parse(match[1]).capabilities;}catch{return undefined;}
+}
+/** The protected verifier text. An agent that delegates gets the v3 template
+ * and a `peerProof` line; for every other agent the text is the v2 one,
+ * byte for byte. `context` is the one of `validateProductTrial`. */
+export function productTrialVerifier(trial,data,context={}){
+  const peers=peerCapabilitiesOf(data,context);
+  validateProductTrial(trial,data,{peerCapabilities:peers});
+  const firstUse=firstUseExamples(trial,data);
+  const delegating=delegatesToPeers(data.communication);
+  const template=fs.readFileSync(delegating?new URL('./scaffold/templates/product-trial-v3.mjs.tmpl',import.meta.url):new URL('./scaffold/templates/product-trial.mjs.tmpl',import.meta.url),'utf8');
+  const prefix='const checks = JSON.parse('+JSON.stringify(JSON.stringify(trial))+');\nconst firstUse = '+JSON.stringify(firstUse)+';\n';
+  return prefix+(delegating?'const modelProof = null;\nconst peerProof = '+JSON.stringify(peerTrialProof(data,peers))+';\n':'')+template;
+}
 export function prepareProductTrial(paths, outcome, data, trial) {
-  validateProductTrial(trial, data);
+  const content=productTrialVerifier(trial,data,{paths});
+  const provenance=provenanceOf(data);
   const checked = validateOutcomeSpecText(outcome.text, { root: paths.root });
   const cases=Object.values(trial).flat();
   const covers=[...new Set(cases.flatMap(c=>c.covers))];
@@ -101,9 +243,6 @@ export function prepareProductTrial(paths, outcome, data, trial) {
   if(checked.coverage.some(r=>covers.includes(r.id) && /\b(?:start\s*\/\s*stop|managed (?:start|stop|service)|autostart|launchd|telegram|deployment)\b/i.test(r.statement)))fail('factory_product_trial_coverage_invalid');
   const guide=checked.coverage.find(row=>row.statement.replace(/\.$/,'')==='Runnable project with a user guide and verification evidence');
   if(guide && !covers.includes(guide.id))covers.push(guide.id);
-  const firstUse=firstUseExamples(trial,data);
-  const template = fs.readFileSync(new URL('./scaffold/templates/product-trial.mjs.tmpl', import.meta.url), 'utf8');
-  const content = 'const checks = JSON.parse(' + JSON.stringify(JSON.stringify(trial)) + ');\nconst firstUse = '+JSON.stringify(firstUse)+';\n' + template;
   const stopContent = managedStopVerifier(data);
   const targets = [...new Set(cases.map(check => check.argv[1]))];
   const trialSection=text=>text.match(/^## Trials\n([\s\S]*?)(?=^## Demo script$)/m)?.[1] || '';
@@ -175,7 +314,20 @@ export function reviewProductTrials(paths, outcome, data, { includeInputs = true
   if (!checked.parsed.trials.some(trial => trial.verifierInputs || trial.productTargets)) return [];
   const inputRoot = privateStateDirectory(paths.stateRoot, path.join(paths.directory, 'trial-inputs'), { create: false });
   if (!inputRoot) fail('factory_trial_inputs_missing');
-  return preparedTrialInputFiles({ trials: checked.parsed.trials }, inputRoot).map(file => ({
+  const files=preparedTrialInputFiles({ trials: checked.parsed.trials }, inputRoot).map(file => ({
     path: file.path, sha256: sha256(file.content), content: file.content.toString('utf8'),
   }));
+  if(outcome.frontmatter?.status==='draft' && delegatesToPeers(data.communication)){
+    const row=automated.find(t=>t.id==='product-http-cli');
+    const content=files.find(file=>file.path===verifierPath)?.content;
+    let cases;
+    try{cases=JSON.parse(JSON.parse(content?.match(/^const checks = JSON\.parse\(([^\n]+)\);\n/)?.[1]));}
+    catch{fail('factory_product_trial_peer_proof_required');}
+    if(!row?.verifierInputs?.some(v=>v.path===verifierPath && v.provenance===peerProvenance)
+        || content!==productTrialVerifier(cases,data,{paths}))fail('factory_product_trial_peer_proof_required');
+    const guide=checked.coverage.find(r=>r.statement.replace(/\.$/,'')==='Runnable project with a user guide and verification evidence');
+    const expected=[...new Set([...Object.values(cases).flatMap(rows=>rows.flatMap(c=>c.covers)),...(guide?[guide.id]:[])])].sort();
+    if(canonical([...row.covers].sort())!==canonical(expected))fail('factory_product_trial_coverage_invalid');
+  }
+  return files;
 }

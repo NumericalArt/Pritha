@@ -97,6 +97,11 @@ export class ProviderHostTools {
     this.check();if(++this.calls>10000)throw fail('provider_tool_call_limit');
     if(this.factory){
       ({name,input}=normalizeFactoryToolCall(name,input));
+      if(name==='factory_step' && input?.action==='init' && input.brief?.technical?.runtimeFamily==='api'){
+        // Bind before hashing, collision checks and worker dispatch, including on a replay.
+        const port=this.factory.requestedPort;
+        if(port)input={...input,brief:{...input.brief,technical:{...input.brief.technical,port}}};
+      }
       if(name==='factory_step' && object(input) && input.operation_id===undefined){
         // The host hashes the canonical parameters and fixed factory identity.
         // Same-turn lost responses replay the receipt even after the state advanced.

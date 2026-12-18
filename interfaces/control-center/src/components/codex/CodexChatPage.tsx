@@ -100,6 +100,9 @@ type PendingDelivery = {
   status: "sending" | "delivery_unknown";
 };
 
+// Result of the read-only "Check history" action for one uncertain delivery.
+type DeliveryHistoryCheck = { clientMessageId: string; state: "checking" | "found" | "not_found" | "failed" };
+
 type PendingNewChatDelivery = {
   factoryIntent?:FactoryIntent;
   subject?:ChatSubject;
@@ -175,6 +178,12 @@ function failure(cause: unknown, fallback: string, source: ChatFailure["source"]
             ? "stream_reconnecting"
             : "request_failed",
   };
+}
+
+// Budget commands and messages with files are confirmed by their own receipts,
+// so only an ordinary text turn can be looked up in the chat history.
+function ordinaryTextDelivery(delivery: { text: string; attachments?: string[] }) {
+  return !delivery.attachments?.length && !["goal_budget", "delivery_budget"].includes(parseBudgetIntent(delivery.text).kind);
 }
 
 function relativeTime(value: string) {
@@ -311,6 +320,9 @@ export function CodexChatPage() {
   const [providerSelections,setProviderSelections]=useState<Record<string,DraftProviderSelection>>({});
   const providerSelectionsRef=useRef(providerSelections);providerSelectionsRef.current=providerSelections;
   const runtimeRequest=useRef(0);
+  // Names the chat, or the draft and its exact selection, that the stored runtime answer was requested for.
+  // An answer for anything else is stale, even if it still says "ready".
+  const [runtimeScope,setRuntimeScope]=useState<string|null>(null);
   const workspaceMode=workspaceModes[newDraftId] || "isolated";
   newDraftIdRef.current = newDraftId;
   const [error, setError] = useState<ChatFailure | null>(null);
@@ -339,6 +351,14 @@ export function CodexChatPage() {
   const [pendingNewChatDeliveries, setPendingNewChatDeliveries] = useState<Record<string,PendingNewChatDelivery>>({});
   const pendingNewChatDeliveriesRef = useRef<Record<string,PendingNewChatDelivery>>({});
   const pendingNewChatDelivery = pendingNewChatDeliveries[newDraftId] || null;
+  const [deliveryChecks, setDeliveryChecks] = useState<Record<string, DeliveryHistoryCheck>>({});
+  const deliveryChecksRef = useRef<Record<string, DeliveryHistoryCheck>>({});
+  const setDeliveryCheck = useCallback((chatId: string, value: DeliveryHistoryCheck | null) => {
+    const next = { ...deliveryChecksRef.current };
+    if (value) next[chatId] = value; else delete next[chatId];
+    deliveryChecksRef.current = next;
+    setDeliveryChecks(next);
+  }, []);
   const [workspaceChoices,setWorkspaceChoices] = useState<Record<string,string>>({});
   const workspacePreflights = useRef(new Set<string>());
   const saveSessionRef = useRef(()=>{});
@@ -402,6 +422,9 @@ export function CodexChatPage() {
   const fileCapabilityMissing=attachmentDraft.items.some(file=>file.view?.kind!=='image') && runtime?.providers.find(row=>row.providerId===runtime.effectiveProvider)?.capabilities.fileMetadata===false;
   const pendingDelivery = selectedChatId ? pendingDeliveries[selectedChatId] || null : pendingNewChatDelivery;
   const sending = pendingDelivery?.status === "sending";
+  const historyCheckAvailable = Boolean(selectedChatId && pendingDelivery?.status === "delivery_unknown" && ordinaryTextDelivery(pendingDelivery));
+  // A result belongs to one exact message; it is never shown for another delivery.
+  const deliveryCheck = selectedChatId && pendingDelivery && deliveryChecks[selectedChatId]?.clientMessageId === pendingDelivery.clientMessageId ? deliveryChecks[selectedChatId] : null;
 
   const updateDraftForChat = useCallback((chatId: string | null, value: SetStateAction<string>) => {
     const key = chatId || newDraftIdRef.current;
@@ -468,10 +491,11 @@ export function CodexChatPage() {
     const chatId = selectedChatIdRef.current,draftId=newDraftIdRef.current,selection=chatId?undefined:providerSelectionsRef.current[draftId],sequence=++runtimeRequest.current;
     const query=new URLSearchParams(chatId?{chatId}:selection?Object.fromEntries(Object.entries(selection).filter(([,value])=>value!==undefined)) as Record<string,string>:{});
     const response = await api<RuntimeStatus>(`/api/codex-chat/v1/runtime${query.size?'?'+query:''}`);
-    if (sequence===runtimeRequest.current && selectedChatIdRef.current === chatId && (chatId || newDraftIdRef.current===draftId && JSON.stringify(providerSelectionsRef.current[draftId])===JSON.stringify(selection))) setRuntime(response.data);
+    if (sequence===runtimeRequest.current && selectedChatIdRef.current === chatId && (chatId || newDraftIdRef.current===draftId && JSON.stringify(providerSelectionsRef.current[draftId])===JSON.stringify(selection))) { setRuntime(response.data); setRuntimeScope(chatId?`chat:${chatId}`:`draft:${draftId}:${JSON.stringify(selection || null)}`); }
     return response.data;
   }, []);
   const providerSelectionKey=selectedChatId?'':JSON.stringify(providerSelections[newDraftId] || null);
+  const runtimeCurrent=runtimeScope===(selectedChatId?`chat:${selectedChatId}`:`draft:${newDraftId}:${providerSelectionKey}`);
   useEffect(() => {
     setRuntime(current=>{const selection=selectedChatId?null:providerSelectionsRef.current[newDraftIdRef.current];return selection && current && (current.connectorId || 'codex')===selection.connectorId?{...current,availability:'degraded',selected:{...current.selected,...(selection.modelId?{modelId:selection.modelId}:{}),...(selection.effortId?{effortId:selection.effortId}:{}),...(selection.serviceTierId?{serviceTierId:selection.serviceTierId}:{})}}:null;});
     void refreshRuntime().catch(() => { /* Existing runtime health polling will retry without changing this thread's provider. */ });
@@ -1370,6 +1394,7 @@ export function CodexChatPage() {
       });
       return;
     }
+    setDeliveryCheck(chatId, null);
     const delivery: PendingDelivery = {
       chatId,
       clientMessageId: crypto.randomUUID(),
@@ -1402,7 +1427,8 @@ export function CodexChatPage() {
       return;
     }
     const delivery = chatId ? pendingDeliveriesRef.current[chatId] : null;
-    if (!delivery || delivery.status !== "delivery_unknown" || sending) return;
+    if (!delivery || delivery.status !== "delivery_unknown" || sending || deliveryChecksRef.current[chatId]?.state === "checking") return;
+    setDeliveryCheck(chatId, null);
     setRecovering(true);
     try {
       await checkControlCenterHealth();
@@ -1421,6 +1447,48 @@ export function CodexChatPage() {
     } finally {
       setRecovering(false);
     }
+  }
+
+  // Read-only: one GET of the original chat's latest history page, searched for
+  // the exact clientMessageId. It never sends, queues or retries anything; the
+  // retry stays a separate button that replays the saved request unchanged.
+  async function checkDeliveryHistory() {
+    const chatId = selectedChatIdRef.current;
+    const delivery = chatId ? pendingDeliveriesRef.current[chatId] : null;
+    if (!chatId || !delivery || delivery.status !== "delivery_unknown" || !ordinaryTextDelivery(delivery) || recovering || deliveryChecksRef.current[chatId]?.state === "checking") return;
+    const { clientMessageId } = delivery;
+    setDeliveryCheck(chatId, { clientMessageId, state: "checking" });
+    let rows: TurnView[];
+    try {
+      const page = (await api<TurnPage>(
+        `/api/codex-chat/v1/threads/${encodeURIComponent(chatId)}/history?limit=20`,
+        {},
+        { timeoutMs: HISTORY_TIMEOUT_MS, maxBodyBytes: 256 * 1024 },
+      )).data;
+      if (!Array.isArray(page?.data)) throw new Error("History page is not a list.");
+      rows = page.data;
+    } catch {
+      setDeliveryCheck(chatId, { clientMessageId, state: "failed" });
+      return;
+    }
+    // Any record with this ID counts, including one still waiting as "queued".
+    // The same text under another ID is a different message.
+    if (!rows.some((turn) => turn?.clientMessageId === clientMessageId)) {
+      // Another sync may have settled this delivery meanwhile; then there is nothing left to report.
+      setDeliveryCheck(chatId, pendingDeliveriesRef.current[chatId]?.clientMessageId === clientMessageId ? { clientMessageId, state: "not_found" } : null);
+      return;
+    }
+    if (selectedChatIdRef.current === chatId) setTurns((current) => rows.reduce(upsertTurn, current));
+    const pending = pendingDeliveriesRef.current[chatId];
+    // A newer message is already pending here: this result is about the older one.
+    if (pending && pending.clientMessageId !== clientMessageId) { setDeliveryCheck(chatId, null); return; }
+    if (pending) {
+      setPendingForChat(chatId, null);
+      // Only the untouched copy of the delivered text is cleared; an edited draft stays.
+      updateDraftForChat(chatId, (current) => current.trim() === pending.text ? "" : current);
+      setError((current) => current?.source === "turn" && current.chatId === chatId ? null : current);
+    }
+    setDeliveryCheck(chatId, { clientMessageId, state: "found" });
   }
 
   function toggleDictation() {
@@ -1592,7 +1660,7 @@ export function CodexChatPage() {
         {connection === "reconnecting" && !backendOffline ? (
           <div className="codex-runtime-warning"><LoaderCircle className="spin" size={17} /><span>Event stream is reconnecting. The last synchronized history remains visible and read-only.</span></div>
         ) : null}
-        {!selectedChatId?<NewChatProviderSelector value={providerSelections[newDraftId]} runtime={runtime} disabled={Boolean(pendingNewChatDelivery)} onChange={selection=>{
+        {!selectedChatId?<NewChatProviderSelector value={providerSelections[newDraftId]} runtime={runtime} runtimeCurrent={runtimeCurrent && !backendOffline} disabled={Boolean(pendingNewChatDelivery)} onChange={selection=>{
           const id=newDraftIdRef.current;if(selectedChatIdRef.current || pendingNewChatDeliveriesRef.current[id])return;
           if(JSON.stringify(providerSelectionsRef.current[id])===JSON.stringify(selection))return;
           const next={...providerSelectionsRef.current,[id]:selection};providerSelectionsRef.current=next;setProviderSelections(next);delete creationIdsRef.current[id];
@@ -1704,18 +1772,35 @@ export function CodexChatPage() {
           }} canSend={!attachmentsIncomplete && !imageCapabilityMissing && !fileCapabilityMissing && !annotationBusy && !pendingDelivery && historyState === "ready" && !backendOffline && runtime?.availability === "ready"} onDraftLockChange={onDraftLockChange} chatId={selectedChatId} detail={displayedDetail} draft={draft} attachments={attachmentsIncomplete?[]:attachmentIds} settings={runtime?.selected} refresh={loadThreadDetail} onSent={(chatId,text,files)=>{
             updateDraftForChat(chatId,current=>current.trim()===text?"":current);
             attachmentDraft.clear(chatId,files);
+            // A queued or steered message is newer than the confirmed one.
+            if(deliveryChecksRef.current[chatId]?.state==="found")setDeliveryCheck(chatId,null);
           }} />
           {pendingDelivery?.status === "delivery_unknown" ? (
             <div className="codex-inline-notice warning codex-delivery-unknown">
-              {!selectedChatId && pendingNewChatDelivery
-                ? "First-message delivery is unknown. The same idempotent create request will be reconciled before anything new is sent."
-                : ["goal_budget", "delivery_budget"].includes(parseBudgetIntent(pendingDelivery.text).kind)
-                  ? "Budget confirmation is pending. Check the saved request to avoid adding tokens twice."
-                  : "Delivery is unknown. History will be checked first; Task Chat will never replay this turn automatically."}
-              <button type="button" onClick={() => void retryUnknownDelivery()} disabled={recovering || sending}>
-                {recovering ? "Checking…" : "Check and retry same message"}
-              </button>
+              <span>
+                {!selectedChatId && pendingNewChatDelivery
+                  ? "First-message delivery is unknown. The same idempotent create request will be reconciled before anything new is sent."
+                  : ["goal_budget", "delivery_budget"].includes(parseBudgetIntent(pendingDelivery.text).kind)
+                    ? "Budget confirmation is pending. Check the saved request to avoid adding tokens twice."
+                    : "Delivery is unknown. History will be checked first; Task Chat will never replay this turn automatically."}
+                {deliveryCheck?.state === "not_found" || deliveryCheck?.state === "failed" ? <span role="status" className="codex-delivery-check-result">
+                  {deliveryCheck.state === "not_found"
+                    ? " Not found in the latest history page. Delivery is still unknown; the original request is kept."
+                    : " History could not be read. Delivery is still unknown; the original request is kept."}
+                </span> : null}
+              </span>
+              <div className="codex-delivery-actions">
+                {historyCheckAvailable ? <button type="button" onClick={() => void checkDeliveryHistory()} disabled={recovering || sending || deliveryCheck?.state === "checking"}>
+                  {deliveryCheck?.state === "checking" ? "Checking history…" : "Check history"}
+                </button> : null}
+                <button type="button" onClick={() => void retryUnknownDelivery()} disabled={recovering || sending || deliveryCheck?.state === "checking"}>
+                  {recovering ? "Checking…" : "Check and retry same message"}
+                </button>
+              </div>
             </div>
+          ) : null}
+          {selectedChatId && !pendingDelivery && deliveryChecks[selectedChatId]?.state === "found" ? (
+            <div className="codex-inline-notice info codex-delivery-found" role="status">Found in chat history. The original message was accepted; no retry is needed.</div>
           ) : null}
           {selectedChatId && !displayedDetail ? (
             <div className="codex-composer-status"><LoaderCircle className="spin" size={17} /><span>Opening thread controls…</span></div>

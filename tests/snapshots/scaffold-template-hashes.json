@@ -2267,6 +2267,198 @@
         "bytes": 284,
         "sha256": "78aeaf89c63e25a3b0ecee9bdca5a4e24b41a7b6965c250d18ec2b5684cf02de"
       }
+    ],
+    "api-peer-client": [
+      {
+        "path": ".env.example",
+        "bytes": 166,
+        "sha256": "c38587f93896474bb54f325fe4e5976d834de442b2ea105e1c30ca260ab12daa"
+      },
+      {
+        "path": ".gitignore",
+        "bytes": 192,
+        "sha256": "8876cfb25a1e3353f4daae938de32f6eba01c7e3617da4e2dce5df5b811dd061"
+      },
+      {
+        "path": "AGENTS.md",
+        "bytes": 5533,
+        "sha256": "f03112b82473333a3b1bb9fe689112ea89f449dded6afc6d8a802a6e797521e1"
+      },
+      {
+        "path": "delivery/outcome-lineage.json",
+        "bytes": 484,
+        "sha256": "7692bea4ad77b68d43cfd3c9e6ffbc070ac9f011c8ab4c99d5788aca714cbcea"
+      },
+      {
+        "path": "delivery/README.md",
+        "bytes": 473,
+        "sha256": "eebb830f81fcc72e3492e9f2727c30444898b9460e3b5a705e4087c9a1650bac"
+      },
+      {
+        "path": "interfaces/manifest.json",
+        "bytes": 494,
+        "sha256": "a756641cf8ed492bf261035662afed97d00f300123ce322dd66c20c7121a63f3"
+      },
+      {
+        "path": "memory/decisions/.gitkeep",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "memory/manifest.json",
+        "bytes": 542,
+        "sha256": "37d20ce58ce784b196f3ede2cce53b9d4cc0216f723938c6251f1c24a0665b4a"
+      },
+      {
+        "path": "memory/notes/.gitkeep",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "memory/README.md",
+        "bytes": 521,
+        "sha256": "5d55b8be3b773557550b8f7c557c4d127883247f0a939ff55e02bd1f01f225d9"
+      },
+      {
+        "path": "operations/manifest.json",
+        "bytes": 2296,
+        "sha256": "1ea51dc39b3c9aace91b1bf70a9b4c32700e2c215a5f330ce4b500eceb86345b"
+      },
+      {
+        "path": "package.json",
+        "bytes": 356,
+        "sha256": "c72549ae42a88895f3bb88690b5f0466a58fc3ead8b2695110c5443a7bc83239"
+      },
+      {
+        "path": "README.md",
+        "bytes": 1381,
+        "sha256": "30f2edb68b80088e6f498aee339a57ff97fb74ce5415b1ba10de30168e7ff397"
+      },
+      {
+        "path": "runtime/communication.json",
+        "bytes": 176,
+        "sha256": "0b3e19921b164a25fc9cf6996c07a99d500fd883af0e84fc1ab1152e22485fb1"
+      },
+      {
+        "path": "scripts/agent-cli.mjs",
+        "bytes": 156,
+        "sha256": "c02289accab78e83ca8e5ffa5c80193de0fbe379dfa6a2406c71021f720380f1"
+      },
+      {
+        "path": "scripts/deploy-service.mjs",
+        "bytes": 304,
+        "sha256": "ecad4ede0cd764063ec4520f84ea3963fd98cac53daed51cb1096f0f22a784bb"
+      },
+      {
+        "path": "scripts/healthcheck.mjs",
+        "bytes": 107,
+        "sha256": "093d1a8ad2ff4ea1aa76f1c620c08696f17f3159cf4a59378fba44a68d84a40e"
+      },
+      {
+        "path": "scripts/lib/peer-client.mjs",
+        "bytes": 20925,
+        "sha256": "d42d5fa32bd1abc614e2e71018f7aee42164ceb28cd022b27f9fe1f7e79ae8e6"
+      },
+      {
+        "path": "scripts/memory-status.mjs",
+        "bytes": 601,
+        "sha256": "a97157ad5f2aad1d5203a30619e02072321cd89e2cf814ee415e28767092e1ee"
+      },
+      {
+        "path": "scripts/redaction.mjs",
+        "bytes": 22797,
+        "sha256": "e9c80f29db9d05ef26dc51e3b98b4ecf0730c95377276ffea0ac8878ace01c5c"
+      },
+      {
+        "path": "scripts/server.mjs",
+        "bytes": 156,
+        "sha256": "c02289accab78e83ca8e5ffa5c80193de0fbe379dfa6a2406c71021f720380f1"
+      },
+      {
+        "path": "scripts/service-control.mjs",
+        "bytes": 156,
+        "sha256": "c02289accab78e83ca8e5ffa5c80193de0fbe379dfa6a2406c71021f720380f1"
+      },
+      {
+        "path": "scripts/skills-status.mjs",
+        "bytes": 11219,
+        "sha256": "f1c7d47745d640d6f6b7cbe7175429e9cd68c5f97d564ee161c6f47028d6e6ff"
+      },
+      {
+        "path": "scripts/smoke-test.mjs",
+        "bytes": 1231,
+        "sha256": "1762ebf8a9ef566f8449ce6e8cbbf00c2bba6ca48bbdfc26c56daa88ef6e357e"
+      },
+      {
+        "path": "scripts/tools-status.mjs",
+        "bytes": 525,
+        "sha256": "1b71e4d8d837371fe2764ef347105295e43628ecdf9b868b10eae09257af66a2"
+      },
+      {
+        "path": "skills/candidates.json",
+        "bytes": 3956,
+        "sha256": "2f1cfe3dc272f6b8f8b5d563c63323fa105a2dd5f2d558cbea949c836223910b"
+      },
+      {
+        "path": "skills/lock.json",
+        "bytes": 95,
+        "sha256": "4cdba8041d36ed583e44b8d88b96c5721541f6e338b7b41f67ca996620184b96"
+      },
+      {
+        "path": "skills/manifest.json",
+        "bytes": 4004,
+        "sha256": "27daf4ff4d91d786ebfccd809ba423720a7764129c014d980a8764be897cded5"
+      },
+      {
+        "path": "skills/README.md",
+        "bytes": 765,
+        "sha256": "8e27b59005a622834153a4c66c5ac27935d04ee08e0b4a45a6d88c9a6a228ad1"
+      },
+      {
+        "path": "tests/service-lifecycle.test.mjs",
+        "bytes": 2814,
+        "sha256": "4789dafef7c6fc7845651052c3564cf1d5909e9b7cb2965b5db6b3c7a2dfd4b3"
+      },
+      {
+        "path": "tests/structure.test.mjs",
+        "bytes": 1721,
+        "sha256": "debc5a2c785f1b1d2c48bbb87fd86991b8fbac4d10c7b4fa1976f080b4728e28"
+      },
+      {
+        "path": "tools/browser-manual/README.md",
+        "bytes": 289,
+        "sha256": "eb9a662a1f1b60b71e31ea6a21ad6eecf4499530dcb078a52a6faf3d210eaa64"
+      },
+      {
+        "path": "tools/cli-script/README.md",
+        "bytes": 326,
+        "sha256": "9fc8673622f4ed61ff03c36959e18986940e26a13f5440c9e2c53b86ed48e380"
+      },
+      {
+        "path": "tools/manifest.json",
+        "bytes": 1220,
+        "sha256": "00e62ec3508a45f260da3332448173abd9f340d78072bbdce58c591f3f85320c"
+      },
+      {
+        "path": "tools/README.md",
+        "bytes": 1259,
+        "sha256": "dc895b852ae3defce3fff29ec3bdd31ac449206c7fc27115bead73a4e9e463bb"
+      },
+      {
+        "path": "tools/skill-pack/README.md",
+        "bytes": 348,
+        "sha256": "243b480c10d6f3ed3c890b770225d9d3b3d983afd50edc6184b0053b639f903e"
+      },
+      {
+        "path": "tools/workflow/README.md",
+        "bytes": 284,
+        "sha256": "78aeaf89c63e25a3b0ecee9bdca5a4e24b41a7b6965c250d18ec2b5684cf02de"
+      },
+      {
+        "path": "workflows/user-training.md",
+        "bytes": 1076,
+        "sha256": "92a5180257cc81f56bdca96822519d3e2c68c446d94ed59b90d71f90095ace9c"
+      }
     ]
   }
 }

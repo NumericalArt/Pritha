@@ -84,6 +84,64 @@ test('malformed intent, authority fields, existing targets and missing capabilit
     const missing=fixture(t,'claude',capabilities),r=missing.make();await assert.rejects(r.create(base),{code:'voice_factory_tools_unavailable'});assert.equal(r.registry.list().data.length,0);assert.equal(fs.existsSync(path.join(missing.stateRoot,'agents','voice-factory')),false);
   }
 });
+test('Local keeps the operator port across chat resumes and uses it for collision checks, the Contract and replay',{timeout:60000},async t=>{
+  const f=fixture(t,'local'),runtime=f.make(),binding=(await runtime.create(create())).binding;
+  const brief={identity:{name:'Typed Child',slug:'typed-child'},goal:'Check a proof revision.',user:'Print operator',
+    successCriteria:['Matching revisions pass.'],coreFunctions:['Compare revisions'],technical:{runtimeFamily:'api',serviceMode:'process',primaryInterface:'api',secondaryInterfaces:'none',childModelProvider:'none',childModelId:'none'}};
+  const args={brief,build_token_budget:10000};
+  const operatorBrief=structuredClone(args);delete operatorBrief.brief.identity.slug;operatorBrief.brief.technical.port='3116';
+  const send=async(r,id,text)=>{
+    const index=f.runs.length;
+    await r.start(binding.chatId,{...message(id),input:[{type:'text',text}]});await until(()=>f.runs.length>index);
+    return f.runs[index];
+  };
+  const first=await send(runtime,'operator_port_first','Create this child.\n'+JSON.stringify(operatorBrief));
+  first.resolve({ok:true,processTreeExited:true});await until(()=>runtime.active.size===0);
+  const resumed=f.make(),retry=await send(resumed,'operator_port_retry','Continue. A diagnostic mentioned http://127.0.0.1:3000.');
+  assert.equal(retry.input.hostExecutionContext.readRequestedFactoryPort(),'3116');
+  const sibling=path.join(f.agentParent,'other-child');
+  fs.mkdirSync(path.join(sibling,'operations'),{recursive:true});fs.writeFileSync(path.join(sibling,'AGENTS.md'),'# Sibling\n');
+  fs.writeFileSync(path.join(sibling,'operations/manifest.json'),JSON.stringify({health_url:'http://127.0.0.1:3116/health'}));
+  await assert.rejects(retry.host.call('factory_step',{action:'init',...args}),{field:'brief.technical.port',message:/Port 3116 is already declared/});
+  retry.resolve({ok:true,processTreeExited:true});await until(()=>resumed.active.size===0);
+  fs.writeFileSync(path.join(sibling,'operations/manifest.json'),JSON.stringify({health_url:'http://127.0.0.1/health'}));
+  const port80=await send(resumed,'operator_http_default','HTTP port: 80');
+  await assert.rejects(port80.host.call('factory_init',args),{code:'factory_requested_port_in_use'});
+  port80.resolve({ok:true,processTreeExited:true});await until(()=>resumed.active.size===0);
+  const own=await send(resumed,'operator_control_center_port','HTTP port: '+(process.env.PRITHA_CONTROL_CENTER_PORT || 3420));
+  await assert.rejects(own.host.call('factory_init',args),{code:'factory_requested_port_in_use'});
+  own.resolve({ok:true,processTreeExited:true});await until(()=>resumed.active.size===0);
+  const selected=await send(resumed,'operator_port_change','HTTP port: 3179');
+  const result=await selected.host.call('factory_step',{action:'init',...args});
+  assert.equal(result.isError,false,JSON.stringify(result.content));
+  const paths=voiceFactoryPaths({root,stateRoot:f.stateRoot,agentParent:f.agentParent,slug:'typed-child'});
+  const session=loadVoiceFactory(paths,{chatId:binding.chatId,connectorId:'local'});
+  assert.equal(JSON.parse(fs.readFileSync(path.join(paths.directory,'brief.json'))).technical.port,'3179');
+  assert.match(factoryArtifact(paths,session,'contract').text,/TYPED_CHILD_PORT=3179\b/);
+  const wrong=structuredClone(args);wrong.brief.technical.port='3000';
+  const replay=await selected.host.call('factory_step',{action:'init',...wrong});
+  const operationId=JSON.parse(result.content[0].text).operationId;
+  assert.ok(operationId);assert.equal(JSON.parse(replay.content[0].text).operationId,operationId);
+  assert.equal(session.contractApproval,undefined);
+  selected.resolve({ok:true,processTreeExited:true});await until(()=>resumed.active.size===0);
+});
+
+test('a Local port selection is scoped to the child and to user messages through the admitted turn',async t=>{
+  const runtime=fixture(t,'local').make(),binding=(await runtime.create(create())).binding;
+  const save=(id,text)=>runtime.registry.reserveTurn(binding.chatId,{clientMessageId:id,text,request:message(id),attachments:[]}).turn.turnId;
+  const other=save('other_child_port',JSON.stringify({brief:{identity:{slug:'another-child'},technical:{port:'3100'}}}));
+  const direct=save('direct_child_port',JSON.stringify({identity:{name:'Typed Child'},technical:{port:80}}));
+  assert.equal(runtime.registry.requestedFactoryPort(binding,direct),'80');
+  const first=save('first_child_port','Use HTTP port 3116.');
+  const conflict=save('two_child_ports','HTTP port: 3121\nHTTP port: 3122');
+  const range=save('invalid_child_port','HTTP port: 70000');
+  const change=save('later_child_port','technical.port=3188');
+  assert.equal(runtime.registry.requestedFactoryPort(binding,other),null);
+  assert.equal(runtime.registry.requestedFactoryPort(binding,first),'3116');
+  for(const id of [conflict,range])assert.throws(()=>runtime.registry.requestedFactoryPort(binding,id),{code:'factory_requested_port_invalid'});
+  assert.equal(runtime.registry.requestedFactoryPort(binding,change),'3188');
+});
+
 test('typed entry prepares private drafts without a redundant approval and cannot adopt its draft in another chat',{timeout:60000},async t=>{
   const f=fixture(t),runtime=f.make(),binding=(await runtime.create(create())).binding;
   await runtime.start(binding.chatId,message('typed_worker_turn'));await until(()=>f.runs.length===1);const run=f.runs[0];
