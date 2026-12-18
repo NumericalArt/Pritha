@@ -19,6 +19,8 @@ Open the installer for your computer. Pritha includes Node.js, opens the local C
 
 Pritha opens **Connect & chat** on every launch. The English setup guide works offline. To activate your assistant, choose OpenRouter, OpenAI, Anthropic or NeuralDeep, enter an API key and click **Activate assistant**. You can also use a compatible key from **Settings**. OpenRouter defaults to free models. Open **Help** on any screen to ask about its controls. When you need files or tools, use **Continue in Task Chat** and review the draft before sending. [Desktop guide](docs/desktop.md) · [Инструкция на русском](README.ru.md)
 
+In the desktop app, **Knowledge** searches your local library offline. Try searching for `bootstrap`. To sign in to an installed Codex runtime, expand **Other chat connections** in Connect & chat.
+
 From v0.3.0, Pritha announces new stable releases in Control Center. Choose **Review update** for the changes and your installer, or **Remind me tomorrow**. You can also use **Settings → General → Pritha updates**. For v0.2.1 or earlier, download the new installer once using the table above.
 
 The Mac and Windows downloads currently lack a publisher certificate. Gatekeeper or SmartScreen may stop the first launch. [Release details](https://github.com/NumericalArt/Pritha/releases/latest)

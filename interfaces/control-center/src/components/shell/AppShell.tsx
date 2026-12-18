@@ -14,17 +14,19 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <PrithaRealtimeProvider>
       <ControlCenterStatusProvider initialStatus={initialStatus}>
-        <AssistantProvider><PageHelp desktop={desktop}>
-        <div className="app-shell">
-          <Sidebar desktop={desktop} />
-          <PrithaUpdatesProvider>
-            <div className="content-shell">
-              <MobileShell />
-              <main className="app-main"><PrithaReleaseNotice />{children}</main>
+        <AssistantProvider>
+          <PageHelp desktop={desktop}>
+            <div className="app-shell">
+              <Sidebar desktop={desktop} />
+              <PrithaUpdatesProvider>
+                <div className="content-shell">
+                  <MobileShell />
+                  <main className="app-main"><PrithaReleaseNotice />{children}</main>
+                </div>
+              </PrithaUpdatesProvider>
             </div>
-          </PrithaUpdatesProvider>
-        </div>
-        </PageHelp></AssistantProvider>
+          </PageHelp>
+        </AssistantProvider>
       </ControlCenterStatusProvider>
     </PrithaRealtimeProvider>
   );

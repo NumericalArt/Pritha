@@ -32,7 +32,17 @@ test("opening Pritha starts the offline guide and connects the provider chosen i
   await page.getByLabel("Use a key from Settings").check();
   await expect(page.getByLabel("Assistant API key")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Activate assistant" })).toBeEnabled();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const taskLink = page.getByRole("navigation", { name: "Mobile primary" }).getByRole("link", { name: "Task Chat" });
+  await expect(taskLink).not.toHaveAttribute("aria-current", "page");
   expect(assistantPosts).toEqual([]);
+  // This isolated Control Center has an empty Settings store. Exercise the
+  // shipped activation route without consulting a real provider account.
+  await provider.selectOption("openai");
+  await page.getByLabel("Use a key from Settings").check();
+  await page.getByRole("button", { name: "Activate assistant" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "no usable API key" })).toBeVisible();
+  await expect(page.getByLabel("Setup question")).toBeEnabled();
 });
 
 test("Help covers each page and preserves a Task Chat draft on a small screen", async ({ page }) => {

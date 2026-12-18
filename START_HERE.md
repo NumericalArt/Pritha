@@ -27,7 +27,7 @@ history or change the provider/model of an existing conversation.
 
 ## Open the desktop Control Center
 
-Open the installer and choose a connection on **Connect & chat** to send your first message. Use **Browse Knowledge offline** to search the local library. The installer includes Node.js. [Download Pritha](README.md#download-the-desktop-app) · [Desktop guide](docs/desktop.md)
+Open Pritha to start in the offline setup guide. Choose **Assistant provider**, enter your API key and click **Activate assistant** to use **Help** on every screen. You can ask the guide a question before connecting a provider. Use **Browse Knowledge offline** to search the local library. The installer includes Node.js. [Download Pritha](README.md#download-the-desktop-app) · [Desktop guide](docs/desktop.md)
 
 ## First search
 

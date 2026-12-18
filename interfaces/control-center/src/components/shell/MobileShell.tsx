@@ -70,7 +70,7 @@ export function MobileShell() {
       <nav className="mobile-bottom-nav" aria-label="Mobile primary">
         {mobileNavItems.map((item) => {
           const Icon = item.icon;
-          const active = pathname === item.href || pathname.startsWith(item.href);
+          const active = pathname === item.href || (pathname.startsWith(item.href + "/") && pathname !== "/task-chat/direct");
           return (
             <Link href={item.href} onClick={() => beginNavigation(item.href)} aria-current={active ? "page" : undefined} className={`mobile-nav-item ${active ? "active" : ""}`} key={item.href}>
               <MobileNavContent icon={Icon} label={item.label} />
