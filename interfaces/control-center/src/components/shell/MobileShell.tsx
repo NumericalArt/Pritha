@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { mobileNavItems } from "@/lib/routes";
 import { PrithaLogoPlaceholder } from "@/components/primitives/PrithaLogoPlaceholder";
 import { LoaderCircle } from "lucide-react";
+import { HelpButton } from "@/components/assistant/PageHelp";
 import { useEffect, useRef } from "react";
 import { reportControlCenterUiActivity } from "@/lib/codex-chat/ui-activity-client";
 
@@ -76,6 +77,7 @@ export function MobileShell() {
             </Link>
           );
         })}
+        <HelpButton mobile />
       </nav>
     </div>
   );

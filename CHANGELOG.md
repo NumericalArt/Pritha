@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format follows Keep a Changelog, and this project uses semantic versioning for public releases.
 
+## 0.5.0 — Offline startup and Help on every screen
+
+- Open Pritha directly in the English offline setup guide on every launch, including after an upgrade.
+- Choose OpenRouter, OpenAI, Anthropic or NeuralDeep, then activate a persistent Pritha assistant with your key or a connection from Settings. OpenRouter selects a free model by default.
+- Open **Help** from desktop or mobile navigation to ask about the current page and return to your work. The assistant remembers the conversation across screens and launches.
+- Use **Continue in Task Chat** to carry the conversation and your next request into an editable draft for files and tools. One-time desktop connections remain available under **Other chat connections**.
+
 ## 0.4.0 — Agent delegation and Task Chat recovery
 
 - Give one local agent permission to delegate a specific task to another. The operator reviews the capability, grants access and enables delegation for the instance. A caller reports when its specialist is unavailable.

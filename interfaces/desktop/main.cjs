@@ -95,23 +95,7 @@ async function start() {
     if (details.webContentsId === view.id && local(details.url)) details.requestHeaders["X-Pritha-Desktop"] = ready.secret;
     callback({ requestHeaders: details.requestHeaders });
   });
-  const lastPageFile = path.join(profile, "State", "desktop-last-page");
-  const pages = new Set(["/task-chat/direct", "/agents", "/knowledge", "/settings", "/voice", "/dev", "/task-chat"]);
-  let lastPage = "/task-chat/direct";
-  try {
-    const saved = fs.readFileSync(lastPageFile, "utf8");
-    if (pages.has(saved)) lastPage = saved;
-  } catch { /* A fresh profile opens the model connection screen. */ }
-  const rememberPage = (_event, url) => {
-    if (!local(url)) return;
-    const route = new URL(url).pathname;
-    if (!pages.has(route) || route === lastPage) return;
-    lastPage = route;
-    try { fs.writeFileSync(lastPageFile, route, { mode: 0o600 }); } catch { /* Navigation still works. */ }
-  };
-  view.on("did-navigate", rememberPage);
-  view.on("did-navigate-in-page", rememberPage);
-  await window.loadURL(origin + lastPage);
+  await window.loadURL(origin + "/task-chat/direct?connect=help");
 }
 
 function failed(error) {

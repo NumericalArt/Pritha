@@ -6,16 +6,13 @@ import { ContinueConversation, type Message } from "./ContinueConversation";
 import { SetupGuide } from "./SetupGuide";
 import styles from "./direct.module.css";
 
-const connections = {
-  openai: { label: "OpenAI · API", name: "OpenAI", keys: "https://platform.openai.com/api-keys" },
-  claude: { label: "Claude · Anthropic API", name: "Claude", keys: "https://platform.claude.com/settings/keys" },
-  openrouter: { label: "OpenRouter · API", name: "OpenRouter", keys: "https://openrouter.ai/settings/keys" },
-  neuraldeep: { label: "NeuralDeep · API", name: "NeuralDeep", keys: "https://neuraldeep.ru" },
-} as const;
+import { connections } from "@/lib/assistant-guide";
+import { useAssistant } from "@/components/assistant/AssistantProvider";
+import { AssistantActivation, AssistantConversation } from "@/components/assistant/AssistantPanel";
+
 type ApiProvider = keyof typeof connections;
 type Connection = ApiProvider | "codex" | "help";
 type Model = { id: string; label: string };
-const savedConnection = "pritha-desktop-connection-v1";
 const previousChat = "pritha-desktop-direct-chat-v1";
 const openRouterFreePreference = "pritha-desktop-openrouter-free-only-v1";
 
@@ -23,51 +20,72 @@ function isConnection(value: unknown): value is Connection {
   return typeof value === "string" && (value === "codex" || value === "help" || Object.hasOwn(connections, value));
 }
 
-export function DirectChat() {
-  const [connection, setConnection] = useState<Connection>("help");
-  const [startFree, setStartFree] = useState(false);
-  function choose(value: Connection, onlyFree = false) {
-    setStartFree(onlyFree);
+export function DirectChat({ desktop, requested, initialProvider }: { desktop: boolean; requested?: string; initialProvider?: string }) {
+  const assistant = useAssistant();
+  const [connection, setConnection] = useState<Connection>(desktop && isConnection(requested) ? requested : "help");
+  const [setupProvider, setSetupProvider] = useState<ApiProvider>(
+    initialProvider && Object.hasOwn(connections, initialProvider) ? initialProvider as ApiProvider : "openrouter");
+  const activation = useRef<HTMLElement>(null);
+  const [advanced, setAdvanced] = useState(false);
+  function choose(value: Connection) {
     setConnection(value);
-    try { localStorage.setItem(savedConnection, value); } catch { /* Applies for this visit. */ }
+    setAdvanced(value !== "help");
+    const url = new URL(window.location.href);
+    url.searchParams.set("connect", value);
+    url.searchParams.delete("assistantProvider");
+    window.history.replaceState(window.history.state, "", url);
   }
-  useEffect(() => {
-    const requested = new URLSearchParams(location.search).get("connect");
-    if (isConnection(requested)) { setConnection(requested); return; }
-    try {
-      const saved = localStorage.getItem(savedConnection);
-      if (isConnection(saved)) setConnection(saved);
-      else if (localStorage.getItem(previousChat)) setConnection("openrouter");
-    } catch { /* Connection selection is still available with storage disabled. */ }
-  }, []);
   return <section className={styles.chat}>
     <h1>Connect &amp; chat</h1>
-    <label className={styles.field}>Connection
-      <select value={connection} onChange={event => {
-        const value = event.currentTarget.value;
-        if (!isConnection(value)) return;
-        choose(value);
+    {connection === "help" && <>
+      <h2>Offline setup guide</h2>
+      <p><a href="#offline-setup-question">Ask the offline guide</a> without a key, or connect a provider to keep a Pritha assistant available from Help.</p>
+      <section ref={activation}>{assistant.connection ? <AssistantConversation screen="connect" manage /> :
+        <AssistantActivation key={setupProvider} provider={setupProvider} onProvider={setSetupProvider} />}</section>
+      <SetupGuide connect={provider => {
+        if (provider === "codex") {
+          if (desktop) choose("codex");
+          else window.location.assign("/settings");
+          return;
+        }
+        setSetupProvider(provider);
+        requestAnimationFrame(() => {
+          activation.current?.scrollIntoView({ block: "center" });
+          activation.current?.querySelector<HTMLElement>('input[type="password"], textarea')?.focus({ preventScroll: true });
+        });
+      }} />
+    </>}
+    {desktop && <details className={styles.advanced} open={advanced || connection !== "help"}
+      onToggle={event => {
+        setAdvanced(event.currentTarget.open);
+        if (!event.currentTarget.open && connection !== "help") choose("help");
       }}>
-        <option value="help">Setup guide · offline</option>
-        <optgroup label="Installed application"><option value="codex">Codex · App Server</option></optgroup>
-        <optgroup label="Text chat with an API key">{Object.entries(connections).map(([id, info]) =>
-          <option value={id} key={id}>{info.label}</option>)}</optgroup>
-      </select>
-    </label>
-    {connection === "help" ? <SetupGuide connect={provider => choose(provider, provider === "openrouter")} /> :
-      connection === "codex" ? <CodexConnection /> : <ApiChat key={connection} provider={connection} startFree={startFree} />}
+      <summary>Other chat connections</summary>
+      <label className={styles.field}>Connection
+        <select value={connection} onChange={event => {
+          const value = event.currentTarget.value;
+          if (isConnection(value)) choose(value);
+        }}>
+          <option value="help">Setup guide · offline</option>
+          <optgroup label="Installed application"><option value="codex">Codex · App Server</option></optgroup>
+          <optgroup label="Text chat with an API key">{Object.entries(connections).map(([id, info]) =>
+            <option value={id} key={id}>{info.label}</option>)}</optgroup>
+        </select>
+      </label>
+      {connection === "codex" ? <CodexConnection /> : connection !== "help" && <ApiChat key={connection} provider={connection} />}
+    </details>}
     {connection !== "help" && <button type="button" className="codex-text-action" onClick={() => choose("help")}>Ask the setup guide</button>}
-    <Link className={styles.offline} href="/knowledge">Browse Knowledge offline</Link>
+    {desktop && <Link className={styles.offline} href="/knowledge">Browse Knowledge offline</Link>}
   </section>;
 }
 
-function ApiChat({ provider, startFree }: { provider: ApiProvider; startFree: boolean }) {
+function ApiChat({ provider }: { provider: ApiProvider }) {
   const info = connections[provider];
   const storage = provider === "openrouter" ? previousChat : previousChat + "-" + provider;
   const [messages, setMessages] = useState<Message[]>([]);
   const [model, setModel] = useState("");
   const [models, setModels] = useState<Model[]>([]);
-  const [freePreference, setFreePreference] = useState<boolean | null>(startFree ? true : null);
+  const [freePreference, setFreePreference] = useState<boolean | null>(null);
   const freeOnly = provider === "openrouter" && (freePreference ?? (messages.length > 0 && model.endsWith(":free")));
   const [key, setKey] = useState("");
   const [draft, setDraft] = useState("");
@@ -82,13 +100,10 @@ function ApiChat({ provider, startFree }: { provider: ApiProvider; startFree: bo
 
   useEffect(() => {
     if (provider === "openrouter") {
-      if (startFree) chooseFreeModels(true);
-      else {
-        try {
-          const saved = localStorage.getItem(openRouterFreePreference);
-          if (saved === "true" || saved === "false") setFreePreference(saved === "true");
-        } catch { /* Use the saved conversation's model when available. */ }
-      }
+      try {
+        const saved = localStorage.getItem(openRouterFreePreference);
+        if (saved === "true" || saved === "false") setFreePreference(saved === "true");
+      } catch { /* Use the saved conversation's model when available. */ }
     }
     try {
       const row = JSON.parse(localStorage.getItem(storage) || "null");
@@ -98,7 +113,7 @@ function ApiChat({ provider, startFree }: { provider: ApiProvider; startFree: bo
       }
     } catch { /* Saved history is optional. */ }
     return () => active.current?.abort();
-  }, [storage, provider, startFree]);
+  }, [storage, provider]);
 
   async function submit(action: "models" | "message") {
     if (active.current || !key.trim() || (action === "message" && (!draft.trim() || !model.trim()))) return;
