@@ -25,3 +25,16 @@ bd9b5afa54ef758e413d8d69ba840346000d2a88:03_reviews/2026-09-06-pritha-pre-pilot-
 
 # localStorage key name, not a credential
 6e9f731bd2b62c063e6e96bdf176cc88fd0fb145:interfaces/control-center/src/components/voice/usePrithaRealtime.ts:generic-api-key:196
+
+# Reviewed 2026-12-19. Imported copies of the already reviewed synthetic token digest
+# and instance key in the communication contract fixture.
+4a7f03c359262e2a59b13ce11ba8bb200bcdfec4:tests/fixtures/agent-communication/documents.json:generic-api-key:149
+4a7f03c359262e2a59b13ce11ba8bb200bcdfec4:tests/fixtures/agent-communication/documents.json:generic-api-key:266
+
+# The peer design and peer trial tests use the same synthetic negative-test credential.
+# Limit the exception to each reviewed line in its original commit.
+4a7f03c359262e2a59b13ce11ba8bb200bcdfec4:tests/agents-mother-peer-design.test.mjs:generic-api-key:222
+4a7f03c359262e2a59b13ce11ba8bb200bcdfec4:tests/agents-mother-peer-design.test.mjs:generic-api-key:226
+d70c05a7cb03a36f2c5dbe7efdf6858e5a820007:tests/agents-mother-peer-design.test.mjs:generic-api-key:223
+d70c05a7cb03a36f2c5dbe7efdf6858e5a820007:tests/agents-mother-peer-design.test.mjs:generic-api-key:227
+9d9f61a52425fbf6556193a091df7ff47cd8f84f:tests/agents-mother-peer-trial.test.mjs:generic-api-key:290
