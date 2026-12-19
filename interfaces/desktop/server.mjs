@@ -51,7 +51,8 @@ const server = createServer((req, res) => {
   const a2aPeer = (req.method === "GET" || req.method === "POST") &&
     /^\/api\/a2a\/[A-Za-z0-9][A-Za-z0-9._-]{0,159}(?:\?A2A-Version=\d+(?:\.\d+){0,2})?$/.test(req.url || "");
   const childPeer = childRequest && (nativePeer || a2aPeer) && /^[a-f0-9]{64}$/.test(bearer);
-  if (!handle || req.headers.host !== new URL(origin).host || (!childDictionary && !childPeer && req.headers["x-pritha-desktop"] !== secret)) {
+  const childModel = childRequest && req.method === "POST" && req.url === "/api/child-model" && /^[a-f0-9]{64}$/.test(bearer);
+  if (!handle || req.headers.host !== new URL(origin).host || (!childDictionary && !childPeer && !childModel && req.headers["x-pritha-desktop"] !== secret)) {
     res.writeHead(403).end();
     return;
   }

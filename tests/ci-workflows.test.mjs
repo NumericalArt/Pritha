@@ -32,7 +32,7 @@ test("workflows use a Node.js version that the Control Center supports", () => {
   assert.ok(minimum);
   for (const file of readdirSync(workflows).filter((name) => /\.ya?ml$/.test(name))) {
     const text = read(path.join(workflows, file));
-    const versions = [...text.matchAll(/node-version: (\d+)/g), ...text.matchAll(/^\s+- (\d+)$/gm)].map((match) => Number(match[1]));
+    const versions = [...text.matchAll(/node-version:\s*["']?(\d+)/g), ...text.matchAll(/^\s+- (\d+)$/gm)].map((match) => Number(match[1]));
     assert.ok(versions.length > 0, `${file} selects a Node.js version`);
     for (const version of versions) assert.ok(version >= Number(minimum[1]), `${file} uses Node.js ${version}`);
   }
@@ -45,6 +45,7 @@ test("Dependabot watches the directory that holds the runtime dependencies", () 
     directory: /directory: (\S+)/.exec(entry)?.[1],
   }));
   assert.ok(entries.some((entry) => entry.ecosystem === "npm" && entry.directory === "/interfaces/control-center"));
+  assert.ok(entries.some((entry) => entry.ecosystem === "npm" && entry.directory === "/interfaces/desktop"));
   assert.ok(entries.some((entry) => entry.ecosystem === "github-actions"));
   assert.ok(entries.some((entry) => entry.ecosystem === "pip"));
   // The lockfile that Dependabot must see exists where the entry points.

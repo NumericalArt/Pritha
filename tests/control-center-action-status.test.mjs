@@ -6,7 +6,7 @@ import {createProbeCache} from '../scripts/lib/async-probe.mjs';
 
 const source=fs.readFileSync('interfaces/control-center/src/lib/control-center/server.ts','utf8');
 const tree=ts.createSourceFile('server.ts',source,ts.ScriptTarget.Latest,true);
-const functions=new Set(['controlCenterStatusCacheKey','getControlCenterStatus','getControlCenterAgent','runAgentRuntimeAction']);
+const functions=new Set(['controlCenterStatusCacheKey','getControlCenterStatus','getControlCenterAgent','runAgentRuntimeAction','runLockedRuntimeAction']);
 const declarations=tree.statements.filter(node=>
   ts.isFunctionDeclaration(node)&&functions.has(node.name?.text) ||
   ts.isVariableStatement(node)&&node.declarationList.declarations.some(d=>d.name.getText(tree)==='statusReadCache'));
@@ -20,6 +20,7 @@ function fixture({family=false,granted=family,peer='none'}={}){
   // Freeze cache time: the next read must observe the action without waiting
   // for expiry. Only process execution and host diagnostics are fixtures.
   const context={
+    acquireChildRuntimeLock:()=>({release(){}}), approvedChildModel:()=>null,
     sharedProbeCache:(_name,options)=>createProbeCache({...options,now:()=>0}),
     resolvePrithaRoot:()=>root,
     resolvePrithaStateRoot:r=>r+'/state',

@@ -8,6 +8,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
+import {createHash} from "node:crypto";
+import {issueChildModelConnection,revokeChildModelConnection} from "../../scripts/lib/child-model-broker.mjs";
+import {childProviderConfiguration} from "../../scripts/lib/child-provider-configuration.mjs";
+import {readAgentCatalog} from "../../scripts/agents-mother/identity.mjs";
 import { checkPeerGateway } from "../../tests/helpers/agent-communication-http-check.mjs";
 import { issueFamilyConnection, reviewFamilyGrant, revokeFamilyConnection } from "../../scripts/family-memory/access.mjs";
 
@@ -64,6 +68,27 @@ async function checkChildDictionary(origin) {
     await rm(file, { force: true });
     await rm(project, { recursive: true, force: true });
   }
+}
+async function checkChildModel(origin) {
+  const ctx={root:path.join(profile,"Workspace"),stateRoot:path.join(profile,"State"),agentParent:path.join(profile,"Agents")};
+  const slug="desktop-model-fixture", projectPath=path.join(ctx.agentParent,slug), file=path.join(ctx.stateRoot,"agents","contracts",slug+".md");
+  const config=childProviderConfiguration({childModelProvider:"openai",childModelId:"gpt-4.1-mini",childModelConnection:"pritha",childMaxOutputTokens:16});
+  const contract=["---","id: desktop-model-contract","type: agent-contract","agent_id: "+slug,"status: accepted","---","- Agent name: "+slug,"- Target folder: "+projectPath,
+    "- Child model provider: openai","- Child model ID: gpt-4.1-mini","- Child model connection: pritha","- Child maximum output tokens: 16",""].join("\n");
+  await mkdir(path.join(projectPath,"runtime"),{recursive:true});await mkdir(path.dirname(file),{recursive:true});
+  await writeFile(path.join(projectPath,"AGENTS.md"),"# Disposable model agent\n");await writeFile(path.join(projectPath,"runtime","provider.json"),JSON.stringify(config));await writeFile(file,contract);
+  try {
+    const agent=readAgentCatalog({...ctx,fresh:true}).agents.find(a=>a.agentId===slug);
+    assert.ok(agent && agent.projectPath===projectPath);
+    const binding={...ctx,agentId:agent.id,projectPath,configuration:config,contractHash:createHash("sha256").update(contract).digest("hex"),port:Number(new URL(origin).port)};
+    const {PRITHA_CHILD_MODEL_TOKEN:token}=issueChildModelConnection(binding);
+    const post=credential=>fetch(origin+"/api/child-model",{method:"POST",headers:{"content-type":"application/json",...(credential?{authorization:"Bearer "+credential}:{})},
+      body:JSON.stringify({requestId:"desktop-model-probe-0001",input:{messages:[{role:"user",content:"OK"}]}})});
+    assert.equal((await post()).status,403);
+    const admitted=await post(token);assert.equal((await admitted.json()).error,"provider_pending_auth","the authorized request reaches the selected provider in the credential-free fixture");
+    revokeChildModelConnection(binding);
+    const revoked=await post(token);assert.equal(revoked.status,403);assert.equal((await revoked.json()).error,"pritha_connection_revoked");
+  } finally {await rm(file,{force:true});await rm(projectPath,{recursive:true,force:true});}
 }
 let application;
 let origin;
@@ -130,6 +155,9 @@ try {
         }
         return chunks.size;
       });
+      const diagnostics = await api("/api/diagnostics");
+      assert.equal(diagnostics.status, 200);
+      assert.ok(Array.isArray(diagnostics.body.modules) && Array.isArray(diagnostics.body.registry), "packaged diagnostics must return its module and registry data");
       console.log("Verified eight Control Center pages and " + checked + " packaged JavaScript chunks.");
       assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
       const connection = page.getByRole("combobox", { name: "Connection", exact: true });
@@ -293,6 +321,7 @@ try {
     await page.getByRole("link", { name: "Back to results" }).waitFor();
     if (visit === 2) {
       await checkChildDictionary(origin);
+      await checkChildModel(origin);
       await checkPeerGateway(origin, {
         root: path.join(profile, "Workspace"),
         stateRoot: path.join(profile, "State"),

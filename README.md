@@ -19,7 +19,7 @@ Open the installer for your computer. Pritha includes Node.js, opens the local C
 
 On first launch, **Connect & chat** opens an English setup guide that works offline. Ask how to use a free OpenRouter model or connect an existing OpenAI, Anthropic, or NeuralDeep key. You can also sign in to an installed Codex runtime. When you need files or tools, choose **Continue in Task Chat**, review the draft, select a ready task provider, and send. **Knowledge** also works offline. Try searching for `bootstrap`. [Desktop guide](docs/desktop.md) · [Инструкция на русском](README.ru.md)
 
-From v0.3.0, Pritha announces new stable releases in Control Center. Choose **Review update** for the changes and your installer, or **Remind me tomorrow**. You can also use **Settings → General → Pritha updates**. For v0.2.1 or earlier, download the new installer once using the table above.
+Pritha announces new stable releases in Control Center. Choose **Review update** for the changes and your installer, or **Remind me tomorrow**. You can also use **Settings → General → Pritha updates**. For v0.2.1 or earlier, download the new installer once using the table above.
 
 The Mac and Windows downloads currently lack a publisher certificate. Gatekeeper or SmartScreen may stop the first launch. [Release details](https://github.com/NumericalArt/Pritha/releases/latest)
 
@@ -57,12 +57,12 @@ agent projects, contracts, registry and history belong to each local installatio
 
 1. In **Settings**, choose a ready provider that supports agent creation. Start a new **Task Chat** and ask it to build an agent. To set the project name yourself, select **Create new agent** and enter a name such as `release-notes`.
 2. Describe what goes in and what should come out. For example, “Build an agent that reads two release notes and lists the changes that require me to update my configuration. Return an empty list if no change is required.”
-3. Review the **Contract** for the agent’s tools, permissions and build budget. Then review the **Outcome Spec** for the result and the examples that will count as success. In v0.3.0, you approve these separately before the build.
+3. Review the **Contract** for the agent’s tools, permissions and build budget. Then review the **Outcome Spec** for the result and the examples that will count as success. The factory follows the approval policy saved for that agent.
 4. Try the checked version yourself. For API agents with protected HTTP and CLI examples, the delivery panel shows the project or build directory, the verified commit, a command to run and the output Pritha observed. You decide whether to accept the result.
 
 ### Choose the provider for Pritha and the model for the agent
 
-**Task Chat** supports Codex, Claude Code, OpenRouter, Local, and NeuralDeep. Choose the provider you prefer for new chats. Existing chats keep their provider and model. Settings shows the runtime, credentials and capabilities available for each. The external task connectors with tools require a supported CLI and the macOS sandbox in v0.3.0. Offline knowledge search and the desktop text chat have different requirements. [Provider setup](START_HERE.md) · [Connect Claude](docs/claude-connection.md)
+**Task Chat** supports Codex, Claude Code, OpenRouter, Local, and NeuralDeep. Choose the provider you prefer for new chats. Existing chats keep their provider and model. Settings shows the runtime, credentials and capabilities available for each. The external task connectors with tools require a supported CLI and the macOS sandbox. Offline knowledge search and the desktop text chat have different requirements. [Provider setup](START_HERE.md) · [Connect Claude](docs/claude-connection.md)
 
 Choose the model for the finished agent according to its job. A deterministic agent can run without a model. If the agent needs the built-in API client, specify the exact Anthropic, OpenRouter, or NeuralDeep model in its contract. The agent uses its own credentials, independently of the model that built it. [Child model setup](07_workflows/child-provider-setup.md)
 
@@ -161,3 +161,9 @@ node scripts/quality-gate.mjs
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+### Official desktop signing
+
+Release maintainers can run **Signed desktop installers** on the protected main branch. Configure the GitHub environment `desktop-release` with required reviewers. The workflow builds both macOS architectures with a Developer ID Application certificate, notarizes the app, and verifies its stapled ticket before the packaged smoke test. Windows verifies the installer and the installed executable against the configured publisher. The workflow retains tested artifacts for manual release.
+
+The macOS job reads environment secrets `MAC_CERTIFICATE`, `MAC_CERTIFICATE_PASSWORD`, `APPLE_ID` and `APPLE_APP_SPECIFIC_PASSWORD`, with environment variables `MAC_CERTIFICATE_NAME` and `APPLE_TEAM_ID`. Windows reads `WINDOWS_CERTIFICATE` and `WINDOWS_CERTIFICATE_PASSWORD`, and compares the Authenticode certificate subject with `WINDOWS_SIGNER_SUBJECT`. Configure the signing mechanism supported by your certificate issuer before running the job.
