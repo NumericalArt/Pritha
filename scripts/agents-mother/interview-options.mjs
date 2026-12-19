@@ -18,7 +18,6 @@ export function prepareInterviewOptions(input={}){
     const communication=activeCommunication(options.communication);
     if(communication)options.communication=communication;else delete options.communication;
   }
-  if(options['child-provider'] && options['child-provider']!=='none')options['child-connection'] ||= 'pritha';
   childProviderConfiguration({childModelProvider:options['child-provider'],childModelId:options['child-model'],childModelConnection:options['child-connection'],childMaxOutputTokens:options['child-max-output-tokens']});
   if(!INTERVIEW_PRESETS.has(preset))throw new Error('Invalid interview preset. Expected: generic, local-feed, llm-app');
   if(options['source-format'] && !['json','rss','atom','mixed'].includes(options['source-format']))throw new Error('Invalid source format. Expected: json, rss, atom, mixed');
