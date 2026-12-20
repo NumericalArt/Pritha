@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format follows Keep a Changelog, and this project uses semantic versioning for public releases.
 
+## 0.4.1 — Desktop child model connections
+
+- Installed agents can send authenticated model requests through Desktop. The broker recognizes the dated OpenAI model IDs for contracts pinned to `gpt-4.1` or `gpt-4.1-nano` and rejects a different model in the response.
+- OpenAI shut down API access to GPT-4.1 nano on October 23, 2026. GPT-4.1, GPT-4.1 mini, GPT-4o and GPT-4o mini reach their API shutdown on January 14, 2027. Migrate agents that use these models. [OpenAI API deprecations](https://developers.openai.com/api/docs/deprecations)
+- File edits preserve executable permissions under a restrictive umask. Concurrent access to SQLite tolerates temporary journal files disappearing between checks.
+- Control Center validates the HTTP Host header and prevents embedding its pages in a frame. Release builds support publisher signing on Windows and signing and notarization on macOS.
+
 ## 0.4.0 — Agent delegation and Task Chat recovery
 
 - Give one local agent permission to delegate a specific task to another. The operator reviews the capability, grants access and enables delegation for the instance. A caller reports when its specialist is unavailable.

@@ -1,0 +1,40 @@
+# Findings reviewed on 2026-11-23 and accepted as not secret.
+# Format: <commit>:<file>:<rule>:<line>. A new synthetic value in a test gets an inline
+# `gitleaks:allow` comment with the reason instead of an entry here.
+
+# synthetic value in a test or fixture
+056ab80aa624b40289013f0b1673a5521a433e58:tests/search/canonical-boundaries.test.mjs:generic-api-key:22
+17fb0addd1e335180634bc1741e60f3d0fea885f:tests/neuraldeep-transport-boundary.test.mjs:generic-api-key:6
+55df14dd6b94a5c4b12b1ad8b01da4362f6e503a:tests/fixtures/agent-communication/documents.json:generic-api-key:149
+86c3898faea28600b254ff7208d77df82b712ea7:tests/control-center-rolling-summary.test.mjs:generic-api-key:152
+8aeec27f6359965cd7ac206b1c9f77278b6b43e9:tests/agent-credential-store.test.mjs:generic-api-key:81
+8aeec27f6359965cd7ac206b1c9f77278b6b43e9:tests/agent-credential-store.test.mjs:generic-api-key:84
+bdb501c8c4025b0266735d82e9754cbc27aa9f7b:tests/agent-credential-store.test.mjs:generic-api-key:100
+bdb501c8c4025b0266735d82e9754cbc27aa9f7b:tests/agent-credential-store.test.mjs:generic-api-key:103
+bdb501c8c4025b0266735d82e9754cbc27aa9f7b:tests/agent-credential-store.test.mjs:generic-api-key:98
+e3d60f1242ce91bd712455f5844a4fb18345af18:tests/search/canonical-boundaries.test.mjs:generic-api-key:22
+f165e5b6c3aca5c89ce0bef867c67820a4a46105:tests/fixtures/agent-communication/documents.json:generic-api-key:266
+ff5344330fb89816d60308c41f69464f84f49536:tests/agents-mother-external-research.test.mjs:generic-api-key:146
+ff5344330fb89816d60308c41f69464f84f49536:tests/agents-mother-external-research.test.mjs:generic-api-key:232
+ff5344330fb89816d60308c41f69464f84f49536:tests/agents-mother-external-research.test.mjs:gitlab-pat:259
+ff5344330fb89816d60308c41f69464f84f49536:tests/agents-mother-research-topics.test.mjs:generic-api-key:100
+ff5344330fb89816d60308c41f69464f84f49536:tests/github-knowledge-radar.test.mjs:generic-api-key:241
+
+# prose: the words 'GitHub API:' followed by the repository name
+bd9b5afa54ef758e413d8d69ba840346000d2a88:03_reviews/2026-09-06-pritha-pre-pilot-readiness-review.md:generic-api-key:120
+
+# localStorage key name, not a credential
+6e9f731bd2b62c063e6e96bdf176cc88fd0fb145:interfaces/control-center/src/components/voice/usePrithaRealtime.ts:generic-api-key:196
+
+# Reviewed 2026-12-19. Imported copies of the already reviewed synthetic token digest
+# and instance key in the communication contract fixture.
+4a7f03c359262e2a59b13ce11ba8bb200bcdfec4:tests/fixtures/agent-communication/documents.json:generic-api-key:149
+4a7f03c359262e2a59b13ce11ba8bb200bcdfec4:tests/fixtures/agent-communication/documents.json:generic-api-key:266
+
+# The peer design and peer trial tests use the same synthetic negative-test credential.
+# Limit the exception to each reviewed line in its original commit.
+4a7f03c359262e2a59b13ce11ba8bb200bcdfec4:tests/agents-mother-peer-design.test.mjs:generic-api-key:222
+4a7f03c359262e2a59b13ce11ba8bb200bcdfec4:tests/agents-mother-peer-design.test.mjs:generic-api-key:226
+d70c05a7cb03a36f2c5dbe7efdf6858e5a820007:tests/agents-mother-peer-design.test.mjs:generic-api-key:223
+d70c05a7cb03a36f2c5dbe7efdf6858e5a820007:tests/agents-mother-peer-design.test.mjs:generic-api-key:227
+9d9f61a52425fbf6556193a091df7ff47cd8f84f:tests/agents-mother-peer-trial.test.mjs:generic-api-key:290

@@ -33,10 +33,16 @@ export function processSnapshot({ runProbe = runSyncProbe } = {}) {
   if (process.platform === "win32") throw new Error("process_session_unsupported");
   // A busy host can briefly miss the probe deadline. Retry the read once before
   // declaring coverage lost; no cached snapshot may authorize a signal or exit.
+  let python = resolvePrithaPython();
   let result;
   for (let attempt = 0; attempt < 2; attempt++) {
-    result = runProbe(resolvePrithaPython(), ["-I", "-S", "-c", PROBE], { timeout: 4_000, maxBuffer: 4 * 1024 * 1024 });
+    result = runProbe(python, ["-I", "-S", "-c", PROBE], { timeout: 4_000, maxBuffer: 4 * 1024 * 1024 });
     if (result.status === 0) break;
+    // EX_UNAVAILABLE from Apple's system shim can coexist with a working
+    // standalone Command Line Tools interpreter in a clean supervisor environment.
+    if (process.platform === "darwin" && result.status === 69 && python === "python3" && process.env.PRITHA_PYTHON === undefined) {
+      python = "/Library/Developer/CommandLineTools/usr/bin/python3";
+    }
   }
   if (result.status !== 0) {
     if (result.status === 72) throw new Error('process_snapshot_invalid');

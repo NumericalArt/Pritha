@@ -1,3 +1,7 @@
+import {childProviderConfiguration} from "../../../../../scripts/lib/child-provider-configuration.mjs";
+import { acquireChildRuntimeLock } from "../../../../../scripts/lib/child-runtime-lock.mjs";
+import { issueChildModelConnection, revokeChildModelConnection, serveChildModel, type ChildModelGrant } from "../../../../../scripts/lib/child-model-broker.mjs";
+import { readPrithaChildCredential } from "../../../../../scripts/lib/pritha-child-credentials.mjs";
 import { resolvePrithaMemoryDatabase } from "../pritha-paths";
 import { approvedFamilyContract, hasFamilyGrant, issueFamilyConnection, revokeFamilyConnection } from "../../../../../scripts/family-memory/access.mjs";
 import { installedPrithaVersion } from "./version";
@@ -709,6 +713,27 @@ function findProfile(_root: string, agent: RegistryRecord) {
 
 function findContract(_root: string, agent: RegistryRecord) {
   return agent.artifacts.find((artifact) => artifact.type === "agent-contract")?.path || null;
+}
+
+function approvedChildModel(root:string,agentId:string){
+  return acceptedCardModel(root,findCatalogAgent(readAgentCatalog({root,fresh:true}),agentId));
+}
+function acceptedCardModel(root:string, record:CatalogAgent|null){
+  const artifact=record?.artifacts.find(a=>a.type==='agent-contract' && a.fm.status==='accepted');
+  if(!record || !artifact || record.identityStatus==='conflict')return null;
+  const text=readCatalogArtifact(record,artifact.path,{root});
+  const configuration=childProviderConfiguration({childModelProvider:bodyFieldValue(text,'Child model provider') || 'none',childModelId:bodyFieldValue(text,'Child model ID'),childModelConnection:bodyFieldValue(text,'Child model connection'),childMaxOutputTokens:bodyFieldValue(text,'Child maximum output tokens')});
+  return configuration?{configuration,projectPath:record.projectPath,contractHash:createHash('sha256').update(text).digest('hex')}:null;
+}
+
+export async function runChildModelRequest(token:string,request:unknown,signal?:AbortSignal){
+  const root=resolvePrithaRoot(),stateRoot=resolvePrithaStateRoot(root);
+  return serveChildModel({root,stateRoot,token,request,signal,
+    validateGrant:(grant:ChildModelGrant)=>{
+      const approved=approvedChildModel(root,grant.agentId);
+      return Boolean(approved && approved.contractHash===grant.contractHash && approved.projectPath===grant.projectPath && JSON.stringify(approved.configuration)===JSON.stringify(grant.configuration));
+    },
+    readCredential:provider=>readPrithaChildCredential(provider,{root,stateRoot})});
 }
 
 async function childInteractionContext(agentId:string){
@@ -2917,6 +2942,7 @@ function buildOperatorActionPlan(status: ControlCenterStatus, agent: ControlCent
   const unavailableBlockers =
     startStopAction
       ? [
+          action === "start" && agent.ui.activity === "active" ? "The agent is already running." : "",
           agent.control.runtimeKind === "external_service" ? "External services cannot be started or stopped by Control Center." : "",
           agent.control.runtimeKind === "scaffold" || agent.folder.status !== "present" ? "Agent folder is missing or scaffold-only." : "",
         ].filter(Boolean)
@@ -3198,6 +3224,7 @@ async function executeStructuredAgentCommand(params: {
   const output = (value: unknown) => safeExecutionText(value, 1500, [
     params.env.PRITHA_FAMILY_MEMORY_TOKEN,
     params.peerEnvironment?.PRITHA_PEER_TOKEN || "",
+    params.env.PRITHA_CHILD_MODEL_TOKEN || "",
   ]);
   // Only a scoped Start can pass a host-issued dictionary connection.
   const inheritHost = !params.restrictedEnvironment && params.manifest?.agent_kind !== "tool-server";
@@ -3303,6 +3330,20 @@ export async function runAgentRuntimeAction(
 ): Promise<ControlCenterOperatorActionResult | null> {
   const { status, agent } = await getControlCenterAgent(agentId);
   if (!agent) return null;
+  const lock = acquireChildRuntimeLock(resolvePrithaStateRoot(status.root), agent.id);
+  if (!lock) {
+    const plan = buildOperatorActionPlan(status, agent, action);
+    const result = blockedOperatorActionResult({ status, agent, action, plan, generatedAt: new Date().toISOString(), errors: ["Another operator action for this agent is in progress."] });
+    appendManualCheckAudit(status, result);
+    return result;
+  }
+  try { return await runLockedRuntimeAction(agent.id, action, confirmation); }
+  finally { lock.release(); }
+}
+
+async function runLockedRuntimeAction(agentId: string, action: "start" | "stop", confirmation: string) {
+  const { status, agent } = await getControlCenterAgent(agentId);
+  if (!agent) return null;
   const generatedAt = new Date().toISOString();
   const plan = buildOperatorActionPlan(status, agent, action);
   const requiredPhrase = plan.confirmation?.requiredPhrase || operatorActionPhrase(agent, action);
@@ -3366,6 +3407,9 @@ export async function runAgentRuntimeAction(
   const familyId = agent.identity?.agentId;
   const usesDictionary = Boolean(familyId && ((action === "stop" && hasFamilyGrant(context, familyId)) || approvedFamilyContract(context, familyId)));
   const authoredId = familyId || findCatalogAgent(readAgentCatalog({root:status.root}), agent.id)?.agentId || null;
+  const selectedModel = approvedChildModel(status.root, agent.id);
+  const usesModel = selectedModel?.configuration.connection === "pritha";
+  let modelEnv: Record<string,string> = {};
   let peerEnvironment: Record<string, string> = {};
   let connection: Record<string, string> = {};
   let execution: Awaited<ReturnType<typeof executeStructuredAgentCommand>>;
@@ -3375,28 +3419,34 @@ export async function runAgentRuntimeAction(
       try { peerEnvironment = peerStartEnvironment({agentId:authoredId, port:APP_PORT}, context); }
       catch { revokePeerAccess(authoredId, context); }
     }
+    if (usesModel && selectedModel) {
+      if (action === "stop") revokeChildModelConnection({...context,agentId:agent.id});
+      else modelEnv = issueChildModelConnection({...context,agentId:agent.id,projectPath:folder.absolutePath,contractHash:selectedModel.contractHash,configuration:selectedModel.configuration,port:APP_PORT});
+    }
     const scopedPeer=Boolean(peerEnvironment.PRITHA_PEER_TOKEN);
     let environment = validation.env;
     if (usesDictionary && familyId) {
       if (action === "stop") revokeFamilyConnection(context, familyId);
       else connection = issueFamilyConnection(context, familyId, folder.absolutePath, APP_PORT);
     }
-    if (usesDictionary || scopedPeer) {
+    if (usesDictionary || usesModel || scopedPeer) {
       const base = manifest?.agent_kind === "tool-server" ? validation.env : {
         ...Object.fromEntries(["PATH", "HOME", "LANG", "TMPDIR", "SystemRoot", "USERPROFILE", "TEMP"].filter(key => process.env[key]).map(key => [key, process.env[key]!])),
-        ...(usesDictionary ? Object.fromEntries(Object.entries(validation.env).filter(([key]) => key.endsWith("_PORT"))) : validation.env),
+        ...(usesDictionary || usesModel ? Object.fromEntries(Object.entries(validation.env).filter(([key]) => key.endsWith("_PORT"))) : validation.env),
       };
-      environment = { ...base, ...connection };
+      environment = { ...base, ...connection, ...modelEnv };
     }
     execution = await executeStructuredAgentCommand({
       action, manifest, command: validation.command, cwd: validation.cwd,
-      env: environment, timeoutMs: validation.timeoutMs, restrictedEnvironment: usesDictionary || scopedPeer, peerEnvironment,
+      env: environment, timeoutMs: validation.timeoutMs, restrictedEnvironment: usesDictionary || usesModel || scopedPeer, peerEnvironment,
     });
+    if (execution.status === "failed" && modelEnv.PRITHA_CHILD_MODEL_TOKEN) revokeChildModelConnection({...context,agentId:agent.id,expectedToken:modelEnv.PRITHA_CHILD_MODEL_TOKEN});
     if (execution.status === "failed" && peerEnvironment.PRITHA_PEER_TOKEN) revokePeerAccess(authoredId, context);
     if (execution.status === "failed" && familyId && connection.PRITHA_FAMILY_MEMORY_TOKEN) {
       revokeFamilyConnection(context, familyId, false, connection.PRITHA_FAMILY_MEMORY_TOKEN);
     }
   } catch (error) {
+    if (modelEnv.PRITHA_CHILD_MODEL_TOKEN) revokeChildModelConnection({...context,agentId:agent.id,expectedToken:modelEnv.PRITHA_CHILD_MODEL_TOKEN});
     if (peerEnvironment.PRITHA_PEER_TOKEN) revokePeerAccess(authoredId, context);
     if (familyId && connection.PRITHA_FAMILY_MEMORY_TOKEN) revokeFamilyConnection(context, familyId, false, connection.PRITHA_FAMILY_MEMORY_TOKEN);
     const code = (error as {code?: string})?.code;

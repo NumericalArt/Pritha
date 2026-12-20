@@ -1,0 +1,98 @@
+name: Signed desktop installers
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    if: github.ref == 'refs/heads/main'
+    environment: desktop-release
+    name: Signed desktop / ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: mac-arm64, ext: dmg }
+          - { os: macos-15-intel, target: mac-x64, ext: dmg }
+          - { os: windows-2025, target: win-x64, ext: exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.24.0"
+      - run: npm --prefix interfaces/desktop ci --ignore-scripts --no-audit
+      - run: npm --prefix interfaces/control-center ci --ignore-scripts --no-audit
+      - run: npm --prefix interfaces/desktop run prepare:bundle
+      - name: Sign and notarize the macOS application
+        if: runner.os == 'macOS'
+        env:
+          CSC_LINK: ${{ secrets.MAC_CERTIFICATE }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          CSC_NAME: ${{ vars.MAC_CERTIFICATE_NAME }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          : "${CSC_LINK:?}" "${CSC_NAME:?}" "${APPLE_ID:?}" "${APPLE_APP_SPECIFIC_PASSWORD:?}" "${APPLE_TEAM_ID:?}"
+          npm --prefix interfaces/desktop run package -- --config.forceCodeSigning=true --config.mac.notarize=true --config.mac.identity="$CSC_NAME"
+      - name: Sign the Windows application and installer
+        if: runner.os == 'Windows'
+        env:
+          WIN_CSC_LINK: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: npm --prefix interfaces/desktop run package -- --config.forceCodeSigning=true
+      - name: Open the application from the Mac disk image
+        if: runner.os == 'macOS'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          volume="$RUNNER_TEMP/Pritha Volume"
+          mkdir "$volume"
+          hdiutil attach -nobrowse -readonly -mountpoint "$volume" "interfaces/desktop/out/Pritha-$TARGET.dmg"
+          # macOS can briefly retain this read-only test volume after the app exits.
+          detach_test_image() {
+            for delay in 1 2 4 8; do
+              hdiutil detach "$volume" && return 0
+              sleep "$delay"
+            done
+            hdiutil detach -force "$volume"
+          }
+          trap detach_test_image EXIT
+          codesign --verify --deep --strict "$volume/Pritha.app"
+          spctl --assess --type execute --verbose "$volume/Pritha.app"
+          xcrun stapler validate "$volume/Pritha.app"
+          node interfaces/desktop/smoke.mjs "$volume/Pritha.app/Contents/MacOS/Pritha"
+      - name: Install and open the Windows application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          EXPECTED_SIGNER: ${{ vars.WINDOWS_SIGNER_SUBJECT }}
+        run: |
+          $installer = Resolve-Path 'interfaces/desktop/out/Pritha-win-x64.exe'
+          function Assert-Publisher($file) {
+            $signature = Get-AuthenticodeSignature $file
+            if ($signature.Status -ne 'Valid' -or !$env:EXPECTED_SIGNER -or $signature.SignerCertificate.Subject -ne $env:EXPECTED_SIGNER) {
+              throw "Unexpected publisher signature"
+            }
+          }
+          Assert-Publisher $installer
+          $installDir = Join-Path $env:RUNNER_TEMP 'PrithaInstalled'
+          $process = Start-Process $installer -ArgumentList "/S /D=$installDir" -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "Installer exited with $($process.ExitCode)" }
+          Assert-Publisher (Join-Path $installDir 'Pritha.exe')
+          node interfaces/desktop/smoke.mjs (Join-Path $installDir 'Pritha.exe')
+      - name: Keep the tested installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Pritha-${{ matrix.target }}
+          path: interfaces/desktop/out/Pritha-${{ matrix.target }}.${{ matrix.ext }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

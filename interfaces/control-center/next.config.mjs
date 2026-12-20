@@ -17,6 +17,7 @@ const nextConfig = {
   ...(configuredDistDir ? { distDir: configuredDistDir } : {}),
   allowedDevOrigins: ["localhost", "127.0.0.1", "**.ts.net", ...configuredDevOrigins],
   devIndicators: false,
+  poweredByHeader: false,
   experimental: { proxyClientMaxBodySize: 101 * 1024 * 1024 },
   async headers() {
     return [
@@ -27,7 +28,19 @@ const nextConfig = {
             key: "Cache-Control",
             value: "no-store, max-age=0, must-revalidate",
           },
+          // The operator UI holds approval and credential controls: no other
+          // site may frame it, sniff its responses or learn its URLs.
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "no-referrer" },
         ],
+      },
+      {
+        // A header set here replaces the same header of a route handler. The
+        // attachment route sends a stricter policy of its own
+        // (default-src 'none'; sandbox), so this rule leaves that path alone.
+        source: "/:path((?!api/codex-chat/v1/attachments/).*)",
+        headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'none'" }],
       },
     ];
   },

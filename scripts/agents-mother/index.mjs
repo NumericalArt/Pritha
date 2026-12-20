@@ -585,7 +585,7 @@ ${bulletList(data.criticalWorkflows)}
 - Runtime family: ${runtimeFamily}
 - Child model provider: ${scalar(data.childModelProvider, "none")}
 - Child model ID: ${scalar(data.childModelId, "none")}
-- Primary interface: ${primaryInterface}
+${data.childModelProvider && data.childModelProvider !== "none" && (data.childModelConnection === "pritha" || data.childMaxOutputTokens) ? "- Child model connection: " + scalar(data.childModelConnection, "child-owned") + "\n- Child maximum output tokens: " + scalar(data.childMaxOutputTokens, "8192") + "\n" : ""}- Primary interface: ${primaryInterface}
 - Secondary interfaces: ${scalar(data.secondaryInterfaces, "none")}
 ${data.cliEntrypoint ? '- CLI entrypoint: ' + scalar(data.cliEntrypoint) + '\n' : ''}
 - Telegram mode: ${telegramMode}
@@ -832,6 +832,8 @@ function applyInterviewTechnicalProposal(data, options = {}) {
   data.buildExecutor = options["build-executor"] || "codex-app-server";
   data.childModelProvider = options["child-provider"] || "none";
   data.childModelId = options["child-model"] || "none";
+  if (options["child-connection"]) data.childModelConnection = options["child-connection"];
+  if (options["child-max-output-tokens"]) data.childMaxOutputTokens = options["child-max-output-tokens"];
   childProviderConfiguration(data);
   data.trialBackendPolicy = options["trial-backend-policy"] || "local-or-app-server";
   data.buildIterationBudget = options["build-iterations"] || String(FACTORY_STABILITY_BUDGET.buildIterations);

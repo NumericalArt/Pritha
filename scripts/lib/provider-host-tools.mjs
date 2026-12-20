@@ -1,6 +1,6 @@
 import {reconcileFactoryReceipt} from '../agents-mother/factory-receipt-recovery.mjs';
 import { createHash,randomUUID } from 'node:crypto';
-import { closeSync,constants,existsSync,fstatSync,fsyncSync,lstatSync,openSync,opendirSync,readFileSync,realpathSync,renameSync,rmSync,writeFileSync } from 'node:fs';
+import { closeSync,constants,existsSync,fchmodSync,fstatSync,fsyncSync,lstatSync,openSync,opendirSync,readFileSync,realpathSync,renameSync,rmSync,writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { privateStateFile } from './private-state-path.mjs';
 import { prepareProviderSandbox } from './provider-sandbox.mjs';
@@ -182,10 +182,21 @@ export class ProviderHostTools {
       perform=async()=>{
         this.check();const checked=this.target(input.path,{missing:true});if(checked!==target || (existsSync(checked)?hash(this.read(checked)):null)!==before)throw fail('provider_tool_file_changed');
         const temporary=path.join(path.dirname(target),'.pritha-write-'+randomUUID());
-        const mode=existsSync(target)?lstatSync(target).mode&0o777:0o600;
-        const fd=openSync(temporary,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,mode);
-        try{writeFileSync(fd,content);fsyncSync(fd);}finally{closeSync(fd);}
-        try{renameSync(temporary,target);}finally{rmSync(temporary,{force:true});}
+        const previousMode = before === null ? null : lstatSync(target).mode & 0o777;
+        const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+        try {
+          try {
+            writeFileSync(fd, content);
+            if (previousMode !== null) fchmodSync(fd, previousMode);
+            fsyncSync(fd);
+          } finally {
+            closeSync(fd);
+          }
+          renameSync(temporary, target);
+        } catch (error) {
+          rmSync(temporary, {force: true});
+          throw error;
+        }
         const directory=openSync(path.dirname(target),constants.O_RDONLY);try{fsyncSync(directory);}finally{closeSync(directory);}
         return {status:'completed',output:JSON.stringify({path:input.path,sha256:hash(content),bytes:Buffer.byteLength(content)})};
       };
