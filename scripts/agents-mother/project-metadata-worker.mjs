@@ -24,12 +24,16 @@ if (source.status === "read") {
     manifest.manifest = value;
   } catch { manifest.issue = "operations-manifest-invalid-or-unsafe"; }
 } else if (source.status === "unavailable") manifest.issue = "operations-manifest-invalid-or-unsafe";
-const credentialStores = Object.create(null);
-const targets = new Set([".env.local", ...(Array.isArray(manifest.manifest?.credentials) ? manifest.manifest.credentials : [])
-  .slice(0, 32).map(def => normalizeCredentialTarget(def?.storage_target)).filter(Boolean)]);
-for (const target of targets) {
-  try { credentialFilePath(root, target); credentialStores[target] = read(target, 32_000); }
-  catch { credentialStores[target] = { status: "unavailable", text: "", mtime: null, mode: null }; }
+if (process.argv[3] === "--manifest-only") {
+  process.stdout.write(JSON.stringify({ schema: "pritha-project-metadata-v1", manifest }));
+} else {
+  const credentialStores = Object.create(null);
+  const targets = new Set([".env.local", ...(Array.isArray(manifest.manifest?.credentials) ? manifest.manifest.credentials : [])
+    .slice(0, 32).map(def => normalizeCredentialTarget(def?.storage_target)).filter(Boolean)]);
+  for (const target of targets) {
+    try { credentialFilePath(root, target); credentialStores[target] = read(target, 32_000); }
+    catch { credentialStores[target] = { status: "unavailable", text: "", mtime: null, mode: null }; }
+  }
+  process.stdout.write(JSON.stringify({ schema: "pritha-project-metadata-v1", manifest,
+    envExample: read(".env.example", 32_000), envLocal: credentialStores[".env.local"], credentialStores }));
 }
-process.stdout.write(JSON.stringify({ schema: "pritha-project-metadata-v1", manifest,
-  envExample: read(".env.example", 32_000), envLocal: credentialStores[".env.local"], credentialStores }));

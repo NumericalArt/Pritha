@@ -7,6 +7,7 @@ import test from "node:test";
 import ts from "../interfaces/control-center/node_modules/typescript/lib/typescript.js";
 
 import * as executionCoordinator from "../scripts/lib/execution-coordinator.mjs";
+import * as factoryBudget from "../scripts/agents-mother/factory-budget.mjs";
 import * as chatSubject from "../scripts/lib/chat-subject.mjs";
 const require = createRequire(import.meta.url);
 const sourceRoot = "interfaces/control-center/src/lib";
@@ -35,6 +36,7 @@ const coordinator = load("codex-chat/native-turn-coordinator", {
 const normalize = load("codex-chat/normalize");
 const noop = {};
 const { CodexChatGateway } = load("codex-chat/gateway", {
+  "../../../../../scripts/agents-mother/factory-budget.mjs": factoryBudget,
   "./history-reader": load("codex-chat/history-reader", { "./normalize": normalize }),
   "../../../../../scripts/agents-mother/operation-decisions.mjs": noop,
   "./operation-runtime": noop,

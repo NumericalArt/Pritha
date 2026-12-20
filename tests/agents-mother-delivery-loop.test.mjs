@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { FunctionBuildExecutor } from "../scripts/agents-mother/build-executors.mjs";
 import { ExecutionBackendError } from "../scripts/agents-mother/execution-backends.mjs";
-import { readDeliveryLedger, transitionDelivery } from "../scripts/agents-mother/delivery-ledger.mjs";
+import { readDeliveryLedger, transitionDelivery,deliveryBudgetExtensionAllowed,recordedDeliveryBudgetBlocker,deliveryUsageSettlement } from "../scripts/agents-mother/delivery-ledger.mjs";
 import {
   cleanupDeliveryRun,
   deliveryStatus,
@@ -16,6 +16,9 @@ import {
   runDeliveryLoop,
 } from "../scripts/agents-mother/delivery-loop.mjs";
 import { TRIAL_PLAN_SCHEMA } from "../scripts/agents-mother/outcome-spec.mjs";
+import { deliveryExplanation } from "../scripts/agents-mother/delivery-explanation.mjs";
+import { MANAGED_STOP_PROTOCOL } from "../scripts/agents-mother/host-trial-guidance.mjs";
+import { createHash } from "node:crypto";
 import { goalContinuationFixture } from "./fixtures/codex-goal-continuation.mjs";
 
 function git(cwd, args) {
@@ -114,6 +117,25 @@ test("delivery loop repairs a failing fixture, independently verifies, commits a
   const probes = readDeliveryLedger(runRoot).runtime_probes;
   assert.equal(probes.some((entry) => entry.kind === "trial-execution" && entry.command_exec === true), true);
   assert.equal(probes.some((entry) => entry.kind === "build-executor" && entry.available === true), true);
+});
+
+test("a failing host-template verifier reaches the builder with Pritha's description of what it expects", async () => {
+  const project = repository();
+  const runRoot = path.join(mkdtempSync(path.join(os.tmpdir(), "pritha-loop-run-")), "builds", "fixture-agent", "run-host-protocol");
+  const hostPlan = plan();
+  hostPlan.trials[0].verifierInputs = [{ path: "eval.mjs", hash: "sha256:" + createHash("sha256").update(readFileSync(path.join(project, "eval.mjs"))).digest("hex"), provenance: "host-template:api-managed-stop-v1" }];
+  const seen = [];
+  const executor = new FunctionBuildExecutor(async ({ worktree, failures }) => {
+    seen.push(failures);
+    if (seen.length === 2) writeFileSync(path.join(worktree, "implementation.txt"), "ready\n", "utf8");
+    return { summary: "attempted" };
+  });
+  const result = await runDeliveryLoop({ plan: hostPlan, projectPath: project, runRoot, runId: "run-host-protocol", buildExecutor: executor,
+    trialBackend: "local", reportDir: false, budget: { maxIterations: 3, maxElapsedMs: 60_000, repeatedFailureThreshold: 3 } });
+  assert.equal(result.state.status, "verified");
+  const failed = seen.find(failures => failures.some(entry => entry.id === "main"));
+  assert.ok(failed, "a build turn saw the failing Trial");
+  assert.deepEqual(failed.filter(entry => entry.id === "main-host-protocol").map(entry => entry.message), [MANAGED_STOP_PROTOCOL]);
 });
 
 test("repeated non-progress becomes a typed blocker instead of hanging", async () => {
@@ -541,6 +563,7 @@ test("unknown charged attempt blocks and resumes by recovering its receipt witho
   const request = { plan: plan(), projectPath: project, runRoot, runId: "run-unknown", buildExecutor: executor, trialBackend: "local", reportDir: false };
   const blocked = await runDeliveryLoop(request);
   assert.equal(blocked.state.blockers[0].code, "goal_usage_unavailable");
+  assert.equal(blocked.state.blockers[0].options.some((option) => option.id === "count-reserved"), false, "an attempt with no known reservation cannot be settled");
   assert.equal(blocked.state.budget.tokens_used, 0);
   assert.equal(blocked.state.budget.unaccounted_attempts.length, 1);
   const initialTrials = readFileSync(path.join(runRoot, "trial-results/verification-001.json"), "utf8");
@@ -588,6 +611,156 @@ test("delivery resume recovers an empty interrupted Goal continuation and verifi
   const again = await runDeliveryLoop({ ...request, buildExecutor: native.executor });
   assert.equal(again.state.budget.tokens_used, 70);
   assert.deepEqual(native.calls, ["initialize", "thread/read"]);
+});
+
+test("an interrupted request that was never measured is counted at its reservation only by the user's decision", async () => {
+  const project = repository();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "pritha-loop-count-reserved-"));
+  const runRoot = path.join(stateRoot, "builds", "fixture-agent", "run-reserved");
+  let executions = 0;
+  // Stop cut the first attempt off mid-request: it ended, its session is
+  // closed, and the provider never reported what that request cost.
+  const interrupted = (runId) => chargedResult({ run_id: runId, status: "interrupted", turn_status: "interrupted", process_exited: true, thread_cleanup: "closed",
+    tokens_used: null, usage_status: "unknown", usage_upper_bound: 300, usage_source: "neuraldeep-host-response", goal_enforcement: "not-applicable" });
+  const executor = {
+    name: "fixture-charged-build",
+    async execute({ worktree, runId }) {
+      if (++executions === 1) throw new ExecutionBackendError("goal_usage_unavailable", "fixture usage missing", { executorResult: interrupted(runId) });
+      writeFileSync(path.join(worktree, "implementation.txt"), "ready\n");
+      return chargedResult({ run_id: runId, thread_id: "second-thread", turn_id: "second-turn", tokens_used: 50, goal_enforcement: "not-applicable" });
+    },
+    async recover() { assert.fail("a settled attempt is not recovered again"); },
+    close() {},
+  };
+  const request = { plan: plan(), projectPath: project, runRoot, runId: "run-reserved", buildExecutor: executor, trialBackend: "local", reportDir: false };
+  const blocked = await runDeliveryLoop(request);
+  assert.equal(blocked.state.blockers[0].code, "goal_usage_unavailable");
+  assert.equal(blocked.state.blockers[0].options[0].id, "count-reserved");
+  assert.equal(blocked.state.budget.tokens_used, 0);
+  assert.equal(blocked.state.budget.unaccounted_attempts[0].upper_bound_tokens, 300);
+  // The decision card states exactly what the user is asked to record.
+  assert.deepEqual(deliveryUsageSettlement(blocked.state.budget), { measuredTokens: 0, countedTokens: 300, buildLimit: blocked.state.budget.max_tokens });
+  const partlyMeasured = { ...blocked.state.budget, tokens_used: 120, accounted_turns: [{ key: "charged-thread:charged-turn", tokens_used: 120 }] };
+  assert.equal(deliveryUsageSettlement(partlyMeasured).countedTokens, 300, "an earlier measured checkpoint of the same attempt is not counted twice");
+  assert.equal(deliveryUsageSettlement({ ...blocked.state.budget, legacy_usage_unverified: true }), null);
+  const resume = (extra) => resumeDelivery("run-reserved", { root: project, stateRoot, allowDraft: true, answer: "count-reserved", buildExecutor: executor, trialBackend: "local", reportDir: false, ...extra });
+  // A receipt the ledger could not account afterwards is refused before anything is rewritten.
+  const receiptFile = path.join(runRoot, "executor/iteration-001.json"), savedReceipt = readFileSync(receiptFile, "utf8");
+  writeFileSync(receiptFile, JSON.stringify({ ...JSON.parse(savedReceipt), thread_id: null }));
+  await assert.rejects(resume({ answeredBy: "user" }), { code: "usage_settlement_unavailable" });
+  assert.equal(JSON.parse(readFileSync(receiptFile, "utf8")).usage_status, "unknown");
+  assert.equal(readDeliveryLedger(runRoot).status, "blocked");
+  writeFileSync(receiptFile, savedReceipt);
+  // The builder cannot settle its own usage: the decision belongs to the user.
+  await assert.rejects(resume({}), { code: "usage_decision_actor_invalid" });
+  await assert.rejects(resume({ answeredBy: "pritha" }), { code: "usage_decision_actor_invalid" });
+  assert.equal(readDeliveryLedger(runRoot).status, "blocked");
+  assert.equal(readDeliveryLedger(runRoot).budget.tokens_used, 0);
+  assert.equal(executions, 1);
+  const continued = await resume({ answeredBy: "user" });
+  assert.equal(continued.state.status, "verified");
+  assert.equal(executions, 2, "the same run continues with the next build attempt");
+  assert.equal(continued.state.budget.tokens_used, 350);
+  assert.equal(continued.state.budget.unaccounted_attempts.length, 0);
+  const settled = continued.state.budget.accounted_turns.find((turn) => turn.executor_result === "executor/iteration-001.json");
+  assert.deepEqual({ tokens: settled.tokens_used, source: settled.usage_source }, { tokens: 300, source: "host-reservation-upper-bound" });
+  const receipt = JSON.parse(readFileSync(path.join(runRoot, "executor/iteration-001.json"), "utf8"));
+  assert.deepEqual({ status: receipt.usage_status, tokens: receipt.tokens_used, by: receipt.usage_decision.by, measured: receipt.usage_decision.measured },
+    { status: "reserved-upper-bound", tokens: 300, by: "user", measured: false });
+  const events = readFileSync(path.join(runRoot, "events.jsonl"), "utf8");
+  assert.match(events, /"answer":"count-reserved"/);
+  await runDeliveryLoop(request);
+  assert.equal(readDeliveryLedger(runRoot).budget.tokens_used, 350, "a later read does not charge the settled attempt twice");
+});
+
+// User decision of 2026-11-15: a build that Pritha leads herself counts such an
+// attempt at its reservation without asking. Reviewed builds, above, still ask.
+test("a build Pritha leads counts an ended unmeasured attempt at its reservation and goes on", async () => {
+  const project = repository();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "pritha-loop-model-led-reserved-"));
+  const runRoot = path.join(stateRoot, "builds", "fixture-agent", "run-model-led");
+  const modelLed = { ...plan(), delivery_policy: { repair_policy: "model-led" } };
+  let executions = 0;
+  const unmeasured = (runId, extra = {}) => chargedResult({ run_id: runId, status: "failed", turn_status: "interrupted", process_exited: true, thread_cleanup: "closed",
+    tokens_used: null, usage_status: "unknown", usage_upper_bound: 300, usage_source: "neuraldeep-host-response", goal_enforcement: "not-applicable", ...extra });
+  const executor = {
+    name: "fixture-charged-build",
+    async execute({ worktree, runId }) {
+      if (++executions === 1) throw new ExecutionBackendError("goal_usage_unavailable", "fixture usage missing", { executorResult: unmeasured(runId) });
+      writeFileSync(path.join(worktree, "implementation.txt"), "ready\n");
+      return chargedResult({ run_id: runId, thread_id: "second-thread", turn_id: "second-turn", tokens_used: 50, goal_enforcement: "not-applicable" });
+    },
+    async recover() { assert.fail("an attempt that already ended is not recovered"); },
+    close() {},
+  };
+  const result = await runDeliveryLoop({ plan: modelLed, projectPath: project, runRoot, runId: "run-model-led", buildExecutor: executor, trialBackend: "local", reportDir: false });
+  assert.equal(result.state.status, "verified", "no decision was requested");
+  assert.equal(executions, 2);
+  assert.equal(result.state.budget.tokens_used, 350);
+  assert.equal(result.state.budget.unaccounted_attempts.length, 0);
+  const counted = result.state.budget.accounted_turns.find((turn) => turn.executor_result === "executor/iteration-001.json");
+  assert.deepEqual({ tokens: counted.tokens_used, source: counted.usage_source }, { tokens: 300, source: "host-reservation-upper-bound" });
+  const receipt = JSON.parse(readFileSync(path.join(runRoot, "executor/iteration-001.json"), "utf8"));
+  assert.deepEqual({ status: receipt.usage_status, by: receipt.usage_decision.by, policy: receipt.usage_decision.policy, measured: receipt.usage_decision.measured },
+    { status: "reserved-upper-bound", by: "pritha", policy: "model-led-build", measured: false });
+  assert.match(readFileSync(path.join(runRoot, "events.jsonl"), "utf8"), /"usage_decision_by":"pritha"/);
+  // The status shown to the user says that part of the total is a reservation.
+  assert.equal(deliveryExplanation(result.state).budget.reservedUsage, true);
+  assert.equal(deliveryExplanation({ ...result.state, budget: { ...result.state.budget, accounted_turns: result.state.budget.accounted_turns.map((turn) => ({ ...turn, usage_source: "goal" })) } }).budget.reservedUsage, undefined);
+});
+
+test("a build Pritha leads still stops when the attempt has not provably ended or its reservation is unknown", async () => {
+  for (const [name, patch] of [["running", { status: "uncertain", turn_status: "unknown", process_exited: false, thread_cleanup: "pending" }], ["no-reservation", { usage_upper_bound: undefined }]]) {
+    const project = repository();
+    const stateRoot = mkdtempSync(path.join(os.tmpdir(), "pritha-loop-model-led-blocked-"));
+    const runRoot = path.join(stateRoot, "builds", "fixture-agent", `run-${name}`);
+    let executions = 0;
+    const executor = {
+      name: "fixture-charged-build",
+      async execute({ runId }) {
+        executions++;
+        throw new ExecutionBackendError("goal_usage_unavailable", "fixture usage missing", { executorResult: chargedResult({ run_id: runId, status: "failed", turn_status: "interrupted", process_exited: true,
+          thread_cleanup: "closed", tokens_used: null, usage_status: "unknown", usage_upper_bound: 300, goal_enforcement: "not-applicable", ...patch }) });
+      },
+      close() {},
+    };
+    const blocked = await runDeliveryLoop({ plan: { ...plan(), delivery_policy: { repair_policy: "model-led" } }, projectPath: project, runRoot, runId: `run-${name}`, buildExecutor: executor, trialBackend: "local", reportDir: false });
+    assert.equal(blocked.state.status, "blocked", name);
+    assert.equal(blocked.state.blockers[0].code, "goal_usage_unavailable");
+    assert.equal(blocked.state.budget.tokens_used, 0);
+    assert.equal(blocked.state.blockers[0].options.some((option) => option.id === "count-reserved"), false);
+    assert.equal(executions, 1);
+  }
+});
+
+test("a stopped build Pritha leads resumes by itself once the interrupted attempt is recovered", async () => {
+  const project = repository();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "pritha-loop-model-led-resume-"));
+  const runRoot = path.join(stateRoot, "builds", "fixture-agent", "run-stopped");
+  const modelLed = { ...plan(), delivery_policy: { repair_policy: "model-led" } };
+  let executions = 0, recoveries = 0;
+  const executor = {
+    name: "fixture-charged-build",
+    async execute({ worktree, runId }) {
+      // Stop: the worker ended while its request was in flight.
+      if (++executions === 1) throw new ExecutionBackendError("goal_usage_unavailable", "fixture stopped", { executorResult: chargedResult({ run_id: runId, executor: "fixture-charged-build", status: "uncertain", turn_status: "unknown",
+        process_exited: false, thread_cleanup: "pending", tokens_used: null, usage_status: "unknown", goal_enforcement: "not-applicable" }) });
+      writeFileSync(path.join(worktree, "implementation.txt"), "ready\n");
+      return chargedResult({ run_id: runId, thread_id: "second-thread", turn_id: "second-turn", tokens_used: 50, goal_enforcement: "not-applicable" });
+    },
+    async recover(input, saved) {
+      recoveries++;
+      return { ...saved, status: "interrupted", turn_status: "interrupted", process_exited: true, thread_cleanup: "closed", usage_upper_bound: 300 };
+    },
+    close() {},
+  };
+  const request = { plan: modelLed, projectPath: project, runRoot, runId: "run-stopped", buildExecutor: executor, trialBackend: "local", reportDir: false };
+  const stopped = await runDeliveryLoop(request);
+  assert.equal(stopped.state.blockers[0].code, "goal_usage_unavailable");
+  const resumed = await resumeDelivery("run-stopped", { root: project, stateRoot, allowDraft: true, answer: "retry-accounting", buildExecutor: executor, trialBackend: "local", reportDir: false });
+  assert.equal(resumed.state.status, "verified");
+  assert.deepEqual({ executions, recoveries, tokens: resumed.state.budget.tokens_used }, { executions: 2, recoveries: 1, tokens: 350 });
+  assert.equal(JSON.parse(readFileSync(path.join(runRoot, "executor/iteration-001.json"), "utf8")).usage_decision.by, "pritha");
 });
 
 test("failed receipt recovery keeps unknown usage blocked without another build", async () => {
@@ -684,14 +857,32 @@ test(`a user budget extension preserves resume guidance and the approved plan ($
 
 test('budget recovery does not count the unchanged scaffold as another failed repair',async()=>{
   const project=repository(),stateRoot=mkdtempSync(path.join(os.tmpdir(),'pritha-loop-interrupted-')),runRoot=path.join(stateRoot,'builds','fixture-agent','run-interrupted');let calls=0;
-  const executor={name:'fixture-budget-interruption',async execute({worktree,runId}){
+  const executor={name:'fixture-budget-interruption',async execute({worktree,runId,iteration,tokenBudget}){
     calls++;
-    if(calls===1)throw new ExecutionBackendError('token_budget_exhausted','request stopped before implementation',{executorResult:chargedResult({executor:this.name,run_id:runId,status:'failed',turn_status:'interrupted',process_exited:true,thread_id:'first-thread',tokens_used:100})});
+    if(calls===1)throw new ExecutionBackendError('token_budget_exhausted','request stopped before implementation',{executorResult:chargedResult({executor:this.name,run_id:runId,iteration,token_budget:tokenBudget,status:'failed',turn_status:'interrupted',process_exited:true,thread_id:'first-thread',tokens_used:100,error_code:'provider_budget_exhausted'})});
     writeFileSync(path.join(worktree,'implementation.txt'),'ready\n');return chargedResult({executor:this.name,run_id:runId,thread_id:'second-thread',tokens_used:80});
   },close(){}};
   const first=await runDeliveryLoop({plan:plan(),projectPath:project,runRoot,runId:'run-interrupted',buildExecutor:executor,trialBackend:'local',reportDir:false,budget:{maxTokens:120,maxIterations:2,repeatedFailureThreshold:2}});
   assert.equal(first.state.blockers[0].code,'token_budget_exhausted');assert.equal(first.state.consecutive_failure_count,1);
+  const verified=await resumeDelivery('run-interrupted',{root:project,stateRoot,allowDraft:true,hostOnly:true,buildExecutor:executor,trialBackend:'local',reportDir:false});
+  assert.equal(verified.state.blockers[0].code,'token_budget_exhausted');assert.equal(calls,1,'host verification must not dispatch another builder');
+  assert.equal(verified.state.budget.tokens_used,100);assert.ok(verified.state.blockers[0].options.some(option=>option.id==='extend-budget'));
+  // A pre-fix ledger may already have lost the reservation blocker. Only the
+  // exact latest, accounted receipt can recover it for a new explicit grant.
+  const legacy=transitionDelivery(runRoot,'blocked',{phase:'verification_needs_implementation',blockers:[{...verified.state.blockers[0],code:'verification_needs_implementation'}]}).state;
+  assert.equal(deliveryBudgetExtensionAllowed(runRoot,legacy),true);
+  for(const patch of [{status:'abandoned'},{iteration:2},{budget:{...legacy.budget,max_tokens:320}},{budget:{...legacy.budget,legacy_usage_unverified:true}},{budget:{...legacy.budget,unaccounted_attempts:[{reason:'usage_unavailable'}]}},{blockers:[{...legacy.blockers[0],code:'verifier_modified'}]}]){
+    assert.equal(deliveryBudgetExtensionAllowed(runRoot,{...legacy,...patch}),false);
+  }
+  const receiptFile=path.join(runRoot,legacy.executor_last_result),receipt=JSON.parse(readFileSync(receiptFile,'utf8'));
+  for(const patch of [{run_id:'different-run'},{iteration:2},{tokens_used:0},{process_exited:false},{thread_cleanup:'pending'},{error_code:'neuraldeep_model_identity_mismatch'}]){
+    writeFileSync(receiptFile,JSON.stringify({...receipt,...patch}));assert.equal(recordedDeliveryBudgetBlocker(runRoot,legacy),null);
+  }
+  writeFileSync(receiptFile,JSON.stringify(receipt));
+  const timeOnly=await amendDeliveryBudget('run-interrupted',{root:project,stateRoot,allowDraft:true,answeredBy:'user',budgetRequestId:'time-only-recovery',addElapsedMs:10000});
+  assert.equal(timeOnly.state.status,'blocked');assert.equal(timeOnly.state.blockers[0].code,'token_budget_exhausted','time alone cannot resolve a token reservation shortfall');
   await amendDeliveryBudget('run-interrupted',{root:project,stateRoot,allowDraft:true,answeredBy:'user',budgetRequestId:'budget-recovery-1',addTokens:200});
+  assert.equal(recordedDeliveryBudgetBlocker(runRoot,readDeliveryLedger(runRoot)),null,'an authorized extension supersedes the old shortfall');
   const second=await resumeDelivery('run-interrupted',{root:project,stateRoot,allowDraft:true,buildExecutor:executor,trialBackend:'local',reportDir:false});
   assert.equal(second.state.status,'verified');assert.equal(calls,2);assert.equal(second.state.budget.tokens_used,180);assert.equal(second.state.budget.max_iterations,2);assert.equal(second.state.failure_history.length,1);
 });
@@ -781,4 +972,154 @@ test('repairing a failed runtime probe preserves the only approved implementatio
   assert.equal(resumed.state.budget.tokens_used,12);assert.equal(resumed.state.budget.max_tokens,100);
   assert.equal(resumed.state.budget.max_iterations,1);assert.equal(resumed.state.budget.max_elapsed_ms,60000);
   assert.deepEqual(resumed.state.budget.amendments,[]);
+});
+
+// A revision starts from a version that already works: its checks pass before any build.
+function appliedRepository() {
+  const root = repository();
+  writeFileSync(path.join(root, "implementation.txt"), "ready\n", "utf8");
+  git(root, ["commit", "-am", "applied version"]);
+  return root;
+}
+
+function revisionRun(name, project) {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "pritha-loop-revision-"));
+  const runRoot = path.join(stateRoot, "builds", "fixture-agent", name);
+  const options = { trialBackend: "local", reportDir: path.join(stateRoot, "reports") };
+  const report = (file) => readFileSync(file, "utf8");
+  return { stateRoot, runRoot, options, report, resume: (extra) => resumeDelivery(name, { root: project, stateRoot, allowDraft: true, ...options, ...extra }) };
+}
+
+test("a revision whose checks already pass on the applied version builds nothing and is not verified", async () => {
+  const project = appliedRepository();
+  const run = revisionRun("run-undemonstrated", project);
+  let builds = 0;
+  const executor = new FunctionBuildExecutor(async () => { builds += 1; return { summary: "unexpected", changed_files: [] }; });
+  const result = await runDeliveryLoop({ plan: plan(), projectPath: project, runRoot: run.runRoot, runId: "run-undemonstrated",
+    buildExecutor: executor, requireDemonstratedChange: true, ...run.options });
+
+  assert.equal(result.state.status, "blocked");
+  assert.equal(result.state.blockers[0].code, "improvement_not_demonstrated");
+  assert.match(result.state.blockers[0].summary, /No build was started and nothing was changed/);
+  assert.deepEqual(result.state.blockers[0].options.map((option) => option.id), ["revise-examples", "repair-without-example", "stop-run"]);
+  assert.equal(builds, 0);
+  assert.equal(result.state.iteration, 0);
+  assert.deepEqual(result.state.change_policy, { mode: "revision", demonstrated_by: null, code_change: null });
+  assert.equal(readDeliveryWorktreeFile(result, "implementation.txt"), "ready\n");
+  const explained = deliveryExplanation(result.state).blockers[0];
+  assert.equal(explained.title, "Revision shows no change");
+  assert.deepEqual(explained.options.map((option) => option.label), ["Revise the examples", "Repair without an example", "Stop"]);
+  assert.match(run.report(result.reportPath), /## Change demonstration\n\n- Not demonstrated: no check of this revision failed on the applied version\./);
+
+  // The policy is in the ledger: a resume that does not repeat the option still refuses.
+  const again = await run.resume({ buildExecutor: executor });
+  assert.equal(again.state.blockers[0].code, "improvement_not_demonstrated");
+  // Ending the revision leaves the applied version as it was.
+  const ended = await run.resume({ buildExecutor: executor, answer: "revise-examples" });
+  assert.equal(ended.state.status, "abandoned");
+  assert.equal(builds, 0);
+  assert.equal(readFileSync(path.join(project, "implementation.txt"), "utf8"), "ready\n");
+
+  // A first build keeps its meaning: passing checks without the revision policy are a verified result.
+  const first = revisionRun("run-first-build", project);
+  const plain = await runDeliveryLoop({ plan: plan(), projectPath: project, runRoot: first.runRoot, runId: "run-first-build", buildExecutor: executor, ...first.options });
+  assert.equal(plain.state.status, "verified");
+  assert.equal(plain.state.change_policy, undefined);
+  assert.doesNotMatch(first.report(plain.reportPath), /Change demonstration/);
+});
+
+function readDeliveryWorktreeFile(result, file) {
+  return readFileSync(path.join(result.worktree.worktree, file), "utf8");
+}
+
+test("a repair without an example ends only after a build that changes the project", async () => {
+  const project = appliedRepository();
+  const run = revisionRun("run-repair", project);
+  let builds = 0;
+  let change = false;
+  const seen = [];
+  const executor = new FunctionBuildExecutor(async ({ worktree, failures }) => {
+    builds += 1;
+    seen.push(failures.map((item) => item.id));
+    if (change) writeFileSync(path.join(worktree, "notes.txt"), "repaired\n", "utf8");
+    return { summary: change ? "repaired" : "nothing to do", changed_files: change ? ["notes.txt"] : [] };
+  });
+  const blocked = await runDeliveryLoop({ plan: plan(), projectPath: project, runRoot: run.runRoot, runId: "run-repair",
+    buildExecutor: executor, requireDemonstratedChange: true, ...run.options });
+  assert.equal(blocked.state.blockers[0].code, "improvement_not_demonstrated");
+
+  // The operator allows a repair that no check shows. The build runs, changes nothing, and that is not a result.
+  const unchanged = await run.resume({ buildExecutor: executor, answer: "repair-without-example", answeredBy: "user" });
+  assert.equal(unchanged.state.status, "blocked");
+  assert.equal(unchanged.state.blockers[0].code, "repair_no_changes_applied");
+  assert.deepEqual(unchanged.state.blockers[0].options.map((option) => option.id), ["retry-build", "add-guidance", "stop-run"]);
+  assert.equal(builds, 1);
+  assert.equal(unchanged.state.iteration, 1);
+  assert.equal(unchanged.state.change_policy.code_change.required_by, "user");
+  assert.deepEqual(seen[0], ["requested-repair"]);
+  assert.equal(deliveryExplanation(unchanged.state).blockers[0].title, "Repair changed nothing");
+
+  // Another build that does change the project completes the run.
+  change = true;
+  const repaired = await run.resume({ buildExecutor: executor, answer: "retry-build" });
+  assert.equal(repaired.state.status, "verified");
+  assert.equal(builds, 2);
+  assert.equal(repaired.state.iteration, 2);
+  assert.deepEqual(seen[1], ["requested-repair"]);
+  // A requested repair is not a failed check.
+  assert.equal((repaired.state.failure_history || []).length, 0);
+  assert.equal(repaired.state.change_policy.demonstrated_by, null);
+  assert.equal(readDeliveryWorktreeFile(repaired, "notes.txt"), "repaired\n");
+  assert.equal(existsSync(path.join(project, "notes.txt")), false);
+  const report = run.report(repaired.reportPath);
+  assert.match(report, /- Not demonstrated by a failing check: every check already passed on the applied version\./);
+  assert.match(report, /- A repair without an example was requested by: user/);
+  assert.match(report, /The checks show that earlier behavior still holds, not that the requested change was made\./);
+});
+
+test("a repair requested with the revision is built at once", async () => {
+  const project = appliedRepository();
+  const run = revisionRun("run-requested-repair", project);
+  let builds = 0;
+  const executor = new FunctionBuildExecutor(async ({ worktree }) => {
+    builds += 1;
+    writeFileSync(path.join(worktree, "notes.txt"), "repaired\n", "utf8");
+    return { summary: "repaired", changed_files: ["notes.txt"] };
+  });
+  const result = await runDeliveryLoop({ plan: plan(), projectPath: project, runRoot: run.runRoot, runId: "run-requested-repair",
+    buildExecutor: executor, requireDemonstratedChange: true, requireCodeChange: true, ...run.options });
+  assert.equal(result.state.status, "verified");
+  assert.equal(builds, 1);
+  assert.equal(result.state.iteration, 1);
+  assert.equal(result.state.change_policy.code_change.required_by, "request");
+  assert.match(run.report(result.reportPath), /A repair without an example was requested by: request/);
+
+  // Host-only verification cannot stand in for the build a repair needs.
+  const hostOnly = revisionRun("run-requested-repair-host", project);
+  const waiting = await runDeliveryLoop({ plan: plan(), projectPath: project, runRoot: hostOnly.runRoot, runId: "run-requested-repair-host",
+    buildExecutor: executor, requireDemonstratedChange: true, requireCodeChange: true, hostOnly: true, ...hostOnly.options });
+  assert.equal(waiting.state.blockers[0].code, "verification_needs_implementation");
+  assert.match(waiting.state.blockers[0].summary, /requested repair has not been built yet/);
+  assert.equal(builds, 1);
+});
+
+test("a revision is demonstrated by the check that fails on the applied version", async () => {
+  // The applied version here does not satisfy the revised check, as after a real change request.
+  const project = repository();
+  const run = revisionRun("run-demonstrated", project);
+  const executor = new FunctionBuildExecutor(async ({ worktree, failures }) => {
+    assert.equal(failures.some((item) => item.id === "requested-repair"), false);
+    writeFileSync(path.join(worktree, "implementation.txt"), "ready\n", "utf8");
+    return { summary: "implemented", changed_files: ["implementation.txt"] };
+  });
+  const result = await runDeliveryLoop({ plan: plan(), projectPath: project, runRoot: run.runRoot, runId: "run-demonstrated",
+    buildExecutor: executor, requireDemonstratedChange: true, ...run.options });
+  assert.equal(result.state.status, "verified");
+  assert.equal(result.state.iteration, 1);
+  assert.deepEqual(result.state.change_policy.demonstrated_by, { verification: "trial-results/verification-001.json", trials: ["main"] });
+  const first = JSON.parse(readFileSync(path.join(run.runRoot, "trial-results/verification-001.json"), "utf8"));
+  assert.equal(first.verification_status, "failed");
+  const report = run.report(result.reportPath);
+  assert.match(report, /- Demonstrated by checks that failed on the applied version before any build: main/);
+  assert.match(report, /- Evidence reference: trial-results\/verification-001\.json/);
 });

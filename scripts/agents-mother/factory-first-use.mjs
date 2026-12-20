@@ -2,21 +2,23 @@ import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {factoryArtifact,factoryRead} from './voice-factory-state.mjs';
 import {verifyTrialResultFreshness} from './trial-runner.mjs';
-import {familyGrantInstructions} from '../family-memory/policy.mjs';
 import {contractData} from './contract.mjs';
+import {childProviderConfiguration} from '../lib/managed-child-configuration.mjs';
+import {familyGrantInstructions} from '../family-memory/policy.mjs';
 import {validateOutcomeSpecText} from './outcome-spec.mjs';
 import {firstUseExamples,validateProductTrial,verifierPeerCapabilities,PEER_TEXT} from './factory-product-trial.mjs';
 import {delegatesToPeers} from './communication.mjs';
 import {createHash} from 'node:crypto';
 
+const MODEL_TEXT='__PRITHA_MODEL_TEXT__';
 /** Whether the observed output is the example with each placeholder replaced
- * by one run's 40-character text from the other agent. */
+ * by one run's 40-character text: the model's, and the other agent's. */
 export function matchesExample(actual,expected){
   const nonces={};
   const visit=(a,b)=>{
-    if(typeof b==='string' && b.includes(PEER_TEXT)){
+    if(typeof b==='string' && (b.includes(MODEL_TEXT) || b.includes(PEER_TEXT))){
       if(typeof a!=='string')return false;
-      const parts=b.split(/(__PRITHA_PEER_TEXT__)/),escape=text=>text.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+      const parts=b.split(/(__PRITHA_(?:MODEL|PEER)_TEXT__)/),escape=text=>text.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
       const placeholders=parts.filter((_part,index)=>index%2);
       const match=new RegExp('^'+parts.map((part,index)=>index%2?'([a-f0-9]{40})':escape(part)).join('')+'$').exec(a);
       if(!match)return false;
@@ -38,7 +40,7 @@ export function verifiedFirstUse(p,s,result){
   const spec=factoryArtifact(p,s,'outcome');
   const checked=validateOutcomeSpecText(spec.text,{root:p.root});
   const trial=checked.parsed.trials.find(t=>t.id==='product-http-cli');
-  const verifier=trial?.verifierInputs?.find(v=>v.path==='verification/product.mjs' && ['host-template:api-cli-product-v2','host-template:api-cli-product-v3'].includes(v.provenance));
+  const verifier=trial?.verifierInputs?.find(v=>v.path==='verification/product.mjs' && ['host-template:api-cli-product-v2','host-template:api-cli-product-v3','host-template:api-cli-product-v4'].includes(v.provenance));
   if(!verifier)return null;
   const content=factoryRead(path.join(dir,verifier.path),dir,128000);
   if('sha256:'+createHash('sha256').update(content).digest('hex')!==verifier.hash)return null;
@@ -53,15 +55,21 @@ export function verifiedFirstUse(p,s,result){
   if(!fresh.ok || !fresh.current?.head || fresh.current.dirty!==false)return null;
   const row=receipt.trials.find(t=>t.id===trial.id && t.status==='passed');
   let demo;try {demo=JSON.parse(row.execution.stdout.trim());}catch{return null;}
-  if(peerProof && (verifier.provenance!=='host-template:api-cli-product-v3' || demo.peerVerification!=='protected-local-responder' || demo.livePeerVerified!==false))return null;
-  const observed=demo.observed;
-  if(!observed || Object.keys(cases).some(k=>{
+  const observed=demo.observed,modelProof=childProviderConfiguration(data)?.connection==='pritha';
+  if(modelProof && (demo.modelVerification!=='protected-local-responder' || demo.liveModelVerified!==false))return null;
+  if(!observed || ['cli','http'].filter(k=>cases[k]).some(k=>{
     const expected=cases[k].find(c=>(c.expected_exit??0)===0 && (c.expected_status??200)===200).expected_json;
-    return !(peerProof && JSON.stringify(expected).includes(PEER_TEXT)?matchesExample:isDeepStrictEqual)(observed[k],expected);
+    const text=JSON.stringify(expected);
+    const nonceRequired=modelProof && (data.outcomeApprovalPolicy!=='request-delegated-local-v1' || text.includes(MODEL_TEXT)) || (peerProof || cases[k].some(c=>c.peer_mocks)) && text.includes(PEER_TEXT);
+    return !(nonceRequired?matchesExample:isDeepStrictEqual)(observed[k],expected);
   }))return null;
   const application=s.localApplication?.status==='applied' && s.localApplication.to===fresh.current.head;
   if(application && !verifyTrialResultFreshness(receipt,p.target,{root:p.root,stateRoot:p.stateRoot,outcomeSpecPath:s.outcome}).ok)return null;
   const applied=Boolean(application);
-  return {...familyGrantInstructions(data),...(peerProof?{peerVerification:'protected-local-responder',livePeerVerified:false}:{}),directory:applied?p.target:dir,commit:fresh.current.head,commands:firstUseExamples(cases,data),observed,
+  return {unverifiedRequirements:checked.coverage.filter(row=>!row.covered).map(row=>row.statement),directory:applied?p.target:dir,commit:fresh.current.head,commands:firstUseExamples(cases,data),observed,
+    ...familyGrantInstructions(data),
+    ...(applied && data.agentId?{interactionHref:'/agents/'+encodeURIComponent(data.agentId)+'#try-agent'}:{}),
+    ...(modelProof?{modelVerification:'protected-local-responder',liveModelVerified:false}:{}),
+    ...(peerProof?{peerVerification:'protected-local-responder',livePeerVerified:false}:{}),
     disposition:applied?'applied-local-project':'verified-worktree',acceptance:result.state.accepted_by==='user'?'accepted':'pending'};
 }

@@ -108,6 +108,7 @@ test("an activated assistant follows the user between pages, relaunch and Task C
   await expect(page.getByText("OpenRouter · fixture/help:free")).toBeVisible();
   const nav = page.getByRole("navigation", { name: "Primary", exact: true });
   await nav.getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page).toHaveURL(/\/settings$/);
   await nav.getByRole("button", { name: "Help" }).click();
   const help = page.getByRole("dialog");
   await help.getByLabel("Ask your assistant").fill("How do I choose a provider?");
@@ -115,6 +116,7 @@ test("an activated assistant follows the user between pages, relaunch and Task C
   await expect(help.getByRole("log", { name: "Assistant replies" })).toContainText("Open Providers.");
   await help.getByRole("button", { name: "Close Help" }).click();
   await nav.getByRole("link", { name: "Agents", exact: true }).click();
+  await expect(page).toHaveURL(/\/agents$/);
   await nav.getByRole("button", { name: "Help" }).click();
   await help.getByLabel("Ask your assistant").fill("And where are my agents?");
   await help.getByRole("button", { name: "Ask assistant" }).click();

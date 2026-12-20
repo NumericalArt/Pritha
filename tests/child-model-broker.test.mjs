@@ -96,7 +96,7 @@ for (const [alias, snapshot] of [
     response = completion('gpt-4.1-mini-2025-04-14');
     await assert.rejects(ask(), {code: 'runtime_identity_mismatch'});
     response = new Response(null, {status: 404});
-    await assert.rejects(ask(), {code: 'provider_unavailable'});
+    await assert.rejects(ask(), {code: 'provider_model_unknown'});
     assert.deepEqual(requestedIds, [snapshot, snapshot, snapshot]);
   });
 }
@@ -119,4 +119,36 @@ test('formatting the child configuration cannot break its connection, while chan
   assert.match(issueChildModelConnection(f).PRITHA_CHILD_MODEL_TOKEN,/^[a-f0-9]{64}$/);
   fs.writeFileSync(file,JSON.stringify({...f.configuration,modelId:'another-model'}));
   assert.throws(()=>issueChildModelConnection(f),{code:'pritha_connection_configuration'});
+});
+
+test('broker concurrency and interrupted requests keep a generation-scoped usage record',async t=>{
+  const {saveChildModelPolicy}=await import('../scripts/lib/child-model-policy.mjs');
+  const {readChildModelUsage}=await import('../scripts/lib/child-model-broker.mjs');
+  const f=fixture(t),pending=[],waiting=()=>new Promise(r=>setImmediate(r));
+  const options={...f,validateGrant:()=>true,readCredential:()=> 'fixture-key',fetchImpl:()=>new Promise(r=>pending.push(r))};
+  const send=id=>serveChildModel({...options,request:{requestId:'fixture-request-'+id,input:{messages:[{role:'user',content:'ping'}]}}});
+  const reply=()=>Response.json({model:f.configuration.modelId,choices:[{message:{role:'assistant',content:'ok'},finish_reason:'stop'}],usage:{prompt_tokens:2,completion_tokens:1,total_tokens:3}});
+  const first=send('001');while(pending.length<1)await waiting();
+  await assert.rejects(send('002'),{code:'provider_rate_limited'});
+  await saveChildModelPolicy(f,{maxConcurrent:2});
+  const second=send('002');while(pending.length<2)await waiting();
+  await assert.rejects(send('003'),{code:'provider_rate_limited'});
+  pending.splice(0).forEach(finish=>finish(reply()));await Promise.all([first,second]);
+  const file=path.join(f.stateRoot,'private','child-model',f.agentId+'.json'),grant=JSON.parse(fs.readFileSync(file));
+  grant.requests['fixture-request-crash']={state:'started',at:Date.now()-400000,expiresAt:Date.now()-1,dispatchedAt:Date.now()-300000};
+  fs.writeFileSync(file,JSON.stringify(grant));
+  const third=send('003');while(!pending.length)await waiting();pending.shift()(reply());await third;
+  await assert.rejects(send('crash'),{code:'pritha_request_already_dispatched'});
+  assert.equal(readChildModelUsage(f).unknown,1);assert.equal(readChildModelUsage(f).tokens,9);
+  const old=f.token,next=issueChildModelConnection(f).PRITHA_CHILD_MODEL_TOKEN;
+  revokeChildModelConnection({...f,expectedToken:old});
+  await assert.rejects(serveChildModel({...options,token:next,request:{requestId:'fixture-error-test',input:{}}}),{code:'provider_input_invalid'});
+});
+
+test('the per-agent lifecycle lock serializes Start and Stop and releases after completion',async t=>{
+  const {acquireChildRuntimeLock}=await import('../scripts/lib/child-runtime-lock.mjs');
+  const f=fixture(t);
+  const first=acquireChildRuntimeLock(f.stateRoot,f.agentId);assert.ok(first);
+  assert.equal(acquireChildRuntimeLock(f.stateRoot,f.agentId),null);
+  first.release();const next=acquireChildRuntimeLock(f.stateRoot,f.agentId);assert.ok(next);next.release();
 });

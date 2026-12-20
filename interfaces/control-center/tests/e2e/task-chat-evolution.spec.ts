@@ -38,7 +38,7 @@ async function mockChat(page: Page, initiallyRestored = false) {
       const accepted = { turn: sentTurn, streamUrl: detail.streamUrl };
       return route.fulfill({ status: 202, json: { apiVersion: "1", requestId: "sent", data: body.initialTurn ? { detail, accepted } : accepted } });
     }
-    if (url.pathname.endsWith("/events")) return route.fulfill({ contentType: "text/event-stream", body: ": ready\n\n" });
+    if (url.pathname.endsWith("/events") || url.pathname.endsWith("/activity/stream")) return route.fulfill({ contentType: "text/event-stream", body: ": ready\n\n" });
     if (url.pathname.endsWith("/restore-access")) restored = true;
     if (url.pathname.endsWith("/archive")) archived = true;
     if (url.pathname.endsWith("/unarchive")) archived = false;
@@ -52,6 +52,28 @@ async function mockChat(page: Page, initiallyRestored = false) {
   return control;
 }
 
+for (const width of [1280, 390]) test(`model-led creation shows autonomous recovery and a usable result at ${width}px`,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const control=await mockChat(page,true);
+  const authority={policy:'model-led-local-v1',chatId:'chat_fixture',connectorId:'codex',target:'/workspace/fixture-agent',requestId:'creation_fixture'};
+  const state={chatId:'chat_fixture',connectorId:'codex',target:'/workspace/fixture-agent',phase:'research',running:null,continuationPause:'research_collect',
+    creationAuthority:authority,contractApproval:{approvedBy:'pritha',authorization:{...authority}}};
+  control.factoryControl={available:true,slug:'fixture-agent',phase:'research',running:false,documentsApproved:true,builder:{provider:'codex',modelId:'fixture-model',effort:'low'},delivery:null,milestone:factoryMilestone(state,null,null)};
+  await page.goto('/task-chat?chat=chat_fixture&group=my_chats');
+  await expect(page.getByText('Choosing implementation · fixture-agent',{exact:true})).toBeVisible();
+  await expect(page.getByText('Research paused',{exact:false})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Approve',exact:true})).toHaveCount(0);
+  const firstUse={directory:'/workspace/fixture-agent',commit:'a'.repeat(40),disposition:'applied-local-project' as const,interactionHref:'/agents/fixture-agent#try-agent',modelVerification:'protected-local-responder' as const,liveModelVerified:false as const,
+    commands:{server:'node scripts/server.mjs',http:'curl http://localhost/example'},observed:{http:{answer:'YES'}},unverifiedRequirements:['Explain unusual input in the user guide']};
+  control.factoryControl={...control.factoryControl,phase:'awaiting-manual-acceptance',milestone:factoryMilestone({...state,continuationPause:null},null,firstUse),firstUse};
+  await page.reload();
+  await expect(page.getByRole('link',{name:'Open the agent and send input'})).toBeVisible();
+  await page.getByText('Verified files and commands',{exact:true}).click();
+  await expect(page.getByText('Explain unusual input in the user guide',{exact:true})).toBeVisible();
+  await expect(page.getByText('The protected local model-connection checks passed.',{exact:false})).toBeVisible();
+  await page.screenshot({path:`/tmp/pritha-model-led-${width}.png`,fullPage:true});
+});
+
 for (const width of [1280, 390]) test(`factory progress explains expected implementation and a real stop at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   const control = await mockChat(page, true), errors: string[] = [];
@@ -60,7 +82,7 @@ for (const width of [1280, 390]) test(`factory progress explains expected implem
   const ledger = { status: "building", phase: "implementation", iteration: 1, version: 1, blockers: [], budget: { tokens_used: 10, max_tokens: 100, max_iterations: 2, legacy_usage_unverified: false, unaccounted_attempts: [] } };
   const show = (delivery: ReturnType<typeof deliveryExplanation>) => {
     control.factoryControl = { available: true, slug: "fixture-agent", phase: state.phase, running: delivery.status === "building", documentsApproved: true,
-      workflowBudget:{version:1,maxTokens:10000000,maxActiveMs:7200000,observedTokens:476526,chargedTokens:576526,remainingTokens:9423474,
+      workflowBudget:{version:1,maxTokens:10000000,maxActiveMs:7200000,observedTokens:476526,chargedTokens:576526,remainingTokens:9423474,lastPreparationRequestTokens:25000,
         activeMs:180000,remainingActiveMs:7020000,preparationTokens:400000,buildTokens:76526,usageKnown:false,uncertainAttempts:1,reservationTokens:100000,elapsedMs:800000,progressReview:false,warning:false,accounting:'request receipts'},
       builder: { provider: "codex", modelId: "fixture-model", effort: "low" }, delivery, milestone: factoryMilestone(state, delivery, null) };
   };
@@ -84,6 +106,20 @@ for (const width of [1280, 390]) test(`factory progress explains expected implem
   show(deliveryExplanation({ ...ledger, status: "blocked", blockers: [{ code: "token_budget_exhausted", options: [{ id: "verify-only" }, { id: "extend-budget" }] }] }));
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(card).toContainText("Continuing the build requires your budget decision.");
+  await page.route("**/threads/chat_fixture/factory-budget",async route=>{
+    const change=route.request().postDataJSON();
+    expect(change.expectedMaxTokens).toBe(10000000);
+    expect(change.maxTokens).toBe(700000);
+    expect(route.request().headers()["idempotency-key"]).toBe(change.requestId);
+    if(!control.factoryControl?.available || !control.factoryControl.workflowBudget)throw new Error("Missing factory fixture");
+    const budget={...control.factoryControl.workflowBudget,maxTokens:change.maxTokens,remainingTokens:123474};
+    control.factoryControl.workflowBudget=budget;
+    await route.fulfill({json:{apiVersion:"1",requestId:change.requestId,data:budget}});
+  });
+  await card.getByLabel("New shared token limit").fill("700000");
+  await card.getByRole("button",{name:"Set shared limit"}).click();
+  await expect(card).toContainText("476,526 of 700,000 tokens");
+  await expect(card).toContainText("123,474 tokens available");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(control.sent).toEqual([]);
   expect(errors).toEqual([]);

@@ -9,6 +9,7 @@ import path from "node:path";
 import process from "node:process";
 import { loadPrithaRuntimeEnv } from "./lib/env.mjs";
 import { resolvePrithaRoot } from "./lib/paths.mjs";
+import { UNIT_TEST_TIMEOUT_MS } from "./lib/quality-limits.mjs";
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 loadPrithaRuntimeEnv({ root: DEFAULT_ROOT });
@@ -115,7 +116,7 @@ const allCheckSpecs = [
   ["rebuild-memory", "Memory rebuild", "node", ["scripts/rebuild-memory.mjs"], { timeoutMs: 180000 }],
   ["smoke-test", "Smoke test", "node", ["scripts/smoke-test.mjs"]],
   ["unit-tests", "Unit tests", "node", ["--test", `--test-concurrency=${unitTestConcurrency}`, ...unitTestFiles], {
-    timeoutMs: 900000,
+    timeoutMs: UNIT_TEST_TIMEOUT_MS,
     env: { PRITHA_QUALITY_GATE_CHILD: "1" },
     unsetEnv: [
       "PRITHA_ROOT",

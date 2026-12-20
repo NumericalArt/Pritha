@@ -14,7 +14,9 @@ test("Codex task payloads carry a stable thread scope contract", () => {
   assert.match(typesSource, /export type PrithaCodexThreadScopeKind = "agent" \| "pritha" \| "task" \| "control"/);
   assert.match(typesSource, /export type PrithaCodexThreadScope =/);
   assert.match(typesSource, /threadScope\?: PrithaCodexThreadScope/);
-  assert.match(runtimeSource, /export type CodexAppThreadRoutingMode = "per_task" \| "control" \| "subject_scoped" \| "subject_scoped_rotate"/);
+  const preferencesSource = readFileSync("interfaces/control-center/src/lib/realtime/codex-preferences.ts", "utf8");
+  assert.match(runtimeSource, /export type \{[^}]*CodexAppThreadRoutingMode[^}]*\} from "\.\/codex-preferences"/);
+  assert.match(preferencesSource, /export type CodexAppThreadRoutingMode = "per_task" \| "control" \| "subject_scoped" \| "subject_scoped_rotate"/);
   assert.match(runtimeSource, /codexAppThreadRoutingMode: "subject_scoped"/);
   assert.match(runtimeSource, /function deriveCodexThreadScope\(args: CodexTaskArgs, task: Record<string, unknown>\): PrithaCodexThreadScope/);
   assert.match(runtimeSource, /subject_kind\?: unknown/);

@@ -7,8 +7,8 @@ import { digest, readPrivate, writePrivate } from './storage.mjs';
 import { searchDefinitions } from './search.mjs';
 
 const fields = {
-  search: ['query'], get: ['key', 'revision'], proposals: ['after'],
-  propose: ['key', 'baseRevision', 'definition', 'source', 'reviewBy', 'requestId'],
+  search: ['query', 'match'], get: ['key', 'revision', 'observedSource', 'observedSha256'], proposals: ['after'],
+  propose: ['key', 'baseRevision', 'definition', 'source', 'reason', 'sourceSha256', 'reviewBy', 'requestId'],
   publish: ['proposalId', 'requestId'], withdraw: ['key', 'baseRevision', 'requestId'],
 };
 const keyPattern = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$/;
@@ -16,6 +16,8 @@ const integer = value => Number.isSafeInteger(value) && value >= 0;
 const invalid = () => { throw familyError('family_input_invalid'); };
 const conflict = revision => { throw familyError('family_revision_conflict', 409, revision); };
 const bounded = (value, limit) => typeof value === 'string' && value.trim().length > 0 && value.length <= limit;
+const sourceId = value => bounded(value, 120) && /^[a-zA-Z][a-zA-Z0-9._-]*$/.test(value);
+const sha256 = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
 function validate(input, role, paths) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.action !== 'string' || !Object.hasOwn(fields, input.action)) invalid();
@@ -27,15 +29,21 @@ function validate(input, role, paths) {
   if (fields[action].includes('requestId') && (!bounded(input.requestId, 96) || !/^[a-zA-Z0-9_-]{1,96}$/.test(input.requestId))) invalid();
   if (fields[action].includes('baseRevision') && !integer(input.baseRevision)) invalid();
   if (input.revision !== undefined && (!integer(input.revision) || !input.revision)) invalid();
+  if (input.observedSource !== undefined || input.observedSha256 !== undefined) {
+    if (!sourceId(input.observedSource) || !sha256(input.observedSha256)) invalid();
+  }
   if (action === 'publish' && (!integer(input.proposalId) || !input.proposalId)) invalid();
   if (action === 'search' && !bounded(input.query, 240)) invalid();
+  if (input.match !== undefined && !['all', 'any'].includes(input.match)) invalid();
   if (input.after !== undefined && !integer(input.after)) invalid();
   if (action === 'propose') {
     if (!bounded(input.definition, 2400) || /[\u0000-\u001f]/u.test(input.definition)
-        || !bounded(input.source, 120) || !/^[a-zA-Z][a-zA-Z0-9._-]*$/.test(input.source)) invalid();
+        || !sourceId(input.source)) invalid();
+    if (input.reason !== undefined && (!bounded(input.reason, 600) || /[\u0000-\u001f]/u.test(input.reason))) invalid();
+    if (input.sourceSha256 !== undefined && !sha256(input.sourceSha256)) invalid();
     if (input.reviewBy !== undefined && (!/^\d{4}-\d{2}-\d{2}$/.test(input.reviewBy)
       || !Number.isFinite(Date.parse(input.reviewBy)) || new Date(input.reviewBy).toISOString().slice(0, 10) !== input.reviewBy)) invalid();
-    const shared = [input.key, input.definition, input.source].join(' ');
+    const shared = [input.key, input.definition, input.source, input.reason ?? ''].join(' ');
     if (redactFilesystemPaths(shared, paths) !== shared || containsHighRiskInstruction(shared)) throw familyError('family_content_refused', 422);
   }
 }
@@ -59,6 +67,9 @@ function applyEvent(state, event) {
     const proposal = state.proposals.get(event.proposalId);
     if (!proposal || proposal.key !== event.key || proposal.baseRevision !== history.length) throw familyError('family_journal_invalid', 503);
     version = { ...version, author: proposal.actor, definition: proposal.definition, source: proposal.source, reviewBy: proposal.reviewBy };
+    if (proposal.reason !== undefined) version.reason = proposal.reason;
+    if (proposal.sourceSha256 !== undefined) version.sourceSha256 = proposal.sourceSha256;
+    if (proposal.reason !== undefined || proposal.sourceSha256 !== undefined) version.previousRevision = proposal.baseRevision || null;
     state.proposals.delete(proposal.id);
   } else if (event.action !== 'withdraw') throw familyError('family_journal_invalid', 503);
   history.push(version);
@@ -100,7 +111,15 @@ function getVersion(state, input) {
     return { key: input.key, revision: entry.revision, currentRevision, status: 'withdrawn' };
   }
   const status = entry.revision < currentRevision ? 'superseded' : expired(entry) ? 'expired' : entry.status;
-  return { ...entry, currentRevision, status };
+  const result = { ...entry, currentRevision, status };
+  if (input.observedSource !== undefined) {
+    if (entry.source !== input.observedSource) result.sourceCheck = 'different-source';
+    else if (!entry.sourceSha256) result.sourceCheck = 'unversioned';
+    else result.sourceCheck = entry.sourceSha256 === input.observedSha256 ? 'matches' : 'changed';
+  } else if (entry.reason !== undefined || entry.sourceSha256 !== undefined) {
+    result.sourceCheck = 'unchecked';
+  }
+  return result;
 }
 
 export function runFamilyOperation(store, directory, binding, input) {
@@ -109,14 +128,14 @@ export function runFamilyOperation(store, directory, binding, input) {
   const state = readJournal(store, directory);
   if (input.action === 'get') return { dictionary, ...getVersion(state, input) };
   if (input.action === 'search') {
-    const matches = searchDefinitions(store, directory, currentDefinitions(state), input.query);
+    const matches = searchDefinitions(store, directory, currentDefinitions(state), input.query, input.match);
     return { matches: matches.map(version => ({ dictionary, ...version })) };
   }
   if (input.action === 'proposals') {
     const visible = [...state.proposals.values()].filter(p => p.id > (input.after ?? 0) && (role === 'curator' || p.actor === agentId));
     const page = visible.slice(0, 20);
     return { proposals: page.map(p => ({ ...receipt(p), currentRevision: state.history.get(p.key)?.length ?? 0,
-      author: p.actor, definition: p.definition, source: p.source, reviewBy: p.reviewBy })),
+      author: p.actor, definition: p.definition, source: p.source, reason: p.reason, sourceSha256: p.sourceSha256, reviewBy: p.reviewBy })),
       nextAfter: visible.length > page.length ? page.at(-1).id : null };
   }
   const requestHash = digest(JSON.stringify(Object.keys(input).sort().map(key => [key, input[key]])));
@@ -133,7 +152,8 @@ export function runFamilyOperation(store, directory, binding, input) {
   const baseRevision = proposal?.baseRevision ?? input.baseRevision;
   if (baseRevision !== (latest?.revision ?? 0)) conflict(latest?.revision ?? 0);
   if (input.action === 'propose') {
-    Object.assign(event, { baseRevision, source: input.source, reviewBy: input.reviewBy });
+    Object.assign(event, { baseRevision, source: input.source, reviewBy: input.reviewBy,
+      reason: input.reason?.trim(), sourceSha256: input.sourceSha256 });
   } else {
     if (input.action === 'withdraw' && latest?.status !== 'published') throw familyError('family_not_found', 404);
     Object.assign(event, { revision: baseRevision + 1, proposalId: proposal?.id });

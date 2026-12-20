@@ -3,10 +3,14 @@ import {FACTORY_PHASES,normalizeChatSubject,normalizeFactoryIntent,type FactoryP
 const KEY = "pritha.task-chat.drafts.v1";
 const MAX_BYTES = 2 * 1024 * 1024;
 export type DraftProviderSelection={connectorId:ProviderConnectorId;modelId?:string;effortId?:string;serviceTierId?:string};
-export type DraftFactorySelection={kind:'self'|'child';slug:string;phase:FactoryPhase;createNew?:boolean};
+export type DraftFactorySelection={kind:'self'|'child';slug:string;phase:FactoryPhase;createNew?:boolean;tokenLimit?:string};
 export const DEFAULT_FACTORY_SELECTION:DraftFactorySelection={kind:'self',slug:'',phase:'interview'};
 export function composeDraftSubject(value:DraftFactorySelection=DEFAULT_FACTORY_SELECTION){return value.createNew || value.kind==='self'?null:normalizeChatSubject({kind:value.kind,slug:value.slug,phase:value.phase});}
-export function composeDraftFactoryIntent(value:DraftFactorySelection=DEFAULT_FACTORY_SELECTION){return value.createNew?normalizeFactoryIntent({action:'create-new-agent',slug:value.slug}):null;}
+export function composeDraftFactoryIntent(value:DraftFactorySelection=DEFAULT_FACTORY_SELECTION){
+  if(!value.createNew)return null;
+  if(value.tokenLimit && !/^[1-9]\d*$/.test(value.tokenLimit))throw new Error('Choose a positive whole token limit.');
+  return normalizeFactoryIntent({action:'create-new-agent',slug:value.slug,...(value.tokenLimit?{maxTokens:Number(value.tokenLimit)}:{})});
+}
 // Only a direct new-chat request can select the existing proposal workflow.
 // Attached documents, mentions in ordinary conversations and subject metadata
 // never select it. A manual choice in the draft takes precedence.
@@ -20,7 +24,7 @@ export function requestedFactoryIntent(text:string,creationId:string) {
   if(named)try{return normalizeFactoryIntent({action:'create-new-agent',slug:named[1].toLowerCase().trim().replace(/[ -]+/g,'-')});}catch{/* Reserved names get a fresh host-checked identity. */}
   return normalizeFactoryIntent({action:'create-new-agent',slug:'agent-'+creationId.replace(/-/g,'').slice(0,12)});
 }
-function factorySelectionValid(value:DraftFactorySelection){return value && typeof value==='object' && !Array.isArray(value) && ['self','child'].includes(value.kind) && typeof value.slug==='string' && value.slug.length<=64 && FACTORY_PHASES.some(row=>row.id===value.phase) && (value.createNew===undefined || typeof value.createNew==='boolean') && Object.keys(value).every(key=>['kind','slug','phase','createNew'].includes(key));}
+function factorySelectionValid(value:DraftFactorySelection){return value && typeof value==='object' && !Array.isArray(value) && ['self','child'].includes(value.kind) && typeof value.slug==='string' && value.slug.length<=64 && FACTORY_PHASES.some(row=>row.id===value.phase) && (value.createNew===undefined || typeof value.createNew==='boolean') && (value.tokenLimit===undefined || typeof value.tokenLimit==='string' && value.tokenLimit.length<=16) && Object.keys(value).every(key=>['kind','slug','phase','createNew','tokenLimit'].includes(key));}
 function selectionValid(value:DraftProviderSelection){return value && typeof value==='object' && !Array.isArray(value) && isProviderConnectorId(value.connectorId) && Object.keys(value).every(key=>['connectorId','modelId','effortId','serviceTierId'].includes(key))
   && (value.modelId===undefined || /^[A-Za-z0-9][A-Za-z0-9._:/+\-]{0,199}$/.test(value.modelId)) && (value.effortId===undefined || ['default','none','minimal','low','medium','high','xhigh','max','ultra'].includes(value.effortId)) && (value.serviceTierId===undefined || /^[a-z_]{1,32}$/.test(value.serviceTierId));}
 export type DraftSession = {

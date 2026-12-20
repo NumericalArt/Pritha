@@ -22,6 +22,7 @@ import {FACTORY_PHASES,type ChatSubject,type FactoryIntent} from '../../../../..
 import {FactoryProgress} from "./DeliveryPanel";
 import {FactoryChatSelector} from './FactoryChatSelector';
 import {PROVIDER_LABELS,type ProviderConnectorId} from '@/lib/settings/provider-profile';
+import {factoryChatModelAdvice} from '@/lib/codex-chat/factory-model-advice';
 import {NewChatProviderSelector} from './NewChatProviderSelector';
 import { AttachmentLinks, DraftAttachments } from "./ChatAttachments";
 import { TaskChatControls, type TaskChatComposerHandle } from "./TaskChatControls";
@@ -270,12 +271,24 @@ function ActivityItem({ item, chatId, completed }: { item: ChatItemView; chatId:
   return <ActivityAction item={item} />;
 }
 
+// Older chats kept a default name; their first message is a better one.
+const DEFAULT_THREAD_TITLES = new Set(["New task chat", "New Codex chat"]);
+function threadDisplay(thread: Pick<ThreadSummary, "title" | "preview" | "runtime">) {
+  const derived = DEFAULT_THREAD_TITLES.has(thread.title) && Boolean(thread.preview?.trim());
+  const connector = thread.runtime?.connectorId as ProviderConnectorId | undefined;
+  return {
+    title: derived ? thread.preview.replace(/\s+/g, " ").trim().slice(0, 72) : thread.title,
+    detail: derived ? (connector && PROVIDER_LABELS[connector]) || connector || "" : thread.preview,
+  };
+}
+
 function ThreadRow({ thread, active, onSelect, onArchive, busy }: { thread: ThreadSummary; active: boolean; onSelect: () => void; onArchive: () => void; busy: boolean }) {
+  const display = threadDisplay(thread);
   return (
     <div className="codex-thread-entry"><button className={`codex-thread-row ${active ? "active" : ""}`} type="button" onClick={onSelect}>
-      <span className="codex-thread-title">{thread.title}</span>
+      <span className="codex-thread-title">{display.title}</span>
       <span className="codex-thread-meta">
-        <span>{thread.status === "active" ? "Working" : thread.preview || "No messages yet"}</span>
+        <span>{thread.status === "active" ? "Working" : display.detail || "No messages yet"}</span>
         <time>{relativeTime(thread.updatedAt)}</time>
       </span>
       {thread.taskLinks.length ? <span className="codex-thread-task-links">{thread.taskLinks.slice(-3).map((link) => `#${link.shortId || link.taskId.slice(-6)}`).join(" · ")}</span> : null}
@@ -1053,7 +1066,8 @@ export function CodexChatPage() {
   const visibleThreads = useMemo(() => threads.filter((thread) => thread.group === activeGroup && thread.archived === showArchived), [activeGroup, threads, showArchived]);
 
   const displayedDetail = selectionChanging ? null : detail;
-  const hasActiveTurn = Boolean(displayedDetail?.activeTurnId || displayedDetail?.controls || displayedDetail?.thread.status === "active") || displayedTurns.some((turn) => turn.status === "queued" || turn.status === "in_progress" || turn.status === "waiting_for_approval" || turn.status === "waiting_for_input");
+  // A message waiting for a free slot keeps the chat busy, so the next one queues behind it.
+  const hasActiveTurn = Boolean(displayedDetail?.activeTurnId || displayedDetail?.controls || displayedDetail?.thread.status === "active") || Boolean(displayedDetail?.queued?.some(row => row.state === "queued" || row.state === "dispatching")) || displayedTurns.some((turn) => turn.status === "queued" || turn.status === "in_progress" || turn.status === "waiting_for_approval" || turn.status === "waiting_for_input");
   const workingLabel = displayedTurns.some(turn => turn.status === "waiting_for_approval" || turn.status === "waiting_for_input") ? null
     : displayedTurns.some(turn => turn.status === "in_progress") ? "Pritha is working"
     : displayedTurns.some(turn => turn.status === "queued") ? "In queue" : null;
@@ -1266,7 +1280,10 @@ export function CodexChatPage() {
       setPendingForChat(delivery.chatId, null);
       attachmentDraft.clear(delivery.chatId, delivery.attachments);
       updateDraftForChat(delivery.chatId, (current) => current.trim() === delivery.text ? "" : current);
-      if (selectedChatIdRef.current === delivery.chatId) setTurns((rows) => upsertTurn(rows, response.data.turn));
+      const acceptedTurn = response.data.turn;
+      if (acceptedTurn && selectedChatIdRef.current === delivery.chatId) setTurns((rows) => upsertTurn(rows, acceptedTurn));
+      // Every task slot was busy: the message waits in this chat's queue and starts by itself.
+      if (!acceptedTurn && selectedChatIdRef.current === delivery.chatId) void loadThreadDetail(delivery.chatId);
       void refreshThreads();
     } catch (cause) {
       if (deliveryMayBeUnknown(cause) || (budgetCommand && cause instanceof ControlCenterRequestError && ["turn_active", "delivery_running", "delivery_unconfirmed"].includes(cause.code))) {
@@ -1289,30 +1306,42 @@ export function CodexChatPage() {
     setError(null);
     setPendingNewChatDelivery(delivery.draftId, { ...delivery, status: "sending" });
     try {
-      const response = await api<CreatedThreadTurn>("/api/codex-chat/v1/threads", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": delivery.clientThreadId },
-        body: JSON.stringify({
-          clientThreadId: delivery.clientThreadId,
-          source: "chat",
-          ...(delivery.connectorId?{connectorId:delivery.connectorId}:{}),
-          ...(delivery.subject?{subject:delivery.subject}:{}),
-          ...(delivery.factoryIntent?{factoryIntent:delivery.factoryIntent}:{}),
-          ...(delivery.workspace ? {workspace:delivery.workspace} : {}),
-          initialTurn: {
-            clientMessageId: delivery.clientMessageId,
-            input: [{ type: "text", text: delivery.text }],
-            ...(delivery.attachments?.length || delivery.modelId ? { attachments: delivery.attachments, settings: { modelId: delivery.modelId, effortId: delivery.effortId, serviceTierId: delivery.serviceTierId } } : {}),
-          },
-        }),
+      const threadRequest = {
+        clientThreadId: delivery.clientThreadId,
+        source: "chat",
+        ...(delivery.connectorId?{connectorId:delivery.connectorId}:{}),
+        ...(delivery.subject?{subject:delivery.subject}:{}),
+        ...(delivery.factoryIntent?{factoryIntent:delivery.factoryIntent}:{}),
+        ...(delivery.workspace ? {workspace:delivery.workspace} : {}),
+      };
+      const create = <T,>(body:object) => api<T>("/api/codex-chat/v1/threads", {
+        method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": delivery.clientThreadId },
+        body: JSON.stringify(body),
       }, { timeoutMs: TURN_START_TIMEOUT_MS });
-      const { detail: nextDetail, accepted } = response.data;
+      const initialTurn = {
+        clientMessageId: delivery.clientMessageId,
+        input: [{ type: "text", text: delivery.text }],
+        ...(delivery.attachments?.length || delivery.modelId ? {attachments:delivery.attachments,settings:{modelId:delivery.modelId,effortId:delivery.effortId,serviceTierId:delivery.serviceTierId}} : {}),
+      };
+      let nextDetail:ThreadDetail;
+      let accepted:AcceptedTurn|null=null;
+      let denied:ControlCenterRequestError|null=null;
+      try {
+        const response = await create<CreatedThreadTurn>({...threadRequest,initialTurn});
+        ({detail:nextDetail,accepted}=response.data);
+      } catch(cause) {
+        if(!delivery.factoryIntent || !(cause instanceof ControlCenterRequestError) || !["factory_budget_input_headroom","factory_token_budget_exhausted","factory_time_budget_exhausted"].includes(cause.code))throw cause;
+        // The rejected first turn already has a bound chat. Replaying only
+        // its creation opens the operator controls without starting a turn.
+        nextDetail=(await create<ThreadDetail>({...threadRequest,settings:initialTurn.settings})).data;
+        denied=cause;
+      }
       setPendingNewChatDelivery(delivery.draftId, null);
       const unchanged = draftRevisionsRef.current[delivery.draftId] === delivery.draftRevision;
-      const remainingDraft = unchanged ? "" : draftsByChatRef.current[delivery.draftId] || "";
+      const remainingDraft = unchanged ? (denied ? delivery.text : "") : draftsByChatRef.current[delivery.draftId] || "";
       if (remainingDraft) updateDraftForChat(nextDetail.thread.chatId, remainingDraft);
       updateDraftForChat(delivery.draftId, "");
-      attachmentDraft.clear(delivery.draftId, delivery.attachments);
+      if(!denied)attachmentDraft.clear(delivery.draftId, delivery.attachments);
       attachmentDraft.move(delivery.draftId,nextDetail.thread.chatId);
       setNewDraftIds(ids => ids.filter(id => id !== delivery.draftId));
       setThreads((rows) => [nextDetail.thread, ...rows.filter((thread) => thread.chatId !== nextDetail.thread.chatId)]);
@@ -1322,7 +1351,8 @@ export function CodexChatPage() {
         selectedByGroupRef.current.my_chats = nextDetail.thread.chatId;
         setSelectedChatId(nextDetail.thread.chatId);
         setDetail(nextDetail);
-        setTurns([accepted.turn]);
+        setTurns(accepted?.turn ? [accepted.turn] : []);
+        if(denied)setError(failure(denied,"Review the shared factory limit before sending the draft.","turn",nextDetail.thread.chatId));
         setDrawerOpen(false);
         window.history.replaceState(null, "", `/task-chat?group=my_chats&chat=${encodeURIComponent(nextDetail.thread.chatId)}`);
       }
@@ -1638,11 +1668,13 @@ export function CodexChatPage() {
           <button className="codex-icon-button codex-history-open" type="button" aria-label="Open chat history" onClick={() => setDrawerOpen(true)}><Menu size={19} /></button>
           <div className="codex-conversation-heading">
             <div className="codex-title-line">
-              <h1>{displayedThread?.title || (selectedChatId ? "Opening thread…" : "Task Chat")}</h1>
-              <span className={`codex-runtime-pill ${backendOffline || threadUnavailable ? "unavailable" : runtime?.availability || "unavailable"}`}>{threadUnavailable ? "Thread unavailable" : backendOffline ? "Offline" : runtime?.desktopCodexAccount === "sign-in" ? "Sign in" : runtime?.availability === "ready" ? "Ready" : runtime?.availability || "Checking"}</span>
+              <h1>{displayedThread ? threadDisplay(displayedThread).title : selectedChatId ? "Opening thread…" : "Task Chat"}</h1>
+              <span className={`codex-runtime-pill ${backendOffline || threadUnavailable ? "unavailable" : runtime?.availability || "unavailable"}`}>{threadUnavailable ? "Thread unavailable" : backendOffline ? "Offline" : runtime?.availability === "ready" ? "Ready" : runtime?.availability || "Checking"}</span>
             </div>
             <p>
-              Pritha · {PROVIDER_LABELS[displayedThread?.runtime.connectorId || runtime?.connectorId || 'codex']} · {runtime?.selected.modelId || displayedThread?.runtime.modelId || "Task runtime"} · {effectiveProvider?.locationLabel || "Resolving runtime"}
+              Pritha · {PROVIDER_LABELS[displayedThread?.runtime.connectorId || runtime?.connectorId || 'codex']} · {runtime?.selected.modelId || displayedThread?.runtime.modelId || "Task runtime"}
+              {/* The location repeated the provider for API runtimes ("NeuralDeep · … · Neuraldeep"). */}
+              {effectiveProvider?.locationLabel && effectiveProvider.locationLabel.toLowerCase() !== String(PROVIDER_LABELS[displayedThread?.runtime.connectorId || runtime?.connectorId || 'codex'] || "").toLowerCase() ? ` · ${effectiveProvider.locationLabel}` : effectiveProvider ? "" : " · Resolving runtime"}
               {effectiveProvider?.protocol === "app_server" ? " · App Server" : ""}
               {runtime?.selected.sandboxMode ? ` · ${runtime.selected.sandboxMode.replaceAll("_", " ")}` : ""}
             </p>
@@ -1652,10 +1684,8 @@ export function CodexChatPage() {
 
       {admissionPaused&&<div className="codex-inline-notice info" role="status">New task starts are paused for an update. Drafts and existing task controls remain available.</div>}
       {admissionCounts?<div className="codex-admission-status" aria-label="Task capacity"><span>{admissionCounts.active}/{admissionCounts.capacity} task slots in use</span><span>{admissionCounts.queued} queued</span>{admissionCounts.waitingForOperator?<span>{admissionCounts.waitingForOperator} waiting for operator</span>:null}{admissionCounts.unknown?<span>{admissionCounts.unknown} awaiting execution confirmation</span>:null}</div>:null}
-        {runtime?.availability !== "ready" ? (
-          <div className="codex-runtime-warning"><AlertTriangle size={17} /><span>{effectiveProvider?.warning || (runtime?.availability === "degraded" ? "The task runtime is installed but the full chat capability probe did not pass." : "No compatible task runtime is available.")}</span>
-            {runtime?.desktopCodexAccount && <a href="/task-chat/direct?connect=codex">Connect Codex</a>}
-          </div>
+        {runtime && runtime.availability !== "ready" ? (
+          <div className="codex-runtime-warning"><AlertTriangle size={17} /><span>{effectiveProvider?.warning || (runtime?.availability === "degraded" ? "The task runtime is installed but the full chat capability probe did not pass." : "No compatible task runtime is available.")}</span></div>
         ) : null}
         {connection === "reconnecting" && !backendOffline ? (
           <div className="codex-runtime-warning"><LoaderCircle className="spin" size={17} /><span>Event stream is reconnecting. The last synchronized history remains visible and read-only.</span></div>
@@ -1670,7 +1700,10 @@ export function CodexChatPage() {
           const id=newDraftIdRef.current;if(selectedChatIdRef.current || pendingNewChatDeliveriesRef.current[id])return;
           const next={...factorySelectionsRef.current,[id]:selection};factorySelectionsRef.current=next;setFactorySelections(next);delete creationIdsRef.current[id];setError(null);
           setWorkspaceChoices(current=>{const next={...current};delete next[id];return next;});saveSessionRef.current();
-        }}/>:displayedThread?.subject?<div className="codex-factory-context" aria-label="Factory task context"><strong>Child: {displayedThread.subject.slug} · {FACTORY_PHASES.find(phase=>phase.id===displayedThread.subject?.phase)?.label}</strong><span>{FACTORY_PHASES.find(phase=>phase.id===displayedThread.subject?.phase)?.goal}</span></div>:null}
+        }}/>:null}
+        {!selectedChatId && factorySelections[newDraftId]?.createNew && factoryChatModelAdvice(providerSelections[newDraftId]?.connectorId, providerSelections[newDraftId]?.modelId)
+          ?<p className="codex-runtime-warning" role="alert" data-testid="factory-model-advice">{factoryChatModelAdvice(providerSelections[newDraftId]?.connectorId, providerSelections[newDraftId]?.modelId)}</p>:null}
+        {selectedChatId && displayedThread?.subject && !displayedDetail?.factoryControl?.available?<div className="codex-factory-context" aria-label="Factory task context"><strong>Child: {displayedThread.subject.slug} · {FACTORY_PHASES.find(phase=>phase.id===displayedThread.subject?.phase)?.label}</strong><span>{FACTORY_PHASES.find(phase=>phase.id===displayedThread.subject?.phase)?.goal}</span></div>:null}
         {!selectedChatId && !factorySelections[newDraftId]?.createNew ? <label className="codex-runtime-warning codex-workspace-choice">Workspace
           <select aria-label="New chat workspace" value={workspaceMode} disabled={Boolean(pendingNewChatDelivery)} onChange={event=>setWorkspaceModes(current=>({...current,[newDraftId]:event.target.value as "isolated"|"configured"|"read-only"}))}>
             <option value="isolated">Isolated workspace · parallel tasks</option>
@@ -1693,7 +1726,10 @@ export function CodexChatPage() {
           </div>
         ) : null}
 
-        {displayedDetail?.factoryControl?<FactoryProgress view={displayedDetail.factoryControl}/>:null}
+        {displayedDetail?.factoryControl?<FactoryProgress key={displayedDetail.thread.chatId} view={displayedDetail.factoryControl} onChoose={text=>setDraft(current=>current.trim()?current:text)}
+          budgetControl={!displayedDetail.activeTurnId && !displayedDetail.controls && displayedDetail.thread.status!=='active' && !displayedDetail.thread.archived && (displayedDetail.thread.origin!=='voice' || displayedDetail.continuationState==='continuation_enabled')?{
+            chatId:displayedDetail.thread.chatId,onSaved:budget=>setDetail(current=>current?.thread.chatId===displayedDetail.thread.chatId && current.factoryControl?.available
+              ?{...current,factoryControl:{...current.factoryControl,workflowBudget:budget}}:current)}:undefined}/>:null}
         {displayedDetail ? <div className="codex-task-controls"><GoalBudgetPanel key={displayedDetail.thread.chatId} chatId={displayedDetail.thread.chatId} refreshKey={goalRevision}
           active={displayedDetail.thread.status === "active" || Boolean(displayedDetail.activeTurnId) || sending}
           editable={!displayedDetail.thread.archived && displayedDetail.continuationState === "continuation_enabled"} />

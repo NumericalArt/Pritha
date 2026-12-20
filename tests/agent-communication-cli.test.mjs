@@ -73,7 +73,7 @@ test("status changes nothing and keeps declared, verified and available apart", 
   const printed = JSON.stringify([full.result, (await cli(["describe", SPECIALIST.agentId])).result]);
   const tokenRecord = fs.readFileSync(path.join(fixture.stateRoot, "private", "communication", "tokens", `${CALLER.agentId}.json`), "utf8");
   for (const secret of [token, JSON.parse(tokenRecord).token_sha256, "binding:", fixture.parent]) assert.equal(printed.includes(secret), false, secret.slice(0, 12));
-  assert.deepEqual(COMMANDS, ["status", "describe", "plan-enroll", "enroll", "grant", "revoke", "disable", "enable", "prune"]);
+  assert.deepEqual(COMMANDS, ["operator-session", "status", "describe", "plan-enroll", "enroll", "grant", "revoke", "disable", "enable", "prune"]);
 });
 
 test("an enrollment is written only for the plan the user reviewed", async t => {
@@ -356,4 +356,17 @@ test("the command is reachable through pritha.mjs and refuses unknown subcommand
   assert.deepEqual([disable.status, JSON.parse(disable.stdout).applied], [0, false]);
   assert.deepEqual(fs.readdirSync(path.join(parent, "state")), []);
   assert.match(run("help").stdout, /communication grant --caller <agent-id> --provider <agent-id>/);
+});
+
+test("local owner sessions expire and a new session revokes its predecessor", async t=>{
+  const {fixture,cli}=setup(t);
+  const {hasOperatorSession}=await import("../scripts/lib/operator-session.mjs");
+  const one=await cli(["operator-session"]),two=await cli(["operator-session"]);
+  const root=fixture.options.stateRoot;
+  assert.equal(hasOperatorSession(root,"Operator "+one.result.credential),false);
+  assert.equal(hasOperatorSession(root,"Bearer "+two.result.credential),false);
+  assert.equal(hasOperatorSession(root,"Operator "+two.result.credential),true);
+  const file=path.join(root,"private","operator","browser-session.json"),stored=JSON.parse(fs.readFileSync(file));
+  assert.ok(!JSON.stringify(stored).includes(two.result.credential));
+  fs.writeFileSync(file,JSON.stringify({...stored,expiresAt:Date.now()-1}));assert.equal(hasOperatorSession(root,"Operator "+two.result.credential),false);
 });

@@ -17,7 +17,9 @@ const root = path.join(temporary, "source");
 const state = path.join(temporary, "state");
 let active;
 function stop(child, signal = "SIGTERM") {
-  if (!child?.pid) return;
+  // A completed child's PID may already belong to another process group.
+  // Never send cleanup signals using an exited process's stale identity.
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
   try { process.kill(-child.pid, signal); } catch (error) { if (error.code !== "ESRCH") throw error; }
 }
 
@@ -34,7 +36,7 @@ const server = net.createServer();
 await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
 const port = server.address().port;
 await new Promise(resolve => server.close(resolve));
-const env = Object.fromEntries(["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "SHELL"].filter(key => process.env[key]).map(key => [key, process.env[key]]));
+const env = Object.fromEntries(["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "SHELL", "DEVELOPER_DIR"].filter(key => process.env[key]).map(key => [key, process.env[key]]));
 for(const key of ["PRITHA_THEME_BASELINE_DIR","PRITHA_THEME_EVIDENCE_MODE","PRITHA_E2E_WEBKIT"]) if(process.env[key])env[key]=process.env[key];
 Object.assign(env, {
   PRITHA_ROOT: root, TECHSCOPE_ROOT: root, PRITHA_STATE_ROOT: state, PRITHA_AGENT_PARENT: path.join(temporary, "children"),

@@ -7,7 +7,7 @@ const source=readFileSync('interfaces/control-center/src/lib/theme.ts','utf8');
 const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ES2022,target:ts.ScriptTarget.ES2022}}).outputText;
 const theme=await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
 
-test('first-frame theme uses only v2; missing, old, invalid and blocked storage use Dark',()=>{
+test('first-frame theme uses graphite dark by default and preserves explicit v2 preferences',()=>{
   for(const [value,expected] of [[null,'dark'],['system','dark'],['unknown','dark'],['classic','classic'],['dark','dark'],['light','light']]) {
     const reads=[];const dataset={};
     const context={document:{documentElement:{dataset}},window:{localStorage:{getItem(key){reads.push(key);return key===theme.THEME_STORAGE_KEY?value:'dark';}}}};

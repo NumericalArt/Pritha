@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
-import { latestOutcomeSpecForContract } from "./outcome-spec.mjs";
+import { latestOutcomeSpecForContract, verifyOutcomeApproval } from "./outcome-spec.mjs";
 import path from "node:path";
 import { parseFrontmatterData } from "../lib/frontmatter.mjs";
-import { resolvePrithaRoot } from "../lib/paths.mjs";
+import { prithaInstanceConfig, resolvePrithaRoot } from "../lib/paths.mjs";
 import { readAgentCatalog, findCatalogAgent, agentAlias, agentOperationsApplicability, readAgentOperationsManifest } from "./identity.mjs";
 import { readAgentResultReadinessAsync, unavailableResultReadiness } from "./result-readiness-async.mjs";
 
@@ -26,7 +26,7 @@ function evidencePaths(root, record) {
   };
 }
 
-function artifactSummary(root, relativePath) {
+function artifactSummary(root, relativePath, options={}) {
   try {
     const text = readFileSync(path.resolve(root, relativePath), "utf8");
     const fm = parseFrontmatterData(text) || {};
@@ -36,7 +36,7 @@ function artifactSummary(root, relativePath) {
       status: fm.outcome_spec_status || fm.status || "unknown",
       path: relativePath,
       updated: fm.updated || fm.created || "unknown",
-      approved: fm.type === "agent-outcome-spec" && fm.approved_by === "user" && fm.outcome_spec_status === "approved",
+      approved: fm.type === "agent-outcome-spec" && fm.outcome_spec_status === "approved" && (fm.approved_by === "user" || fm.approved_by === "pritha" && verifyOutcomeApproval(path.resolve(root,relativePath),{...options,root}).ok),
     };
   } catch {
     return null;
@@ -50,8 +50,8 @@ function latestArtifact(artifacts, type) {
 }
 
 function deliveryLifecycle(root, evidence, contractPath, options = {}) {
-  const contracts = evidence.contracts.map((filePath) => artifactSummary(root, filePath)).filter(Boolean);
-  const reports = evidence.reports.map((filePath) => artifactSummary(root, filePath)).filter(Boolean);
+  const contracts = evidence.contracts.map((filePath) => artifactSummary(root, filePath, options)).filter(Boolean);
+  const reports = evidence.reports.map((filePath) => artifactSummary(root, filePath, options)).filter(Boolean);
   const selected = contractPath ? latestOutcomeSpecForContract(contractPath, { ...options, root }) : null;
   const outcome = selected ? contracts.find(item => path.resolve(root, item.path) === path.resolve(root, selected.path))
     : latestArtifact(contracts, "agent-outcome-spec");
@@ -157,6 +157,15 @@ async function liveControlCenterCard(params) {
     baseUrl,
     agentId: agent.id,
     agentName: agent.name,
+    // What the operator's card actually shows; the handoff contract reads these.
+    card: {
+      identityStatus: typeof agent.identity === "object" ? agent.identity?.status : agent.identityStatus || null,
+      missionDocumented: Boolean(agent.mission && !/Mission is not documented/.test(agent.mission)),
+      version: agent.version || null,
+      versionStatus: agent.versionStatus || null,
+      verification: agent.resultReadiness?.verification?.status || null,
+      tryAvailable: Boolean(agent.operations?.interactionUrl),
+    },
     action,
     actionPlanAvailable: planResponse.ok,
     actionPlanStatus: normalizedActionPlanStatus(planResponse.value),
@@ -167,6 +176,41 @@ async function liveControlCenterCard(params) {
     actionPlanRequiredPhrase: planResponse.value?.confirmation?.requiredPhrase,
     reason: planResponse.ok ? undefined : `Action plan unavailable: HTTP ${planResponse.status || "unreachable"}`,
   };
+}
+
+/**
+ * The Control Center that serves this instance, or null. A Control Center of
+ * another instance on the default port is never taken for this one's.
+ */
+export async function instanceControlCenterUrl(options = {}) {
+  const config = prithaInstanceConfig(options);
+  const baseUrl = `http://127.0.0.1:${config.controlCenterPort}`;
+  const health = await fetchJson(`${baseUrl}/api/health`, 3000);
+  return health.ok && health.value?.instance?.id === config.instanceId && Number(health.value?.instance?.port) === config.controlCenterPort ? baseUrl : null;
+}
+
+/**
+ * What a handed-over factory agent's card must show. HTTP agents built from the
+ * API process scaffold also need "Try this agent"; tool servers do not.
+ */
+export function handoffCardContract(live, manifest) {
+  // Each item says what was found: a passing item never carries the failure text (2026-11-16).
+  const item = (id, ok, failure, success) => ({ id, status: ok ? "pass" : "fail", message: ok ? success : failure });
+  if (live.visible !== true) {
+    return [item("card-visible", false, live.visible === false
+      ? "The agent card is missing from the Control Center."
+      : "The Control Center is unavailable, so the agent card could not be checked.")];
+  }
+  const card = live.card || {};
+  return [
+    item("identity", card.identityStatus === "identified", "The card does not show a confirmed agent identity.", "The card shows a confirmed agent identity."),
+    item("mission", card.missionDocumented, "The card shows no documented mission.", "The card shows a documented mission."),
+    item("version", card.versionStatus === "ready", "The card shows no assigned version.", "The card shows an assigned version."),
+    item("verified", card.verification === "verified", "The card does not show a verified result.", "The card shows a verified result."),
+    ...(manifest?.scaffold_adapter === "api-process-v1" ? [item("try", card.tryAvailable, "The card offers no \"Try this agent\" for this HTTP agent.", "The card offers \"Try this agent\".")] : []),
+    item("start", live.action !== "start" || live.actionExecutionMode === "executable", "Start on the card cannot be executed.",
+      live.action === "start" ? "Start on the card can be executed." : "The card does not offer Start in its current state."),
+  ];
 }
 
 export async function checkCardReadiness(target, options = {}) {
@@ -209,8 +253,11 @@ export async function checkCardReadiness(target, options = {}) {
     nextActions.push("Review and approve the Outcome Spec before autonomous delivery.");
   } else if (!lifecycle.delivery.present) {
     nextActions.push("Run outcome delivery to produce revision-bound verification evidence.");
-  } else if (["blocked", "awaiting_acceptance", "verified"].includes(lifecycle.delivery.status)) {
-    nextActions.push(`Continue the delivery lifecycle from ${lifecycle.delivery.status}.`);
+  } else if (lifecycle.delivery.status === "blocked") {
+    nextActions.push("Continue the delivery lifecycle from blocked.");
+  } else if (["awaiting_acceptance", "verified"].includes(lifecycle.delivery.status)) {
+    // A verified result is the operator's to start and try; nothing in a chat starts it (2026-11-16).
+    nextActions.push("Once the card has no blockers, the operator starts the agent with Start on its card, tries it there and decides about acceptance.");
   }
   const runtimeSelected = controlCenterRuntimeSelected(manifest);
   if (manifest) {
@@ -267,6 +314,11 @@ export async function checkCardReadiness(target, options = {}) {
   if (live.actionPlanBlockers?.length) {
     nextActions.push("Resolve runtime blockers when Start/Stop should become executable.");
   }
+  // The handoff contract: an agent the factory hands over has a card the
+  // operator can use. It is read from the live Control Center card, so the
+  // check and the card cannot disagree (2026-11-15).
+  const cardContract = options.handoff ? handoffCardContract(live, manifest) : null;
+  if (cardContract) for (const entry of cardContract.filter((row) => row.status !== "pass")) blockers.push(entry.message);
 
   const localCardReady = Boolean(record && folder && (manifest || applicability.manifestRequired === false) && blockers.length === 0);
   const status = !record || live.visible === false ? "missing" : localCardReady ? "ready" : "blocked";
@@ -294,6 +346,7 @@ export async function checkCardReadiness(target, options = {}) {
     rawActionPlanStatus: live.rawActionPlanStatus,
     actionExecutionMode: live.actionExecutionMode,
     runtimeBlockers: live.actionPlanBlockers || [],
+    ...(cardContract ? { cardContract } : {}),
     blockers,
     nextActions: [...new Set(nextActions)],
     evidence,

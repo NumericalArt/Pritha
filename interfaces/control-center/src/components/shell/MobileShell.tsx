@@ -8,6 +8,7 @@ import { LoaderCircle } from "lucide-react";
 import { HelpButton } from "@/components/assistant/PageHelp";
 import { useEffect, useRef } from "react";
 import { reportControlCenterUiActivity } from "@/lib/codex-chat/ui-activity-client";
+import { BrowserLauncher } from "@/components/browser/BrowserLinks";
 
 type RouteName = "voice" | "agents" | "task_chat" | "settings" | "other";
 function routeName(pathname: string): RouteName {
@@ -70,6 +71,7 @@ export function MobileShell() {
       <nav className="mobile-bottom-nav" aria-label="Mobile primary">
         {mobileNavItems.map((item) => {
           const Icon = item.icon;
+          if (item.href === "#browser") return <BrowserLauncher key={item.href} className="mobile-nav-item browser-nav-launcher"><span className="mobile-nav-icon"><Icon size={20}/></span><span>{item.label}</span></BrowserLauncher>;
           const active = pathname === item.href || (pathname.startsWith(item.href + "/") && pathname !== "/task-chat/direct");
           return (
             <Link href={item.href} onClick={() => beginNavigation(item.href)} aria-current={active ? "page" : undefined} className={`mobile-nav-item ${active ? "active" : ""}`} key={item.href}>

@@ -46,14 +46,18 @@ sources:
   - https://github.com/a2aproject/a2a-python
   - https://github.com/a2aproject/a2a-samples
   - https://github.com/a2aproject/a2a-js/releases/tag/v1.3.0
+  - 07_workflows/2026-11-15-agent-family-communication-coding-plan.md
+  - 05_decisions/2026-11-15-host-gateway-peer-delegation.md
 related:
   decisions:
     - 05_decisions/2026-07-02-a2a-optional-child-agent-communication-layer.md
+    - 05_decisions/2026-11-15-host-gateway-peer-delegation.md
   reviews:
     - 03_reviews/2026-07-02-a2a-protocol-child-agent-communication-review.md
   workflows:
     - 07_workflows/agent-a2a-communication-selection.md
     - 07_workflows/agents-mother.md
+    - 07_workflows/2026-11-15-agent-family-communication-coding-plan.md
   standards:
     - 04_standards/agent-tool-integration-selection.md
     - 04_standards/agent-mcp-connector-lifecycle.md
@@ -402,3 +406,4 @@ caller and recorded nowhere.
 ## Related Decisions
 
 - `05_decisions/2026-07-02-a2a-optional-child-agent-communication-layer.md`
+- `05_decisions/2026-11-15-host-gateway-peer-delegation.md` (proposed)

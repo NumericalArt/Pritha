@@ -146,6 +146,7 @@ export class CodexChatGateway {
   operationDecision(...args: Parameters<TaskChatBackend["operationDecision"]>) { return this.thread(args[0]).operationDecision(...args); }
   taskDeliveries(...args: Parameters<TaskChatBackend["taskDeliveries"]>) { return this.thread(args[0]).taskDeliveries(...args); }
   deliveryAction(...args: Parameters<TaskChatBackend["deliveryAction"]>) { return this.thread(args[0]).deliveryAction(...args); }
+  setFactoryTokenLimit(...args: Parameters<TaskChatBackend["setFactoryTokenLimit"]>) { return this.thread(args[0]).setFactoryTokenLimit(...args); }
   applyDeliveryBudgetIntent(...args: Parameters<TaskChatBackend["applyDeliveryBudgetIntent"]>) { return this.thread(args[0]).applyDeliveryBudgetIntent(...args); }
   threadGoal(...args: Parameters<TaskChatBackend["threadGoal"]>) { return this.thread(args[0]).threadGoal(...args); }
   updateGoalBudget(...args: Parameters<TaskChatBackend["updateGoalBudget"]>) { return this.thread(args[0]).updateGoalBudget(...args); }

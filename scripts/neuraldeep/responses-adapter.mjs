@@ -24,7 +24,18 @@ const DEFAULT_RESPONSE_LIMIT = 32 * 1024 * 1024;
 // equivalence, not generic prefix stripping or permission to change models.
 const responseModelMatches=(requested,returned)=>returned===requested
   || ['gpt-oss-20b','gpt-oss-120b'].includes(requested) && returned==='openai/'+requested
-  || requested==='kimi-k3.1-pro' && returned==='moonshotai/kimi-k3.1-pro';
+  || requested==='kimi-k3.1-pro' && returned==='moonshotai/kimi-k3.1-pro'
+  // Observed 2026-11-13: this exact noreason route keeps its alias in JSON,
+  // but SSE reports the base model, including a terminal native tool call.
+  // Preserve the requested alias on the wire; do not strip arbitrary suffixes.
+  || requested==='qwen3.6-35b-a3b-noreason' && returned==='qwen3.6-35b-a3b';
+// A refused identity used to leave no trace of what the provider actually
+// answered, so a new equivalence could not be reviewed (qwen3.8-27b, observed
+// 2026-11-14). Keep both public model IDs with the error; nothing else from the
+// response is retained, and the response itself is still refused.
+const modelId=value=>typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9._:\/+\-]{0,199}$/.test(value)?value:null;
+const identityMismatch=(requested,returned)=>Object.assign(new Error('Provider model identity changed.'),{code:'neuraldeep_model_identity_mismatch',statusCode:502,
+  modelDiagnostic:{requested:modelId(requested),returned:modelId(returned)}});
 // NeuralDeep advertises a 900-second gateway deadline; allow its terminal response to arrive.
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 930_000;
 const upstreamDispatchers = new WeakMap();
@@ -209,7 +220,7 @@ export function createNeuralDeepAdapter(options = {}) {
     let pendingModelMetadata=false;
     const projectResponse=value=>{
       if(!toolMapping)return value;
-      if((value?.model || pendingModelMetadata) && !responseModelMatches(responsesPayload?.model,value?.model))throw Object.assign(new Error('Provider model identity changed.'),{code:'neuraldeep_model_identity_mismatch',statusCode:502});
+      if((value?.model || pendingModelMetadata) && !responseModelMatches(responsesPayload?.model,value?.model))throw identityMismatch(responsesPayload?.model,value?.model);
       return Array.isArray(value?.output)?{...value,output:value.output.map(item=>wireCall(item,toolMapping))}:value;
     };
     const transformResponseStream=raw=>{
@@ -231,7 +242,7 @@ export function createNeuralDeepAdapter(options = {}) {
             // complete stream are verified. Never normalize an actual result
             // from another model or release a tool on provisional metadata.
             if(response.headersSent || !['queued','in_progress'].includes(event.response.status)
-              || !Array.isArray(event.response.output) || event.response.output.length)throw Object.assign(new Error('Provider model identity changed.'),{code:'neuraldeep_model_identity_mismatch',statusCode:502});
+              || !Array.isArray(event.response.output) || event.response.output.length)throw identityMismatch(responsesPayload?.model,event.response.model);
             pendingModelMetadata=true;
             const {model:unverifiedModel,...metadata}=event.response;event.response=metadata;
           }else event.response=projectResponse(event.response);
@@ -366,10 +377,15 @@ export function createNeuralDeepAdapter(options = {}) {
           if(!response.headersSent){copyResponseHeaders(upstream,response,protectedBoundary);response.writeHead(upstream.status);}
           await writeResponseChunk(response,chunk,controller.signal);
         };
-        const normalizer=new ResponsesStreamNormalizer({maxBytes:responseLimit,transform:transformResponseStream,
+        const normalizer=new ResponsesStreamNormalizer({maxBytes:responseLimit,transform:transformResponseStream,deferToolRejection:protectedBoundary,
           onTerminal:event=>{
             providerUsage=responsesUsage(JSON.stringify(event.response),'application/json');
             responseSummary=responsesTerminalSummary(event.response,{eventType:event.type,outputLimit});
+            if(normalizer.rejectedTool && responseSummary){
+              responseSummary.rejectedToolRetrySafe=event.type==='response.completed' && responseSummary.status==='completed'
+                && !event.response?.error && !event.response?.incomplete_details && !responseSummary.outputLimitReached && providerUsage!==null
+                && typeof event.response?.model==='string' && responseModelMatches(responsesPayload?.model,event.response.model);
+            }
           },
           write:async chunk=>{
             if(pendingModelMetadata){
@@ -454,6 +470,7 @@ export function createNeuralDeepAdapter(options = {}) {
         upstreamAttempted,
         usage: providerUsage,
         ...(error?.toolDiagnostic?{toolDiagnostic:error.toolDiagnostic}:{}),
+        ...(error?.modelDiagnostic?{modelDiagnostic:error.modelDiagnostic}:{}),
         error: classifyNeuralDeepProviderError({
           status: Number.isInteger(error?.statusCode) ? error.statusCode : null,
           transportCode: cancellationReason || (error?.name === "AbortError" ? "provider_timeout" : error?.code),

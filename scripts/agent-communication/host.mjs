@@ -131,8 +131,8 @@ export function peerStartEnvironment({ agentId, port }, options = {}) {
 }
 
 /** Stop and a failed Start: the agent's token stops working. */
-export function revokePeerAccess(agentId, options = {}) {
-  try { return revokePeerToken(agentId, instance(options)); } catch { return false; }
+export function revokePeerAccess(agentId, options = {}, expectedToken) {
+  try { return revokePeerToken(agentId, instance(options), expectedToken); } catch { return false; }
 }
 
 /** The header value for a host-routed request to an eligible caller, or null.

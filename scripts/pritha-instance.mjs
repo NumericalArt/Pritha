@@ -560,18 +560,19 @@ async function verifyReleaseHealth({ buildId, commit = null, timeouts, rollback 
     "scripts/control-center-health.mjs", "--strict", "--json",
     "--retries", "1",
     "--timeout-ms", String(timeouts.releaseRequest),
-    "--page", "/voice,/agents,/task-chat,/codex,/settings",
+    "--page", "/,/voice,/agents,/task-chat,/codex,/settings,/dev",
   ], { timeoutMs: timeouts.releaseStrict, killSignal: "SIGKILL" });
   let payload = null;
   try { payload = JSON.parse(result.stdout); } catch { /* fail closed */ }
   const release = payload?.checks?.find((item) => item.id === "health-contract" && item.status === "pass")?.release;
   const releaseMatch = Boolean(buildId) && release?.buildId === buildId
     && (!commit || release?.commit === commit.slice(0, 12));
-  const pagesComplete = ["/voice", "/agents", "/task-chat", "/codex", "/settings"].every((page) =>
+  const pagesComplete = ["/", "/voice", "/agents", "/task-chat", "/codex", "/settings", "/dev"].every((page) =>
     payload?.pages?.some((item) => item.path === page && item.status === "pass" && item.scripts?.length > 0));
   const chunksComplete = payload?.chunks?.length > 0 && payload.chunks.every((item) => item.status === "pass");
-  const ok = result.ok && payload?.status === "pass" && releaseMatch && pagesComplete && chunksComplete;
-  return { ...health, ok, warmup, strict: { ok, releaseMatch, pagesComplete, chunksComplete, payload, error: result.ok ? null : result.stderr.slice(-2_000) || "strict_health_failed_or_timed_out" } };
+  const diagnosticsComplete = payload?.checks?.some(item => item.id === "diagnostics-api" && item.status === "pass") === true;
+  const ok = result.ok && payload?.status === "pass" && releaseMatch && pagesComplete && chunksComplete && diagnosticsComplete;
+  return { ...health, ok, warmup, strict: { ok, releaseMatch, pagesComplete, chunksComplete, diagnosticsComplete, payload, error: result.ok ? null : result.stderr.slice(-2_000) || "strict_health_failed_or_timed_out" } };
 }
 
 function copyNext(source, destination) {

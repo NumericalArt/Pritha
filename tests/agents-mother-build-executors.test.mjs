@@ -5,6 +5,7 @@ import path from "node:path";
 import test, { after } from "node:test";
 import { CodexAppServerBuildExecutor, FunctionBuildExecutor, ManualBuildExecutor } from "../scripts/agents-mother/build-executors.mjs";
 import { ExecutionBackendError } from "../scripts/agents-mother/execution-backends.mjs";
+import { FactoryBudget } from "../scripts/agents-mother/factory-budget.mjs";
 
 const directories = [];
 after(() => { for (const directory of directories) rmSync(directory, { recursive: true, force: true }); });
@@ -98,6 +99,63 @@ function executor(options = {}) {
   const connection = new FakeConnection(options);
   return { connection, build: new CodexAppServerBuildExecutor({ connection }) };
 }
+
+test("a new preparation charge can veto a delegated native build between planning and paid dispatch", async () => {
+  const request = input({tokenBudget:50000});
+  const context = {root:request.worktree,stateRoot:request.worktree,agentParent:path.dirname(request.worktree),slug:"race-child",chatId:"chat_race",connectorId:"codex",initialMaxTokens:50000};
+  const budget = new FactoryBudget(context), connection = new FakeConnection();
+  const build = new CodexAppServerBuildExecutor({connection,factoryBudget:context,factoryParent:{chatId:context.chatId}});
+  await budget.native("native-parent","preparation",100,0,100);
+  request.onCheckpoint = async receipt => { if(receipt.status==="prepared")await budget.native("native-parent","preparation",150); };
+  await assert.rejects(build.execute(request),{code:"token_budget_exhausted"});
+  assert.equal(connection.calls.some(row=>row.method==="turn/start" || row.method==="thread/goal/set" && row.params.status==="active"),false);
+  assert.equal(budget.view().observedTokens,150);
+  assert.equal(budget.view().reservationTokens,0);
+  assert.equal(budget.view().remainingTokens,49850);
+  assert.ok(connection.calls.some(row=>row.method==="thread/goal/set" && row.params.tokenBudget===49800));
+});
+
+test("a delegated native build leaves one measured preparation request available while it runs", async () => {
+  const request=input({tokenBudget:50000});
+  const context={root:request.worktree,stateRoot:request.worktree,agentParent:path.dirname(request.worktree),slug:"shared-child",chatId:"chat_shared",connectorId:"codex",initialMaxTokens:50000};
+  const budget=new FactoryBudget(context),connection=new FakeConnection({tokenUpdate:1300});
+  await budget.native("native-parent","preparation",12000,0,7500);
+  const build=new CodexAppServerBuildExecutor({connection,factoryBudget:context,factoryParent:{chatId:context.chatId}});
+  request.onCheckpoint=async receipt=>{
+    if(receipt.status==="running")assert.equal(budget.view().remainingTokens,7500);
+  };
+  await build.execute(request);
+  assert.ok(connection.calls.some(row=>row.method==="thread/goal/set" && row.params.tokenBudget===30500));
+  assert.equal(budget.view().remainingTokens,36700);
+});
+
+test("a cache-heavy factory build stops on the gross thread counter while its native Goal still has tokens", async () => {
+  const request=input({tokenBudget:50000});
+  const context={root:request.worktree,stateRoot:request.worktree,agentParent:path.dirname(request.worktree),slug:"cache-child",chatId:"chat_cache",connectorId:"codex",initialMaxTokens:50000};
+  const connection=new FakeConnection(), normalWait=connection.waitForNotification.bind(connection);
+  let observed=false;
+  connection.tokenUsageForTurn=()=>observed?49900:null;
+  connection.waitForNotification=async predicate=>{
+    if(observed)return normalWait(predicate);
+    const message={method:"thread/tokenUsage/updated",params:{threadId:connection.current.id,turnId:connection.current.turns[0].id,
+      tokenUsage:{total:{totalTokens:49900,cachedInputTokens:48900},last:{totalTokens:8000}}}};
+    assert.equal(predicate({...message,params:{...message.params,turnId:"foreign"}}),false);
+    assert.equal(predicate(message),true);
+    observed=true;return message;
+  };
+  const build=new CodexAppServerBuildExecutor({connection,factoryBudget:context});
+  await assert.rejects(build.execute(request),error=>{
+    assert.equal(error.code,"token_budget_exhausted");
+    const saved=error.details.executorResult;
+    assert.equal(saved.tokens_used,49900);assert.equal(saved.usage_source,"thread-token-usage");assert.equal(saved.thread_cleanup,"archived");
+    return true;
+  });
+  assert.equal(connection.calls.filter(row=>row.method==="turn/interrupt").length,1);
+  const budget=new FactoryBudget(context);
+  assert.equal(budget.view().buildTokens,49900);assert.equal(budget.view().remainingTokens,100);
+  await assert.rejects(build.execute({...request,iteration:2}),{code:"token_budget_exhausted"});
+  assert.equal(connection.calls.filter(row=>row.method==="turn/start").length,1);
+});
 
 test("App Server build executor constrains a persisted attempt and saves intent before dispatch", async () => {
   const { connection, build } = executor();

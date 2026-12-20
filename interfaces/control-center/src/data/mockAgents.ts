@@ -1,3 +1,4 @@
+import type { BrowserAgent } from "../lib/agent-browser";
 import type { ControlCenterAgent, ControlCenterAgentControl, ControlCenterCardAction, ControlCenterOperatorAction } from "@/lib/control-center/types";
 
 export type AgentState = "alive" | "missing" | "needs-check" | "unknown";
@@ -15,14 +16,21 @@ export type AgentCardModel = {
   activity: AgentActivity;
   url?: string;
   tailscaleUrl?: string;
+  externalUrl?: string;
+  browserRoute?: BrowserAgent;
   statusUrl?: string;
+  interactionUrl?: string;
   updateStatus?: "available" | "up-to-date" | "review-needed" | "none";
   issueText?: string;
   lifecycleNote?: string;
   lifecycleTone?: "ok" | "muted" | "update";
+  childModel?: ControlCenterAgent["childModel"];
+  neighboringProject?: boolean;
+  projectStage?: ControlCenterAgent["projectStage"];
   agentKind?: ControlCenterAgent["agentKind"];
   resultReadiness?: ControlCenterAgent["resultReadiness"];
   runtimeReadiness?: ControlCenterAgent["readiness"]["runtime"];
+  readinessStatus?: ControlCenterAgent["readiness"]["status"];
   healthStatus?: ControlCenterAgent["health"]["status"];
   restorePlanStatus?: "ready" | "unavailable" | "planned";
   rollbackStatus?: "ready" | "unavailable" | "planned";

@@ -1,3 +1,4 @@
+import {readLocalChildServer} from '../openai-compatible/owned-local-server.mjs';
 import path from 'node:path';
 import {loadEnvFile} from './env.mjs';
 import {providerCredentialStatus,readProviderCredential} from './provider-credential.mjs';
@@ -13,12 +14,15 @@ function environment({root,stateRoot,env=process.env}){
 }
 export function prithaChildConnections(options){
   const env=environment(options);
-  return Object.keys(names).map(provider=>{
+  const remote=Object.keys(names).map(provider=>{
     try{
       const status=provider==='openai'?{configured:Boolean(env.OPENAI_API_KEY),status:env.OPENAI_API_KEY?'configured':'missing'}:providerCredentialStatus(provider,{...options,env});
       return {provider,configured:status.configured,status:status.status};
     }catch{return {provider,configured:false,status:'unavailable'};}
   });
+  // An absent local connector leaves the established remote choices unchanged.
+  try {const local=readLocalChildServer(options);return [...remote,{provider:'local',configured:true,status:'configured',modelId:local.model.id}];}
+  catch {return remote;}
 }
 /** Server-only resolution. Never return this value to a model, UI or child. */
 export function readPrithaChildCredential(provider,options){

@@ -11,10 +11,12 @@ import { prithaRootEnvironment } from '../scripts/lib/paths.mjs';
 import { contractData } from '../scripts/agents-mother/contract.mjs';
 import { generatedAgentFiles } from '../scripts/agents-mother/scaffold/index.mjs';
 import { familyMemoryCli } from '../scripts/family-memory/cli.mjs';
+import { familySourceSha256, formatFamilyDecision, readFamilyDecision } from '../scripts/family-memory/child-client.mjs';
 import { familyMemoryResponse } from '../scripts/family-memory/host.mjs';
 import { issueFamilyConnection, revokeFamilyConnection } from '../scripts/family-memory/access.mjs';
 import { readFamilySelection } from '../scripts/family-memory/policy.mjs';
-import { familyStorage } from '../scripts/family-memory/storage.mjs';
+import { dictionaryPath, digest, familyStorage } from '../scripts/family-memory/storage.mjs';
+import { searchDefinitions } from '../scripts/family-memory/search.mjs';
 import { scaffoldCapability } from '../scripts/agents-mother/scaffold/capabilities.mjs';
 import { applyAgentRemoval, planAgentRemoval, restoreAgentRemoval } from '../scripts/agents-mother/agent-removal.mjs';
 
@@ -75,12 +77,21 @@ async function host(t, context) {
   return server.address().port;
 }
 
-async function startAgent(t, context, agent, port) {
+async function startAgent(t, context, agent, port, sourceFiles = {}) {
   const connection = issueFamilyConnection(context, agent.id, agent.project, port);
   const entry = path.join(agent.project, 'fixture-agent.mjs');
-  fs.writeFileSync(entry, `import { familyMemory } from './scripts/family-memory.mjs';
+  fs.writeFileSync(entry, `import { readFile } from 'node:fs/promises';
+import { familyMemory, findFamilyDecisions, readFamilyDecision } from './scripts/family-memory.mjs';
+const sources = new Map(Object.entries(${JSON.stringify(sourceFiles)}));
+async function readSource(id) {
+  return sources.has(id) ? { id, bytes: await readFile(sources.get(id)) } : null;
+}
 process.on('message', async request => {
-  try { process.send(await familyMemory(request)); }
+  try {
+    if (request.fixture === 'readDecision') process.send(await readFamilyDecision(request.key, readSource));
+    else if (request.fixture === 'findDecisions') process.send(await findFamilyDecisions(request.question, request.options));
+    else process.send(await familyMemory(request));
+  }
   catch (error) { process.send({ error: error.code, currentRevision: error.currentRevision }); }
 });
 process.send('ready');`);
@@ -167,6 +178,116 @@ test('two generated agents create and reuse a metric dictionary, independently p
   assert.equal((await restarted.call({ action: 'get', key })).error, 'family_access_denied');
   fs.appendFileSync(reporter.contractFile, '\nChanged Contract revision.\n');
   assert.equal((await b.call(search('покупка'))).error, 'family_access_denied');
+});
+
+test('a fresh reader discovers a decision and checks the published revision against its own source', { timeout: 60000 }, async t => {
+  const ctx = instance(t), port = await host(t, ctx);
+  const steward = testAgent(ctx, 'rule-steward', 'create', 'curator');
+  const author = testAgent(ctx, 'rule-author', 'reuse', 'contributor');
+  const reader = testAgent(ctx, 'rule-reader', 'reuse', 'reader');
+  for (const agent of [steward, author, reader]) grant(ctx, agent);
+  const c = await startAgent(t, ctx, steward, port);
+  const w = await startAgent(t, ctx, author, port);
+  const key = 'rules.ember', source = 'workshop-circulation';
+  const file = path.join(ctx.root, 'workshop-policy.txt');
+  const rule = days => `Возвратный ящик передают на склад не позднее ${days} дней после разгрузки.`;
+  const reason = 'Мастерская возвращает тару к следующему обжигу керамики.';
+  function proposal(baseRevision, days) {
+    return { action: 'propose', key, baseRevision, source, definition: rule(days), reason,
+      sourceSha256: familySourceSha256(fs.readFileSync(file)), requestId: 'draft-' + baseRevision };
+  }
+  fs.writeFileSync(file, rule(14));
+  const first = proposal(0, 14);
+  assert.equal((await w.call({ ...first, reason: 'See ' + author.project + '/memory' })).error, 'family_content_refused');
+  assert.equal((await w.call({ ...first, sourceSha256: 'unknown' })).error, 'family_input_invalid');
+  const draft = await w.call(first);
+  assert.equal((await c.call({ action: 'proposals' })).proposals[0].reason, reason);
+  const sibling = await w.call({ action: 'propose', key: 'rules.fern', baseRevision: 0,
+    definition: 'Возвратный ящик фотографируют при отправке.', source: 'dispatch', requestId: 'dispatch' });
+  await c.call(publish(sibling, 'dispatch-ok'));
+  await c.call(publish(draft, 'first-ok'));
+
+  const r = await startAgent(t, ctx, reader, port, { [source]: file });
+  const query = 'Когда мастерская должна отдать тару для очередного обжига?';
+  assert.deepEqual(await r.call(search(query)), { matches: [] });
+  const candidates = (await r.call({ action: 'search', query, match: 'any' })).matches;
+  assert.deepEqual(candidates.map(x => x.key), [key]);
+  assert.equal((await r.call({ action: 'search', query: 'возвратный ящик', match: 'any' })).matches.length, 2);
+  const locate = (question, clue) => r.call({ fixture: 'findDecisions', question, options: { query: 'возвратный ящик', clue } });
+  assert.deepEqual((await locate(query, 'МАСТЕРСК')).matches.map(record => record.key), [key]);
+  assert.equal((await locate('Как поступить с ящиком?', 'ящик')).matches.length, 2);
+  assert.equal((await locate('Как поступить с ящиком?', 'мастерск')).matches.length, 2);
+  const read = { fixture: 'readDecision', key: candidates[0].key };
+  const v1 = await r.call(read);
+  assert.equal(v1.definition, rule(14));
+  assert.equal(v1.author, author.id);
+  assert.equal(v1.recordedBy, steward.id);
+  assert.ok(Number.isFinite(Date.parse(v1.recordedAt)));
+  assert.equal(v1.reason, reason);
+  assert.equal(v1.source, source);
+  assert.equal(v1.previousRevision, null);
+  assert.equal(v1.sourceCheck, 'matches');
+  const card = formatFamilyDecision(v1);
+  assert.ok(card.includes('metrics/' + key + '@1'));
+  assert.ok(card.includes('Proposed by ' + author.id));
+  assert.ok(card.includes('Published by ' + steward.id + ' at ' + v1.recordedAt));
+  assert.ok(card.includes('same source bytes'));
+  assert.equal((await r.call({ action: 'get', key })).sourceCheck, 'unchecked');
+  assert.equal((await r.call({ fixture: 'readDecision', key: 'rules.fern' })).sourceCheck, 'unversioned');
+  assert.equal((await r.call({ action: 'get', key, observedSource: source })).error, 'family_input_invalid');
+  assert.equal((await r.call({ action: 'get', key, observedSource: 'dispatch', observedSha256: first.sourceSha256 })).sourceCheck, 'different-source');
+
+  fs.unlinkSync(file);
+  const unavailable = await r.call(read);
+  assert.equal(unavailable.sourceCheck, 'unchecked');
+  assert.ok(formatFamilyDecision(unavailable).includes('has not checked the source'));
+  fs.writeFileSync(file, rule(14) + '\n');
+  assert.equal((await r.call(read)).sourceCheck, 'changed');
+  fs.writeFileSync(file, rule(7));
+  const pending = await w.call(proposal(1, 7));
+  const between = await r.call(read);
+  assert.equal(between.definition, rule(14));
+  assert.equal(between.status, 'published');
+  assert.equal(between.sourceCheck, 'changed');
+  assert.ok(formatFamilyDecision(between).includes('source bytes have changed'));
+  await w.stop();
+  const duringPublication = await readFamilyDecision(key, async id => {
+    const bytes = fs.readFileSync(file);
+    await c.call(publish(pending, 'second-ok'));
+    return { id, bytes };
+  }, r.connection);
+  assert.equal(duringPublication.revision, 1);
+  assert.equal(duringPublication.currentRevision, 2);
+  assert.equal(duringPublication.status, 'superseded');
+  assert.equal(formatFamilyDecision(duringPublication), 'metrics/' + key + '@1\nsuperseded\nCurrent revision 2');
+  const v2 = await r.call(read);
+  assert.equal(v2.definition, rule(7));
+  assert.equal(v2.revision, 2);
+  assert.equal(v2.previousRevision, 1);
+  assert.equal(v2.sourceCheck, 'matches');
+
+  await c.call({ action: 'withdraw', key, baseRevision: 2, requestId: 'withdraw' });
+  assert.deepEqual(await r.call({ action: 'get', key, revision: 1, observedSource: source, observedSha256: first.sourceSha256 }),
+    { dictionary: 'metrics', key, revision: 1, currentRevision: 3, status: 'withdrawn' });
+  assert.deepEqual(await r.call({ action: 'search', query, match: 'any' }), { matches: [] });
+});
+
+test('a dictionary with a previous-release index upgrades even when its publications are unchanged', t => {
+  const store = familyStorage(instance(t));
+  const directory = dictionaryPath(store, 'metrics'), index = path.join(directory, 'index.sqlite');
+  fs.mkdirSync(directory, { recursive: true });
+  const record = { key: 'rules.legacy', revision: 1, definition: 'Hold the crate for collection.' };
+  const oldFingerprint = digest(JSON.stringify([[record.key, record.revision, record.definition]]));
+  const legacy = spawnSync('sqlite3', ['-batch', '-bail', '-init', os.devNull, index], { encoding: 'utf8',
+    input: `CREATE VIRTUAL TABLE facts USING fts5(key, definition);
+      INSERT INTO facts VALUES ('rules.legacy', 'Hold the crate for collection.');
+      CREATE TABLE meta (fingerprint TEXT NOT NULL);
+      INSERT INTO meta VALUES ('${oldFingerprint}');` });
+  assert.equal(legacy.status, 0, legacy.stderr);
+  assert.deepEqual(searchDefinitions(store, directory, [record], 'crate'), [record]);
+  const schema = spawnSync('sqlite3', ['-readonly', '-init', os.devNull, index, "SELECT name FROM pragma_table_info('facts') WHERE name = 'reason';"], { encoding: 'utf8' });
+  assert.equal(schema.status, 0, schema.stderr);
+  assert.equal(schema.stdout.trim(), 'reason');
 });
 
 test('legacy scaffolds stay independent and malformed selections are refused', t => {

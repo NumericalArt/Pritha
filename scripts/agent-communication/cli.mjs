@@ -1,3 +1,4 @@
+import {openOperatorSession} from "../lib/operator-session.mjs";
 // `node scripts/pritha.mjs communication <command>`: the admin surface of agent
 // communication. Read commands change nothing. Every command that changes
 // something prints its plan first and applies only with `--yes`. The two
@@ -24,8 +25,9 @@ import { TASK_KIND, createGrant, hostSwitch, listGrants, listPeerTokens, revokeG
 import { readAgentResultReadiness } from "../agents-mother/result-readiness.mjs";
 import { applyRetention, planRetention } from "./retention.mjs";
 
-export const COMMANDS = Object.freeze(["status", "describe", "plan-enroll", "enroll", "grant", "revoke", "disable", "enable", "prune"]);
+export const COMMANDS = Object.freeze(["operator-session", "status", "describe", "plan-enroll", "enroll", "grant", "revoke", "disable", "enable", "prune"]);
 export const USAGE = Object.freeze([
+  "communication operator-session (open an hour of owner access in the Connections page)",
   "communication status",
   "communication describe <agent-id>",
   "communication plan-enroll <declaration.json> [--replace]",
@@ -254,6 +256,7 @@ export async function runCommunicationCommand(argv, options = {}) {
     const ctx = { readiness: (agent, scope) => readAgentResultReadiness(agent.agentId, scope), ...options, root, stateRoot: resolvePrithaStateRoot({ ...options, root }), nowMs };
     delete ctx.print;
     switch (command) {
+      case "operator-session": result = openOperatorSession(ctx.stateRoot,ctx.root); break;
       case "status": result = await status(ctx); break;
       case "describe": result = await describe(ctx, args); break;
       case "plan-enroll": result = enroll(ctx, args, false); break;

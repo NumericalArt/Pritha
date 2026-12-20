@@ -32,6 +32,16 @@ for(const mode of ['invalid','blocked','no-attribute'] as const)test(`Dark defau
   expect(errors).toEqual([]);
 });
 
+test('server-rendered pages start in graphite dark before JavaScript runs',async({browser,baseURL})=>{
+  const context=await browser.newContext({baseURL,javaScriptEnabled:false});
+  try {
+    const page=await context.newPage();
+    await page.goto('/settings');
+    await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
+    await expect(page.locator('body')).toHaveCSS('background-image',/12, 16, 21/);
+  } finally {await context.close();}
+});
+
 for(const theme of ['dark','light'] as const)for(const width of [1440,1200,768,767,390,320])test(`${theme} surfaces and contrast at ${width}px`,async({page},info)=>{
   test.setTimeout(60_000);await page.setViewportSize({width,height:900});
   await page.addInitScript(theme=>localStorage.setItem('pritha-control-center-theme-v2',theme),theme);

@@ -11,6 +11,7 @@ const sources = [
   ['scripts/claude/stream-state.mjs', new URL('../claude/stream-state.mjs', import.meta.url)],
 ];
 
-export function childModelSourceFiles() {
-  return sources.map(([path, url]) => ({path, content: readFileSync(url, 'utf8')}));
+const localConfiguration = new URL('./local-child-provider-configuration.mjs', import.meta.url);
+export function childModelSourceFiles(configuration) {
+  return sources.map(([path, url]) => ({path, content: readFileSync(configuration?.connectorId === 'local' && path.endsWith('/child-provider-configuration.mjs') ? localConfiguration : url, 'utf8')}));
 }

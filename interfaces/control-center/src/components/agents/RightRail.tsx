@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2, RefreshCcw, Search, ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
-import type { ControlCenterFleetManualAuditResult, ControlCenterOperatorActivityEntry, ControlCenterStatus } from "@/lib/control-center/types";
-import { PrithaStarScene } from "@/components/voice/PrithaStarScene";
+import type { ControlCenterFleetManualAuditResult, ControlCenterOverview } from "@/lib/control-center/types";
+import { PrithaLogoPlaceholder } from "@/components/primitives/PrithaLogoPlaceholder";
 
 export function AgentsRightRail({
   status,
@@ -13,7 +13,7 @@ export function AgentsRightRail({
   manualAuditResult,
   manualAuditError,
 }: {
-  status: ControlCenterStatus;
+  status: ControlCenterOverview;
   onManualAudit?: () => void;
   manualAuditRunning?: boolean;
   manualAuditResult?: ControlCenterFleetManualAuditResult;
@@ -27,9 +27,9 @@ export function AgentsRightRail({
     <aside className="right-rail">
       <section className="side-card pritha-status-card">
         <h2>Pritha Status</h2>
-        <div className="status-star-shell" aria-hidden="true">
-          <PrithaStarScene phase={ready ? "idle" : "error"} />
-        </div>
+        <Link className="status-star-shell" href="/voice" prefetch={false} aria-label="Open the voice visualizer">
+          <PrithaLogoPlaceholder size={132} />
+        </Link>
         <div className="ready-line">
           <span className={`dot ${ready ? "green" : "orange"}`} />
           {ready ? "Ready" : "Needs setup"}
@@ -49,12 +49,12 @@ export function AgentsRightRail({
               title="Read-only scan"
               subtitle={`${status.counts.alive} alive · ${status.counts.missing} missing`}
               time="now"
-              tone={status.warnings.length ? "orange" : "green"}
+              tone={status.counts.needsCheck || status.counts.missing ? "orange" : "green"}
             />
           )}
           {activity.length < 2
-            ? latestReports.slice(0, 2 - activity.length).map((report) => (
-                <Activity icon={<span>◇</span>} title="Report indexed" subtitle={report.title} time="recent" tone="purple" key={report.path} />
+            ? latestReports.slice(0, 2 - activity.length).map((report, index) => (
+                <Activity icon={<span>◇</span>} title="Report indexed" subtitle={report.title} time="recent" tone="purple" key={index} />
               ))
             : null}
         </div>
@@ -81,7 +81,7 @@ export function AgentsRightRail({
   );
 }
 
-function OperatorActivity({ entry }: { entry: ControlCenterOperatorActivityEntry }) {
+function OperatorActivity({ entry }: { entry: ControlCenterOverview["operatorActivity"][number] }) {
   const tone = entry.result === "passed" ? "green" : entry.result === "warnings" ? "orange" : "orange";
   const title = entry.action === "check" ? "Manual check" : entry.action === "fleet-manual-audit" ? "Manual audit" : `${entry.action} action`;
   const subtitle = `${entry.agentName}: ${entry.checks.passed} pass · ${entry.checks.warnings} warn · ${entry.checks.failed} fail`;

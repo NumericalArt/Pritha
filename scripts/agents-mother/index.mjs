@@ -2,7 +2,7 @@
 import {FACTORY_STABILITY_BUDGET} from './factory-budget.mjs';
 import { familySelection, renderFamilySelection } from '../family-memory/policy.mjs';
 import { resolvePrithaMemoryDatabase } from "../lib/state-files.mjs";
-import {childProviderConfiguration} from '../lib/child-provider-configuration.mjs';
+import {childProviderConfiguration} from '../lib/managed-child-configuration.mjs';
 import {privateAgentArtifactReference} from '../lib/authored-agent-memory.mjs';
 import { parseLongArgs as parseArgs } from "../lib/cli-args.mjs";
 
@@ -53,7 +53,7 @@ import { CONTRACT_SCHEMA_VERSION, proposeAgentKind } from "./agent-kind.mjs";
 import { applyExternalResearchEvidence } from "./external-research.mjs";
 import { newestArtifactPathsFirst, writeUniqueArtifact } from "./artifact-selection.mjs";
 import { runLast30DaysBackend } from "./external-research-last30days.mjs";
-import { deriveExternalResearchTopics } from "./external-research-topics.mjs";
+import { deriveExternalResearchTopics, RESEARCH_TOPIC_POLICY } from "./external-research-topics.mjs";
 import { contractAllowsExternalResearchNotApplicable, researchGateDecisionForReport } from "./research-gate.mjs";
 import {
   buildAgentDevelopmentQuery,
@@ -156,7 +156,7 @@ function usage() {
   ${CLI_COMMAND} family-memory grant --agent <authored-id> [--contract-sha256 <reviewed-hash> --yes]
   ${CLI_COMMAND} family-memory revoke --agent <authored-id> --yes
   ${CLI_COMMAND} family-memory rebuild --dictionary <name>
-  ${CLI_COMMAND} communication status | describe <agent-id> | plan-enroll <declaration.json>
+  ${CLI_COMMAND} configuration show <agent-id> | apply <agent-id> (--port N | --provider ID --model ID) --expected-contract HASH --yes\n  ${CLI_COMMAND} configuration policy <agent-id> --json <policy-json> --yes\n  ${CLI_COMMAND} communication status | describe <agent-id> | plan-enroll <declaration.json>
   ${CLI_COMMAND} communication enroll <declaration.json> --plan-lock <sha256:…> --reviewed-by user --yes [--replace]
   ${CLI_COMMAND} communication grant --caller <agent-id> --provider <agent-id> --capability <id> --categories <a,b> --max-reserved-tokens <N> --valid-days <N> [--plan-lock <sha256:…> --approved-by user --yes]
   ${CLI_COMMAND} communication revoke <grant-id> [--yes] | disable [--yes] | enable [--approved-by user --yes] | prune [--yes]
@@ -487,8 +487,8 @@ id: ${data.artifactId || `${date}-${agentSlug}-agent-contract`}
 type: agent-contract
 contract_schema_version: ${CONTRACT_SCHEMA_VERSION}
 agent_kind: ${agentKind}
-agent_id: agent-${createHash("sha256").update(data.artifactId || `${date}-${agentSlug}-agent-contract`).digest("hex").slice(0, 24)}
-${data.initRequestFingerprint?`init_request_fingerprint: ${data.initRequestFingerprint}\n`:''}status: draft
+agent_id: ${data.agentId || 'agent-'+createHash("sha256").update(data.artifactId || `${date}-${agentSlug}-agent-contract`).digest("hex").slice(0, 24)}
+${data.factoryRevisionOf?`factory_revision_of: ${JSON.stringify(data.factoryRevisionOf)}\n`:''}${data.factoryProposalRevision?`factory_proposal_revision: ${data.factoryProposalRevision}\n`:''}${data.initRequestFingerprint?`init_request_fingerprint: ${data.initRequestFingerprint}\n`:''}status: draft
 created: ${date}
 updated: ${date}
 topics:
@@ -585,7 +585,7 @@ ${bulletList(data.criticalWorkflows)}
 - Runtime family: ${runtimeFamily}
 - Child model provider: ${scalar(data.childModelProvider, "none")}
 - Child model ID: ${scalar(data.childModelId, "none")}
-${data.childModelProvider && data.childModelProvider !== "none" && (data.childModelConnection === "pritha" || data.childMaxOutputTokens) ? "- Child model connection: " + scalar(data.childModelConnection, "child-owned") + "\n- Child maximum output tokens: " + scalar(data.childMaxOutputTokens, "8192") + "\n" : ""}- Primary interface: ${primaryInterface}
+${data.childModelConnection === "pritha" || (data.childModelProvider && data.childModelProvider !== "none" && data.childMaxOutputTokens) ? "- Child model connection: " + scalar(data.childModelConnection, "child-owned") + "\n- Child maximum output tokens: " + scalar(data.childMaxOutputTokens, "8192") + "\n" : ""}- Primary interface: ${primaryInterface}
 - Secondary interfaces: ${scalar(data.secondaryInterfaces, "none")}
 ${data.cliEntrypoint ? '- CLI entrypoint: ' + scalar(data.cliEntrypoint) + '\n' : ''}
 - Telegram mode: ${telegramMode}
@@ -606,7 +606,7 @@ ${data.cliEntrypoint ? '- CLI entrypoint: ' + scalar(data.cliEntrypoint) + '\n' 
 ${data.interviewPreset && data.interviewPreset!=='generic' ? `| Task class | Runtime class | Current candidate | Verified | Recheck before scaffold | Fallback | Eval fixture | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Product processing | deterministic Node.js | selected runtime; version pending research | pending | yes | preserve saved data | independent Outcome Trials | no model required for HTTP, validation or storage |
-${data.interviewPreset==='llm-app'?'| Product generation | explicitly selected provider API | pending separate provider/model configuration | pending | yes | explicit error and manual retry | contract-specific model evaluation | no inherited Pritha credentials |\n':''}` : `| Task class | Runtime class | Current candidate | Verified | Recheck before scaffold | Fallback | Eval fixture | Notes |
+${data.interviewPreset==='llm-app'?(data.childModelConnection==='pritha'?'| Product generation | selected Pritha API connection | provider/model recorded above | live request pending | yes | explicit error and manual retry | protected model-response Trial | provider key remains in Pritha; no child key provisioning |\n':'| Product generation | explicitly selected provider API | pending separate provider/model configuration | pending | yes | explicit error and manual retry | contract-specific model evaluation | no inherited Pritha credentials |\n'):''}` : `| Task class | Runtime class | Current candidate | Verified | Recheck before scaffold | Fallback | Eval fixture | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Planning | ${scalar(data.planningRuntime, "frontier-hosted")} | ${scalar(data.planningCandidate, "TBD current model")} | ${date} | yes | human/manual | ${scalar(data.planningEval, "TBD")} | architecture and workflow discovery |
 | Coding | ${scalar(data.codingRuntime, "Codex/frontier-hosted")} | ${scalar(data.codingCandidate, "TBD current model")} | ${date} | yes | human/manual | ${scalar(data.codingEval, "TBD")} | code changes and tests |
@@ -870,7 +870,7 @@ function applyInterviewTechnicalProposal(data, options = {}) {
   return data;
 }
 
-export async function interview(options) {
+export async function interview(options, artifactOptions = {}) {
   options=prepareInterviewOptions(options);
   ensureDirs();
   const interactive = Boolean(process.stdin.isTTY && !options["no-input"]);
@@ -907,7 +907,7 @@ export async function interview(options) {
     applyInterviewTechnicalProposal(data, options);
   }
 
-  const {contractPath:outPath,outcomePath,reused}=createInterviewArtifacts(data,{contractOnly:Boolean(options['contract-only']),idempotent:Boolean(options.brief || options['from-brief'])});
+  const {contractPath:outPath,outcomePath,reused}=createInterviewArtifacts(data,{contractOnly:Boolean(options['contract-only']),idempotent:Boolean(options.brief || options['from-brief']),...artifactOptions});
   console.log(`${reused?'Reused':'Created'}: ${path.relative(ROOT,outPath)}`);
   if(outcomePath)console.log(`Proposed Outcome Spec: ${path.relative(ROOT,outcomePath)}`);
 
@@ -921,12 +921,25 @@ export async function interview(options) {
   return {contractPath:outPath,outcomePath,reused};
 }
 
-export function createInterviewArtifacts(data,{contractOnly=false,idempotent=true}={}){
+export function createInterviewArtifacts(data,{contractOnly=false,idempotent=true,revisionOf=null,expectedSha256=null}={}){
   mkdirSync(CONTRACT_DIR,{recursive:true});
   const stable=value=>Array.isArray(value)?value.map(stable):value && typeof value==='object'?Object.fromEntries(Object.keys(value).sort().filter(key=>value[key]!==undefined).map(key=>[key,stable(value[key])])):value;
   const fingerprint='sha256:'+createHash('sha256').update(JSON.stringify(stable(data))).digest('hex'),date=today();
   return withFileLock(path.join(CONTRACT_DIR,'.init'),()=>{
-    const prior=idempotent?readdirSync(CONTRACT_DIR).filter(name=>/-agent-contract(?:-\d+)?\.md$/.test(name)).map(name=>contractData(path.join(CONTRACT_DIR,name),{root:ROOT})).filter(item=>item.fm.status!=='superseded' && (item.technicalSlug===data.technicalSlug || item.targetFolder===data.targetFolder)):[];
+    const contracts=readdirSync(CONTRACT_DIR).filter(name=>/-agent-contract(?:-\d+)?\.md$/.test(name)).map(name=>contractData(path.join(CONTRACT_DIR,name),{root:ROOT}));
+    // A model-owned preparation revision keeps the prior artifact byte-for-byte.
+    // Its successor points back to that exact artifact; agent identity is stable.
+    if(revisionOf){
+      const previous=contracts.find(item=>item.fullPath===revisionOf);
+      if(!previous || createHash('sha256').update(previous.text).digest('hex')!==expectedSha256
+          || previous.technicalSlug!==data.technicalSlug || previous.targetFolder!==data.targetFolder || previous.agentName!==data.agentName)throw new Error('Factory Contract revision identity changed');
+      const successors=contracts.filter(item=>item.fm.factory_revision_of===previous.fm.id);
+      if(successors.length>1 || successors.some(item=>item.fm.init_request_fingerprint!==fingerprint))throw new Error('Factory Contract revision changed before it was recorded');
+      const contractPath=successors[0]?.fullPath || writeUniqueArtifact(path.join(CONTRACT_DIR,`${date}-${data.technicalSlug}-agent-contract.md`),({artifactId})=>contractMarkdown({...data,date,artifactId,agentId:previous.agentId,initRequestFingerprint:fingerprint,factoryRevisionOf:previous.fm.id,factoryProposalRevision:(Number(previous.fm.factory_proposal_revision)||0)+1})).path;
+      return {contractPath,outcomePath:null,reused:successors.length>0};
+    }
+    const replaced=new Set(contracts.map(item=>item.fm.factory_revision_of).filter(Boolean));
+    const prior=idempotent?contracts.filter(item=>item.fm.status!=='superseded' && !replaced.has(item.fm.id) && (item.technicalSlug===data.technicalSlug || item.targetFolder===data.targetFolder)):[];
     if(prior.length>1)throw new Error('Multiple active contracts exist for this target; resolve their identities before retrying init');
     if(prior.length && prior[0].fm.init_request_fingerprint!==fingerprint)throw new Error('Init differs from the saved target contract; revise the existing draft explicitly');
     const contractPath=prior[0]?.fullPath || writeUniqueArtifact(path.join(CONTRACT_DIR,`${date}-${data.technicalSlug || slug(data.agentName)}-agent-contract.md`),({artifactId})=>contractMarkdown({...data,date,artifactId,initRequestFingerprint:idempotent?fingerprint:undefined})).path;
@@ -1207,6 +1220,7 @@ verified: pending
 valid_for: pre-scaffold architecture validation
 temporal_status: unknown
 research_report_version: 2
+external_research_topic_policy: ${RESEARCH_TOPIC_POLICY}
 contract_fingerprint: ${data.fingerprint}
 research_gate_status: ${gate.researchGateStatus}
 memory_research_status: ${gate.memoryResearchStatus}
@@ -1572,7 +1586,9 @@ export async function externalResearchContract(contractPath, options = {}) {
   if (report && !patternPack) {
     throw new Error("The research report's exact pattern pack is missing, stale or tampered. Run `node scripts/pritha.mjs research <contract>` again.");
   }
-  const topics = deriveExternalResearchTopics(data, { patternPack });
+  const topics = deriveExternalResearchTopics(data, { patternPack,
+    topicPolicy:report?(parseFrontmatterData(report.text)?.external_research_topic_policy || "legacy"):RESEARCH_TOPIC_POLICY,
+  });
   const backend = String(options.backend || (options.input ? "manual" : "status")).trim() || "status";
   const hasInput = Boolean(options.input);
 
@@ -1582,7 +1598,7 @@ export async function externalResearchContract(contractPath, options = {}) {
     const host=new HostResearch({root:ROOT,stateRoot:resolvePrithaStateRoot({root:ROOT}),data,report,patternLock:patternPack.lock,topics,connectorId:options.connector || 'codex'});
     const phase=options.phase || (hasInput?'apply':'collect');let result;
     if(phase==='status')result=host.status();
-    else if(phase==='collect' || phase==='recover')result=await host.collect({retryFailed:options['retry-failed']===true,recoverFailed:phase==='recover',sourceUrls:options.sources?readEvidenceInput(options.sources):{}});
+    else if(phase==='collect' || phase==='recover')result=await host.collect({retryFailed:options['retry-failed']===true,recoverFailed:phase==='recover',automaticRecovery:options['automatic-recovery']===true,sourceUrls:options.sources?readEvidenceInput(options.sources):{}});
     else if(phase==='apply' && hasInput)result=await host.publish(readEvidenceInput(options.input),{evaluateOverallGate:text=>researchGateDecisionForReport(data,text)});
     else throw new Error('Host research requires collect, status, recover with replacement sources, or apply with a selection input.');
     console.log(JSON.stringify(result,null,2));return result;
@@ -2196,6 +2212,18 @@ async function main() {
     const target = options._[0];
     if (!target) throw new Error("Missing project path.");
     evolveProject(target, options);
+    return;
+  }
+  if (command === "configuration") {
+    const {configurationView,reviseAgentConfiguration,changeModelPolicy}=await import("./operator-configuration.mjs");
+    const [mode,id]=options._,scope={root:ROOT,stateRoot:resolvePrithaStateRoot(ROOT),agentParent:resolvePrithaAgentParent(ROOT)};
+    if(!id)throw new Error("Provide an agent ID.");
+    if(mode==="show")console.log(JSON.stringify(configurationView(scope,id),null,2));
+    else if(mode==="policy" && options.yes && options.json)console.log(JSON.stringify(await changeModelPolicy(scope,id,JSON.parse(options.json)),null,2));
+    else if(["apply","resume","withdraw"].includes(mode) && options.yes && options["expected-contract"]){
+      const change=options.port?{port:Number(options.port)}:{provider:options.provider,model:options.model};
+      console.log(JSON.stringify(await reviseAgentConfiguration(scope,id,change,options["expected-contract"],{resume:mode==="resume",withdraw:mode==="withdraw"}),null,2));
+    }else throw new Error("Review configuration show first, then provide the exact contract hash and --yes.");
     return;
   }
   if (command === "communication") {

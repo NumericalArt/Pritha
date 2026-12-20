@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { agentFixtures, installAgentFixture, openAgents } from "./agent-fixture";
+import { agentFixtures, expandAgent, installAgentFixture, openAgents } from "./agent-fixture";
 import type { ControlCenterStatus } from "../../src/lib/control-center/types";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -597,7 +597,8 @@ test.describe("Control Center UI regression", () => {
       return;
     }
 
-    const desktopAgents = page.locator(".agents-desktop-content");
+    const desktopAgents = page.locator(".agents-catalog");
+    await expandAgent(page, credentialAgent.name);
     await desktopAgents.locator(`[data-testid="agent-credentials-button"][data-agent-id="${credentialAgent.id}"]`).first().click();
     await expect(page.getByTestId("credentials-panel")).toBeVisible();
     await expect(page.getByTestId("credentials-panel")).toHaveAttribute("data-agent-id", credentialAgent.id);
@@ -625,6 +626,7 @@ test.describe("Control Center UI regression", () => {
     await openAgents(page);
     const allButton = page.getByRole("button", { name: "All" });
     if (await allButton.isEnabled().catch(() => false)) await allButton.click();
+    await expandAgent(page, agent.name);
     const localLink = page.locator(`[data-testid="agent-url-link"][data-agent-id="${agent.id}"]`).first();
     await expect(localLink).toHaveAttribute("data-url", agent.url.local);
   });
@@ -646,11 +648,13 @@ test.describe("Control Center UI regression", () => {
     await openAgents(page);
     const allButton = page.getByRole("button", { name: "All" });
     if (await allButton.isEnabled().catch(() => false)) await allButton.click();
+    await expandAgent(page, agent.name);
     const localLink = page.locator(`[data-testid="agent-url-link"][data-agent-id="${agent.id}"]`).first();
     await expect(localLink).toHaveAttribute("data-url", agent.url.tailscale);
 
     const unservedAgent = status.childAgents.find((item) => item.url?.local && !item.url?.tailscale && item.ui?.state === "alive");
     if (unservedAgent) {
+      await expandAgent(page, unservedAgent.name);
       await expect(page.locator(`[data-testid="agent-url-link"][data-agent-id="${unservedAgent.id}"]`).first())
         .toHaveAttribute("data-url", new URL(`/agents/${unservedAgent.id}`, status.access.tailscaleUrl).href);
     }
@@ -668,8 +672,8 @@ test.describe("Control Center UI regression", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openAgents(page);
 
-    const card = page.locator(".mobile-agent-card", { hasText: agent.name }).first();
-    await expect(card.locator("button.mobile-agent-action")).toContainText("Stop Plan");
+    const card = await expandAgent(page, agent.name);
+    await expect(card.locator("button.agent-action")).toContainText("Stop Plan");
     await expect(card.locator('[data-testid="agent-primary-open-link"]')).toHaveCount(0);
     await expect(card.locator(`[data-testid="agent-url-link"][data-agent-id="${agent.id}"]`)).toHaveAttribute("data-url", agent.url.local);
   });
@@ -679,7 +683,7 @@ test.describe("Control Center UI regression", () => {
     async function openPlan(name: string) {
       const agent = status.childAgents.find(item => item.name === name)!;
       await openAgents(page);
-      await page.locator(".agents-desktop-content .agent-card", { hasText: name }).first().locator("button.agent-action").click();
+      await (await expandAgent(page, name)).locator("button.agent-action").click();
       const panel = page.locator(".operator-action-panel", { hasText: name });
       await expect(panel).toBeVisible();
       return { agent, start: panel.getByRole("button", { name: "Start", exact: true }) };
@@ -689,12 +693,11 @@ test.describe("Control Center UI regression", () => {
     await expect(ready.start).toBeEnabled();
     const fixture = agentFixtures.get(page)!;
     expect(fixture.requests).toHaveLength(0);
-    page.once("dialog", dialog => dialog.dismiss());
-    await ready.start.click();
-    expect(fixture.requests).toHaveLength(0);
-    page.once("dialog", dialog => dialog.accept());
+    const dialogs:string[]=[];
+    page.on("dialog",async dialog=>{dialogs.push(dialog.type());await dialog.dismiss();});
     await ready.start.click();
     await expect.poll(() => fixture.requests).toEqual([{ action: "start", confirmation: `start ${ready.agent.id}` }]);
+    expect(dialogs).toEqual([]);
   });
 
   test("guards start and stop actions behind blockers or exact confirmation", async ({ page }) => {
@@ -730,8 +733,8 @@ test.describe("Control Center UI regression", () => {
 
     await openAgents(page);
     await page.getByRole("button", { name: "All" }).click();
-    await page.locator(".agents-desktop-content .agent-card", { hasText: runtimeAgent.name }).first().locator("button.agent-action").click();
-    await expect(page.locator('[aria-label*="for"]').filter({ hasText: runtimeAgent.name })).toBeVisible();
+    await (await expandAgent(page, runtimeAgent.name)).locator("button.agent-action").click();
+    await expect(page.locator(".operator-action-panel").filter({ hasText: runtimeAgent.name })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Preflight", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Safety", exact: true })).toBeVisible();
     await expectNoPageOverflow(page);

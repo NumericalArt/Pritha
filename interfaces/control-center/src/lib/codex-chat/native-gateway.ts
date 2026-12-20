@@ -25,6 +25,7 @@ import { registerNativeControl, nativeControlView, controlNativeTurn } from "./n
 import { nativeThreadLeaseKey, tryAcquireNativeThreadTurn } from "./native-turn-coordinator";
 import { changeThreadGoalBudget, emptyGoalView, GoalControlError, readThreadGoal, type GoalBudgetReceipt } from "./goal-control";
 import { parseBudgetIntent } from "./budget-intent";
+import { FactoryBudget, FactoryBudgetError, setBoundFactoryTokenLimit, type FactoryTokenLimit } from "../../../../../scripts/agents-mother/factory-budget.mjs";
 import { listTaskDeliveries, normalizeTaskDeliveryBudgetRequest, performTaskDeliveryAction, readTaskDelivery, TaskDeliveryError, type TaskDeliveryRequest } from "../../../../../scripts/agents-mother/task-delivery.mjs";
 import type { DeliveryBudgetReceipt } from "./delivery-types";
 import { recordParentUsage,readParentUsage } from "../../../../../scripts/agents-mother/phase-usage.mjs";
@@ -86,11 +87,14 @@ type ActiveAttempt = ActiveAttemptSnapshot & {
   intentKey?: string;
   controlCleanup?: () => void;
   factory?: NativeFactoryTurn;
+  budgetInterrupt?: Promise<void>;
 };
 
 type EventSubscriber = { send: (event: ChatEventRecord) => void; close: (() => void) | null };
 
 const MAX_EVENTS_PER_CHAT = 10_000;
+// A queued message whose chat has nothing running waits only for a free task slot.
+const CAPACITY_WAIT = "capacity";
 
 function hash(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -315,17 +319,17 @@ export class CodexChatGateway {
     return Promise.all(rows.map(async row => {
       const ids: string[] = row.input.attachments || [];
       const files = await Promise.all(ids.map(id => this.attachments.resolve(id).then(file=>file.view).catch(()=>null)));
-      return {id:row.id,revision:row.revision,state:row.state,text:row.input.input[0].text,clientMessageId:row.input.clientMessageId,createdAt:row.createdAt,reason:row.reason || null,
+      return {id:row.id,revision:row.revision,state:row.state,text:row.input.input[0].text,clientMessageId:row.input.clientMessageId,createdAt:row.createdAt,reason:row.reason || (row.predecessorKey===CAPACITY_WAIT?"waiting_for_capacity":null),
         attachments:files.filter((file): file is AttachmentView => file !== null), attachmentsUnavailable:files.some(file=>file === null)};
     }));
   }
 
-  async enqueueMessage(chatId: string, input: StartTurnInput) {
+  async enqueueMessage(chatId: string, input: StartTurnInput, options: { waitForCapacity?: boolean; freshNativeThread?: boolean } = {}) {
     if(Object.hasOwn(input,'factoryAction'))throw new CodexChatGatewayError('factory_control_unsupported','This native runtime uses its existing factory tools.',422);
     if(['subject','factoryIntent','workspace'].some(key=>Object.hasOwn(input,key)))throw new CodexChatGatewayError('runtime_identity_mismatch','This chat retains its original subject and factory phase.',409);
-    return this.store.execution.withMutation(`queue-admission:${chatId}`,()=>this.enqueueMessageOwned(chatId,input));
+    return this.store.execution.withMutation(`queue-admission:${chatId}`,()=>this.enqueueMessageOwned(chatId,input,options));
   }
-  private async enqueueMessageOwned(chatId: string, input: StartTurnInput) {
+  private async enqueueMessageOwned(chatId: string, input: StartTurnInput, options: { waitForCapacity?: boolean; freshNativeThread?: boolean } = {}) {
     const binding=await this.requireBinding(chatId), text=validatedTurnText(input);
     if(binding.workspace?.factorySlug && (input.settings?.effortId && input.settings.effortId!==binding.factoryEffortId || input.settings?.modelId && input.settings.modelId!==binding.modelId))throw new CodexChatGatewayError('runtime_identity_mismatch','This factory keeps its original model and reasoning settings.',409);
     if (binding.archived) throw new CodexChatGatewayError("chat_archived","Restore this chat before queuing a message.",409);
@@ -337,13 +341,13 @@ export class CodexChatGateway {
     const resource=createHash("sha256").update(nativeKey).digest("hex");
     const voiceOwner=this.store.execution.claims().find(row=>row.resource===resource && row.kind === "voice-workflow");
     const direct=this.store.execution.listIntents({kind:"turn",states:["running","dispatching","unknown"],limit:1000}).find(row=>row.chatId===chatId);
-    const predecessorKey=priorQueue ? `turn:${chatId}:${priorQueue.input.clientMessageId}` : voiceOwner ? `voice-workflow:${voiceOwner.detail.taskId}` : direct ? `turn:${chatId}:${direct.clientMessageId}` : null;
+    const predecessorKey=priorQueue ? `turn:${chatId}:${priorQueue.input.clientMessageId}` : voiceOwner ? `voice-workflow:${voiceOwner.detail.taskId}` : direct ? `turn:${chatId}:${direct.clientMessageId}` : options.waitForCapacity ? CAPACITY_WAIT : null;
     const key=`queued:${chatId}:${input.clientMessageId}`;
     const existing=this.store.execution.getIntent(key);
     if (!existing && !predecessorKey) throw new CodexChatGatewayError("queue_target_ended","The preceding task ended. Send this draft as a new turn when ready.",409);
     const prepared=await this.prepareAttachmentInput(input,binding.providerId);
     if (prepared.files.length) await this.attachments.retain(input.attachments || []);
-    const {intent,created}=this.store.execution.reserveIntent(key,hash(input),{kind:"queued-message",chatId,input,predecessorKey,nativeThreadId:binding.nativeThreadId,stateIdentityHash:binding.stateIdentityHash,continueVoice:Boolean(voiceOwner)},{initialState:"queued",limit:{max:128,scopeField:"chatId",scopeMax:16,states:["queued","dispatching","unknown","blocked"]}});
+    const {intent,created}=this.store.execution.reserveIntent(key,hash(input),{kind:"queued-message",chatId,input,predecessorKey,nativeThreadId:binding.nativeThreadId,stateIdentityHash:binding.stateIdentityHash,continueVoice:Boolean(voiceOwner),...(options.waitForCapacity && options.freshNativeThread?{freshNativeThread:true}:{})},{initialState:"queued",limit:{max:128,scopeField:"chatId",scopeMax:16,states:["queued","dispatching","unknown","blocked"]}});
     if (created) this.store.execution.updateIntent(key,{state:"queued"},intent.revision);
     this.scheduleQueues();
     return this.queuedMessages(chatId);
@@ -364,25 +368,28 @@ export class CodexChatGateway {
       const queued=this.store.execution.listIntents({kind:"queued-message",states:["queued"],limit:1000}).find(row=>row.chatId===chatId);
       if (!queued) return;
       let predecessorKey=queued.predecessorKey;
-      let predecessor=this.store.execution.getIntent(predecessorKey);
+      let predecessor=predecessorKey===CAPACITY_WAIT?null:this.store.execution.getIntent(predecessorKey);
       for(let depth=0;!predecessor && predecessorKey.startsWith("turn:") && depth<32;depth++) {
         const cancelled=this.store.execution.getIntent(`queued:${predecessorKey.slice(5)}`);
         if(cancelled?.state!=="cancelled")break;
         predecessorKey=cancelled.predecessorKey;
-        predecessor=this.store.execution.getIntent(predecessorKey);
+        predecessor=predecessorKey===CAPACITY_WAIT?null:this.store.execution.getIntent(predecessorKey);
       }
-      if (!predecessor || predecessor.state !== "completed") return;
+      // A message that waits for a free slot has no turn to follow; it goes when a slot opens.
+      const waitsForCapacity=predecessorKey===CAPACITY_WAIT;
+      if (!waitsForCapacity && (!predecessor || predecessor.state !== "completed")) return;
+      if (waitsForCapacity && this.store.execution.capacityFull()) return;
       const binding=await this.requireBinding(chatId);
       if (binding.archived || binding.nativeThreadId !== queued.nativeThreadId || binding.stateIdentityHash !== queued.stateIdentityHash) return;
       const key=`queued:${chatId}:${queued.input.clientMessageId}`;
       this.store.execution.updateIntent(key,{state:"dispatching"},queued.revision);
       try {
         if (queued.continueVoice) await this.store.patch(chatId,{continuationEnabled:true,continuationEnabledAt:new Date().toISOString()});
-        await this.startTurn(chatId,queued.input,{fromQueue:key});
+        await this.startTurn(chatId,queued.input,{fromQueue:key,...(queued.freshNativeThread===true?{freshlyCreatedNativeThread:true}:{})});
         this.store.execution.updateIntent(key,{state:"delivered"});
       } catch(error) {
         const code=(error as {code?:string}).code;
-        this.store.execution.updateIntent(key,{state:["turn_active","workspace_busy","execution_draining","execution_metadata_busy"].includes(code || "") ? "queued" : code === "fallback_confirmation_required" ? "unknown" : "blocked",reason:code || "execution_unavailable"});
+        this.store.execution.updateIntent(key,{state:["turn_active","capacity_full","workspace_busy","execution_draining","execution_metadata_busy"].includes(code || "") ? "queued" : code === "fallback_confirmation_required" ? "unknown" : "blocked",reason:code || "execution_unavailable"});
       }
     });
   }
@@ -536,7 +543,7 @@ export class CodexChatGateway {
       const sandbox=mode === "read-only" ? "read-only" : mode === "isolated" && configured !== "read-only" ? "workspace-write" : configured;
       const workspace = await prepareTaskWorkspace({coordinator:this.store.execution,source:this.root,directory:path.join(this.store.root,"workspaces"),id:input.clientThreadId,
         mode:sandbox === "read-only" ? "read-only" : sandbox === "workspace-write" ? "worktree" : "serialized",baseRevision:input.workspace?.baseRevision});
-      if(factory){workspace.factorySlug=factory.slug;workspace.factoryTarget=factory.target;}
+      if(factory){workspace.factorySlug=factory.slug;workspace.factoryTarget=factory.target;if(factoryIntent?.maxTokens)workspace.factoryInitialMaxTokens=factoryIntent.maxTokens;}
       creationLease.assertOwned();
       this.store.execution.updateIntent(intentKey, { state: "dispatching", providerId: provider.providerId, stateIdentityHash: provider.view.stateIdentityHash });
       dispatched = true;
@@ -546,7 +553,7 @@ export class CodexChatGateway {
         sandbox,
         model: input.settings?.modelId || defaults.model,
         ...(subject?{developerInstructions:[factorySubjectInstructions(subject),factory?nativeFactoryInstructions:''].filter(Boolean).join('\n\n')}:{}),
-        ...(factory?{dynamicTools:nativeFactoryTools(),approvalPolicy:'never'}:{}),
+        ...(factory?{dynamicTools:nativeFactoryTools(),approvalPolicy:'never',config:{'features.sleep_tool':false}}:{}),
         ephemeral: false,
       }));
       const nativeThread = asObject(response?.thread);
@@ -668,7 +675,7 @@ export class CodexChatGateway {
         if(current.workspace)await verifyTaskWorkspace(current.workspace);
         this.store.execution.updateIntent(key,{state:"dispatching",owner:lease.owner,generation:lease.generation},intent.revision);
         dispatched=true;
-        const response=asObject(await connection.request("thread/start",{...defaults,cwd:current.workspace?.cwd || defaults.cwd,sandbox:current.sandbox || defaults.sandbox,model:current.modelId || input.settings?.modelId || defaults.model,...(current.subject?{developerInstructions:[factorySubjectInstructions(current.subject),current.workspace?.factorySlug?nativeFactoryInstructions:''].filter(Boolean).join('\n\n')}:{}),...(current.workspace?.factorySlug?{dynamicTools:nativeFactoryTools(),approvalPolicy:'never'}:{}),ephemeral:false}));
+        const response=asObject(await connection.request("thread/start",{...defaults,cwd:current.workspace?.cwd || defaults.cwd,sandbox:current.sandbox || defaults.sandbox,model:current.modelId || input.settings?.modelId || defaults.model,...(current.subject?{developerInstructions:[factorySubjectInstructions(current.subject),current.workspace?.factorySlug?nativeFactoryInstructions:''].filter(Boolean).join('\n\n')}:{}),...(current.workspace?.factorySlug?{dynamicTools:nativeFactoryTools(),approvalPolicy:'never',config:{'features.sleep_tool':false}}:{}),ephemeral:false}));
         const nativeThreadId=String(asObject(response?.thread)?.id || "");
         if(!nativeThreadId)throw new Error("missing_thread_id");
         connection.markThreadLoaded(nativeThreadId, current.modelId);
@@ -710,7 +717,7 @@ export class CodexChatGateway {
     const controlTurnId = control ? this.activeTurns.get(chatId)?.turnId || turnIdFor(chatId,control.nativeTurnId) : null;
     return {
       thread: summary,
-      ...(binding.workspace?.factorySlug?{factoryControl:readBoundFactoryProgress({root:this.root,stateRoot:this.store.stateRoot,slug:binding.workspace.factorySlug,target:binding.workspace.factoryTarget,chatId,connectorId:'codex',model:binding.modelId,effort:binding.factoryEffortId})}:{}),
+      ...(binding.workspace?.factorySlug?{factoryControl:readBoundFactoryProgress({root:this.root,stateRoot:this.store.stateRoot,slug:binding.workspace.factorySlug,target:binding.workspace.factoryTarget,initialMaxTokens:binding.workspace.factoryInitialMaxTokens,chatId,connectorId:'codex',model:binding.modelId,effort:binding.factoryEffortId})}:{}),
       voiceWorkflow:voice ? {taskId:voice.taskId,state:voice.state,revision:voice.revision,question:voice.question || null,questionId:voice.questionId || null} : null,
       queued: await this.queuedMessages(chatId),
       controls: control && controlTurnId ? {turnId:controlTurnId,steer:control.steer && provider.capabilities.steerTurn,interrupt:provider.capabilities.interruptTurn} : null,
@@ -761,7 +768,16 @@ export class CodexChatGateway {
     if(!validClientId(input.clientMessageId))throw new CodexChatGatewayError("invalid_request","A stable answer identifier is required.",400);
     const binding=await this.requireBinding(chatId);
     const hostRequest=this.store.execution.getIntentById(input.requestId);
-    if(hostRequest?.kind==='provider-request' && binding.workspace?.factorySlug)return answerProviderRequest(this.store.execution,chatId,input);
+    if(hostRequest?.kind==='provider-request' && binding.workspace?.factorySlug){
+      const result=await answerProviderRequest(this.store.execution,chatId,input);
+      if(result.resumeRequired){
+        const continuation:StartTurnInput={clientMessageId:'document_'+input.requestId,input:[{type:'text',text:'Continue this agent factory after the recorded document approval. Read factory status, apply the exact saved decision, and continue within the accepted Contract and Outcome. Do not ask again for an unchanged approved document.'}]};
+        try{await this.startTurn(chatId,continuation);}catch(error){
+          if((error as {code?:string}).code==='turn_active')await this.enqueueMessage(chatId,continuation);else throw error;
+        }
+      }
+      return result;
+    }
     const provider=(await this.runtime.provider(binding.providerId)).view;
     if(provider.stateIdentityHash!==binding.stateIdentityHash)throw new CodexChatGatewayError("runtime_identity_mismatch","The original request storage is unavailable.",409);
     return answerNativeRequest(binding.stateIdentityHash!,binding.nativeThreadId,input);
@@ -831,6 +847,11 @@ export class CodexChatGateway {
     };
   }
 
+  async setFactoryTokenLimit(chatId:string,change:FactoryTokenLimit){
+    const binding=await this.requireBinding(chatId);
+    return setBoundFactoryTokenLimit({root:this.root,stateRoot:this.store.stateRoot,connectorId:'codex',coordinator:this.store.execution},binding,change);
+  }
+
   private async deliveryContext(chatId: string, writable: boolean) {
     const binding = await this.requireBinding(chatId);
     const provider = (await this.runtime.provider(binding.providerId)).view;
@@ -870,7 +891,7 @@ export class CodexChatGateway {
     const saved = await this.requireBinding(chatId);
     if (!runId && saved.workspace?.factorySlug) {
       return {runs:[],factory:readBoundFactoryProgress({root:this.root,stateRoot:this.store.stateRoot,slug:saved.workspace.factorySlug,
-        target:saved.workspace.factoryTarget,chatId,connectorId:'codex',model:saved.modelId,effort:saved.factoryEffortId})};
+        target:saved.workspace.factoryTarget,initialMaxTokens:saved.workspace.factoryInitialMaxTokens,chatId,connectorId:'codex',model:saved.modelId,effort:saved.factoryEffortId})};
     }
     const binding = await this.deliveryContext(chatId, false);
     try {
@@ -1175,8 +1196,19 @@ export class CodexChatGateway {
     return response;
   }
 
-  historyPage(chatId: string, cursor?: string, limit = 20) {
-    return this.historyOperation(chatId, `page:${cursor || "latest"}:${limit}`, (context, deadline) => this.historyReader.page(context, cursor, limit, deadline));
+  async historyPage(chatId: string, cursor?: string, limit = 20):Promise<TurnPage> {
+    try {
+      return await this.historyOperation(chatId, `page:${cursor || "latest"}:${limit}`, (context, deadline) => this.historyReader.page(context, cursor, limit, deadline));
+    } catch (error) {
+      if(cursor || !(error instanceof HistoryError) || error.code!=="native_thread_missing")throw error;
+      const binding=await this.requireBinding(chatId);
+      if(!binding.workspace?.factorySlug || !replaceableEmptyDirectChat(binding) || this.activeTurns.has(chatId))throw error;
+      // Before the first paid request there may be no persisted rollout for
+      // the history connection. Verify the empty thread with its live owner.
+      const thread=await this.readNativeThread(binding,true);
+      if(!verifyNativeThreadIdentity(thread,binding.nativeThreadId,binding.workspace.cwd) || !Array.isArray(thread.turns) || thread.turns.length)throw error;
+      return {data:[],olderCursor:null,newerCursor:null,hasOlder:false,hasNewer:false,snapshotAt:new Date().toISOString()};
+    }
   }
   historyItems(chatId: string, turnId: string, ref: string, activity = false) {
     return this.historyOperation(chatId, `items:${activity}:${turnId}:${ref}`, (context, deadline) => this.historyReader.items(context, turnId, ref, deadline, activity));
@@ -1241,7 +1273,18 @@ export class CodexChatGateway {
     };
   }
 
+  /** A direct send that finds every slot busy waits in the queue instead of failing. */
   async startTurn(chatId: string, input: StartTurnInput, options: { freshlyCreatedNativeThread?: boolean; fromQueue?: string } = {}): Promise<{ accepted: AcceptedTurn; replayed: boolean }> {
+    try { return await this.startTurnNow(chatId, input, options); }
+    catch (error) {
+      if (options.fromQueue || (error as { code?: string }).code !== "capacity_full") throw error;
+      // A brand-new native thread cannot be read before its first turn; keep that for the dispatch.
+      await this.enqueueMessage(chatId, input, { waitForCapacity: true, freshNativeThread: options.freshlyCreatedNativeThread === true });
+      return { accepted: { turn: null, queued: "waiting_for_capacity", streamUrl: `/api/codex-chat/v1/threads/${encodeURIComponent(chatId)}/events` }, replayed: false };
+    }
+  }
+
+  private async startTurnNow(chatId: string, input: StartTurnInput, options: { freshlyCreatedNativeThread?: boolean; fromQueue?: string } = {}): Promise<{ accepted: AcceptedTurn; replayed: boolean }> {
     if(Object.hasOwn(input,'factoryAction'))throw new CodexChatGatewayError('factory_control_unsupported','This native runtime uses its existing factory tools.',422);
     if(['subject','factoryIntent','workspace'].some(key=>Object.hasOwn(input,key)))throw new CodexChatGatewayError('runtime_identity_mismatch','This chat retains its original subject and factory phase.',409);
     let binding = await this.requireBinding(chatId);
@@ -1346,7 +1389,9 @@ export class CodexChatGateway {
       `task-chat:${chatId}:${input.clientMessageId}`,
       { coordinator: this.store.execution, kind: "turn", capacity: this.store.execution.admission().capacity, resources:[`chat-binding:${chatId}`], detail: { chatId, intentKey, connectorId:'codex' } },
     );
-    if (!releaseLease) throw new CodexChatGatewayError("turn_active", "This task thread already has an active turn.", 409, true);
+    if (!releaseLease) throw this.store.execution.capacityFull()
+      ? new CodexChatGatewayError("capacity_full", "All task slots are busy. This message waits for a free slot.", 409, true)
+      : new CodexChatGatewayError("turn_active", "This task thread already has an active turn.", 409, true);
     try {
       if(binding.workspace)await verifyTaskWorkspace(binding.workspace);
       const workspace = binding.workspace || {cwd:typeof native.cwd === "string" ? native.cwd : this.root};
@@ -1380,10 +1425,13 @@ export class CodexChatGateway {
     try {
       if(binding.workspace?.factorySlug && binding.workspace.factoryTarget)active.factory=new NativeFactoryTurn({root:this.root,stateRoot:this.store.stateRoot,privateRoot:this.store.root,cwd:binding.workspace.cwd,
         chatId,turnId:active.turnId,threadId:binding.nativeThreadId,nativeTurnId:()=>active.nativeTurnId,lease:releaseLease,coordinator:this.store.execution,
-        slug:binding.workspace.factorySlug,target:binding.workspace.factoryTarget,model:binding.modelId || '',effort:binding.factoryEffortId,
-        emit:()=>this.emit(chatId,'history.changed',{})});
+        slug:binding.workspace.factorySlug,target:binding.workspace.factoryTarget,initialMaxTokens:binding.workspace.factoryInitialMaxTokens,model:binding.modelId || '',effort:binding.factoryEffortId,
+        emit:()=>this.emit(chatId,'history.changed',{}),onBudgetStop:()=>this.stopFactoryTurn(binding,active)});
       const connection = await this.runtime.connection(binding.providerId);
-      if(active.factory)await active.factory.admit(readParentUsage(binding,{root:this.root,stateRoot:this.store.stateRoot}).observedTokens ?? undefined);
+      if(active.factory){
+        if(!providerView.capabilities.interruptTurn)throw new CodexChatGatewayError('factory_interrupt_unavailable','This runtime cannot stop a factory turn at its budget boundary.',409);
+        await active.factory.admit(readParentUsage(binding,{root:this.root,stateRoot:this.store.stateRoot}).observedTokens ?? undefined,Buffer.byteLength(JSON.stringify(attachmentInput.nativeInput)));
+      }
       failureStage = "resume";
       const resumedModel = await connection.ensureThreadLoaded(binding.nativeThreadId);
       if (binding.modelId && resumedModel && binding.modelId !== resumedModel) throw new CodexChatGatewayError("runtime_identity_mismatch", "The native session reports a different model. Reconcile this thread before continuing.", 409);
@@ -1453,7 +1501,7 @@ export class CodexChatGateway {
       this.store.execution.updateIntent(intentKey, { state: deliveryUnknown ? "unknown" : "not_dispatched" });
       if (!deliveryUnknown) await this.releaseActiveTurn(chatId);
       await this.store.patch(chatId, {
-        lastStatus: deliveryUnknown ? "active" : "system_error",
+        lastStatus: deliveryUnknown ? "active" : error instanceof FactoryBudgetError ? "idle" : "system_error",
         updatedAt: new Date().toISOString(),
       });
       await this.store.recordRuntimeEvent("turn-start-failed", {
@@ -1464,7 +1512,7 @@ export class CodexChatGateway {
         failureReason,
         elapsedMs: Math.max(0, Date.now() - Date.parse(startedAt)),
       }).catch(() => undefined);
-      if (!deliveryUnknown && error instanceof CodexChatGatewayError) throw error;
+      if (!deliveryUnknown && (error instanceof CodexChatGatewayError || error instanceof FactoryBudgetError)) throw error;
       if (deliveryUnknown) {
         throw new CodexChatGatewayError(
           "fallback_confirmation_required",
@@ -1716,6 +1764,20 @@ export class CodexChatGateway {
     return record;
   }
 
+  private stopFactoryTurn(binding:ChatBinding,active:ActiveAttempt){
+    if(this.activeTurns.get(binding.chatId)!==active || !active.nativeTurnId)return Promise.resolve();
+    // Operator control takes a public turn ID, then verifies and translates it
+    // on the owning connection. Use one durable interrupt ID across retries.
+    active.budgetInterrupt ??=this.controlTurn(binding.chatId,{action:'interrupt',expectedTurnId:active.turnId,
+      clientMessageId:'factory-budget-'+hash(active.nativeTurnId).slice(0,24)}).then(()=>undefined).catch(async error=>{
+      active.budgetInterrupt=undefined;
+      await this.store.recordRuntimeEvent('factory-budget-interrupt-unconfirmed',{
+        chatRef:hash({chatId:binding.chatId}).slice(0,16),code:error instanceof CodexChatGatewayError?error.code:'control_unconfirmed',
+      });
+    });
+    return active.budgetInterrupt;
+  }
+
   private async handleNotification(providerId: RuntimeProviderId, message: RpcMessage, origin?: RuntimeNotificationOrigin) {
     try {
       const params = message.params || {};
@@ -1734,8 +1796,16 @@ export class CodexChatGateway {
       if (method === "thread/tokenUsage/updated" && nativeTurnId && usageAttempt) {
         const tokenUsage = asObject(params.tokenUsage), total = asObject(tokenUsage?.total);
         this.recordUsage(binding, { attemptId: usageAttempt, turnId: nativeTurnId, counterTotal: total?.totalTokens as number }, origin || null);
-        if(active?.factory && Number.isSafeInteger(total?.totalTokens) && await active.factory.observeUsage(total!.totalTokens as number)){
-          await this.controlTurn(binding.chatId,{action:'interrupt',expectedTurnId:nativeTurnId,clientMessageId:'factory-budget-'+hash(nativeTurnId).slice(0,24)});
+        const counter=total?.totalTokens,last=asObject(tokenUsage?.last)?.totalTokens;
+        if(binding.workspace?.factorySlug && origin?.stateIdentityHash && origin.stateIdentityHash===binding.stateIdentityHash && typeof counter==='number' && Number.isSafeInteger(counter) && counter>=0){
+          const lastSize=typeof last==='number' && Number.isSafeInteger(last) && last>0 && last<=counter?last:undefined;
+          if(active?.factory && active.nativeTurnId===nativeTurnId)await active.factory.observeUsage(counter,lastSize);
+          else if(attemptId){
+            // A final usage event may arrive after turn/completed. Retain the
+            // charge without issuing an interrupt against a later turn.
+            const budget=new FactoryBudget({root:this.root,stateRoot:this.store.stateRoot,slug:binding.workspace.factorySlug,target:binding.workspace.factoryTarget,chatId:binding.chatId,connectorId:'codex'});
+            await budget.native('native-parent','preparation',counter,0,lastSize);
+          }
         }
         return; // Goal snapshots are intentionally never added to this counter.
       }

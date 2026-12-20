@@ -1,11 +1,11 @@
-import {childProviderConfiguration} from '../../lib/child-provider-configuration.mjs';
+import {childProviderConfiguration} from '../../lib/managed-child-configuration.mjs';
 import {childModelSourceFiles} from '../../lib/child-model-sources.mjs';
 
 /** Add only explicitly selected provider code; existing scaffolds stay unchanged. */
 export function withChildProvider(files,data){
   const config=childProviderConfiguration(data);if(!config)return files;
   const result=files.map(file=>({...file}));
-  result.push(...childModelSourceFiles());
+  result.push(...childModelSourceFiles(config));
   result.push({path:'runtime/provider.json',content:JSON.stringify(config,null,2)+'\n'});
   const managed=config.connection==='pritha';
   const env=result.find(file=>file.path==='.env.example');

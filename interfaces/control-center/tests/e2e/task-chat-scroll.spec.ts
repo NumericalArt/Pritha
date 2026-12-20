@@ -1,15 +1,17 @@
+import { browserRouteFromAgent } from "../../src/lib/agent-browser";
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 
 // The same scenarios cover both runtime projections. All chat traffic is synthetic.
-async function fixture(page: Page, history = false, options: { body?: boolean; older?: boolean } = {}) {
+async function fixture(page: Page, history = false, options: { body?: boolean; older?: boolean; answer?: string } = {}) {
   const now = '2026-09-10T12:00:00Z';
   const providerId = process.cwd().includes('Pritha-NeuralDeep') ? 'neuraldeep_cli' : 'desktop_bundled';
   const stateIdentityHash = 'c'.repeat(24);
   const message = (id: string, text: string) => ({ id, kind: 'assistant_message', status: 'in_progress', message: { id, role: 'assistant', markdown: text, status: 'streaming', createdAt: now } });
   const row: any = { turnId: 'turn_scroll', status: 'in_progress', userMessage: { id: 'user', markdown: Array.from({ length: 35 }, (_, n) => `Context paragraph ${n}. A stable place to read while the assistant works.`).join('\n\n') }, items: [message('answer', 'The response begins here.')], pendingRequestIds: [], startedAt: now, error: null };
+  if (options.answer) row.items[0].message.markdown = options.answer;
   if (history) row.history = { itemsRef: 'activity_tail', itemsCursor: 'activity_tail' };
   const fullBody = Array.from({ length: 18 }, (_, n) => `Body paragraph ${n}. This original text must stay displayed while its reference is refreshed.`).join('\n\n');
   if (options.body) Object.assign(row.items[0].message, { markdown: 'Short body preview.', contentRef: 'body_first' });
@@ -66,6 +68,35 @@ async function fixture(page: Page, history = false, options: { body?: boolean; o
   }, { type, payload, now });
   return { row, actions, writes, emit, fullBody, pendingContent, get activityReads() { return activityReads; } };
 }
+
+test('Task Chat opens Markdown and bare report links in the same agent tab and retains the draft', async ({ page, baseURL }) => {
+  const url = "https://reports.example/atlas/weekly(v2)?view=short#summary";
+  await fixture(page, false, { answer: "[Weekly report](" + url + ")\n\n(" + url + ").\n\n`" + url + "`" });
+  const status = await (await page.request.get("/api/status")).json();
+  const agent = status.childAgents[0];
+  agent.url = { status: "available", external: "https://reports.example/atlas" };
+  agent.browser = { embedOrigins: [new URL(baseURL!).origin] };
+  agent.readiness.status = "local_ready";
+  delete agent.operations.interactionUrl;
+  await page.route("**/api/agents?view=browser", route => route.fulfill({ json: { agents: status.childAgents.map(browserRouteFromAgent), access: status.access } }));
+  await page.route("https://reports.example/**", route => route.fulfill({ contentType: "text/html", body: "<h1>Weekly results</h1>" }));
+  const composer = page.locator(".codex-composer textarea");
+  await composer.fill("Continue from this report");
+  const links = page.locator(".codex-transcript a").filter({ hasText: /Weekly report|reports\.example/ });
+  await expect(links).toHaveCount(2);
+  const browser = page.getByRole("dialog", { name: "Agent Browser" });
+  for (const link of [links.first(), links.last()]) {
+    await link.scrollIntoViewIfNeeded();
+    const scroll = await page.locator(".codex-transcript").evaluate(el => el.scrollTop);
+    await link.click();
+    await expect(browser.frameLocator("iframe").getByRole("heading", { name: "Weekly results" })).toBeVisible();
+    await expect(browser.locator("iframe")).toHaveCount(1);
+    await expect(browser.getByRole("textbox", { name: "Address or search" })).toHaveValue(url);
+    await browser.getByRole("button", { name: "Back to Task Chat" }).click();
+    await expect(composer).toHaveValue("Continue from this report");
+    expect(Math.abs(await page.locator(".codex-transcript").evaluate(el => el.scrollTop) - scroll)).toBeLessThanOrEqual(2);
+  }
+});
 
 test('isolated candidate passes strict page and JavaScript chunk health', async ({ baseURL }, info) => {
   test.setTimeout(120_000);

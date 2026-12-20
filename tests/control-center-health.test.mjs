@@ -16,8 +16,11 @@ test("Control Center health contract reports v2 ready identity without private p
   assert.doesNotMatch(healthRouteSource, /stateRoot|codeRoot|OPENAI_API_KEY/);
 });
 
-async function withServer(handler, fn) {
-  const server = http.createServer(handler);
+async function withServer(handler, fn, diagnostics = { modules: [], registry: [] }) {
+  const server = http.createServer((request, response) => {
+    if (request.url === "/api/diagnostics") return jsonResponse(response, 200, diagnostics);
+    return handler(request, response);
+  });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const { port } = server.address();
@@ -78,7 +81,7 @@ test("control-center health passes when rendered pages reference served JavaScri
       instance: { id: "fixture", role: "developer", port: Number(request.headers.host?.split(":").at(-1)) },
       release: { commit: "abcdef123456", buildId: "fixture-build" },
     });
-    if (["/voice", "/agents", "/task-chat", "/codex", "/settings"].includes(request.url)) {
+    if (["/", "/voice", "/agents", "/task-chat", "/codex", "/settings", "/dev"].includes(request.url)) {
       return htmlResponse(response, "/_next/static/chunks/current.js");
     }
     if (request.url === "/_next/static/chunks/current.js") {
@@ -94,7 +97,7 @@ test("control-center health passes when rendered pages reference served JavaScri
     const payload = JSON.parse(result.stdout);
     assert.equal(payload.schema, "pritha-control-center-health-v1");
     assert.equal(payload.status, "pass");
-    assert.equal(payload.pages.length, 5);
+    assert.equal(payload.pages.length, 7);
     assert.equal(payload.chunks.length, 1);
   });
 });
@@ -109,7 +112,7 @@ test("control-center health fails when rendered HTML points at a missing chunk",
       instance: { id: "fixture", role: "developer", port: Number(request.headers.host?.split(":").at(-1)) },
       release: { commit: "abcdef123456", buildId: "fixture-build" },
     });
-    if (["/voice", "/agents", "/task-chat", "/codex", "/settings"].includes(request.url)) {
+    if (["/", "/voice", "/agents", "/task-chat", "/codex", "/settings", "/dev"].includes(request.url)) {
       return htmlResponse(response, "/_next/static/chunks/stale.js");
     }
     if (request.url === "/_next/static/chunks/stale.js") {
@@ -147,7 +150,7 @@ test("control-center health retries one transient page response when requested",
     if (request.url === "/voice" && voiceAttempts === 2) {
       return setTimeout(() => htmlResponse(response, "/_next/static/chunks/current.js"), 2100);
     }
-    if (["/voice", "/agents", "/task-chat", "/codex", "/settings"].includes(request.url)) {
+    if (["/", "/voice", "/agents", "/task-chat", "/codex", "/settings", "/dev"].includes(request.url)) {
       return htmlResponse(response, "/_next/static/chunks/current.js");
     }
     if (request.url === "/_next/static/chunks/current.js") {
@@ -228,3 +231,24 @@ for (const failure of [null, "task-admission", "task-runtime", "agent-catalog", 
     });
   });
 }
+
+
+test("a packaged diagnostics route must serve its API contract", async () => {
+  await withServer((request, response) => {
+    if (request.url === "/api/health") return jsonResponse(response, 200, {
+      schema: "pritha-control-center-health-v2", ok: true, service: "pritha-control-center", status: "ready",
+      instance: { id: "fixture", port: Number(request.headers.host.split(":").at(-1)) },
+      release: { commit: "abcdef", buildId: "fixture" },
+    });
+    if (request.url.endsWith(".js")) {
+      response.writeHead(200, { "content-type": "application/javascript" });
+      return response.end("window.ready = true");
+    }
+    return htmlResponse(response, "/_next/static/chunks/current.js");
+  }, async baseUrl => {
+    const result = await runHealth(baseUrl, ["--strict"]);
+    assert.equal(result.status, 1);
+    assert.deepEqual(JSON.parse(result.stdout).checks.filter(c => c.status === "fail").map(c => c.id), ["diagnostics-api"]);
+    assert.doesNotMatch(result.stdout, /private-fixture-content/);
+  }, { error: "private-fixture-content" });
+});

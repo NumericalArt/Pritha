@@ -1,4 +1,4 @@
-import {deliveryUsageStatus} from './delivery-ledger.mjs';
+import {deliveryUsageStatus,RESERVED_USAGE_SOURCE} from './delivery-ledger.mjs';
 
 // Project known causes and actual paused actions, never provider prose or logs.
 const reasons = {
@@ -16,6 +16,8 @@ const reasons = {
   goal_api_unavailable: ['Budget tracking unavailable', 'Update the environment or approve a separate exception?', 'The builder environment does not support the agreed budget tracking.', 'Pritha stopped the builder from starting. Continuing requires restored tracking or a separate decision.'],
   trial_input_missing: ['Verification file missing', 'Restore the verification or revise the criteria?', 'A file required for the approved verification could not be found.', 'Pritha paused the build. Restore the verification before continuing.'],
   trial_input_provenance_mismatch: ['Verification differs from the approved version', 'Restore the verification or approve a new version?', 'The verification file does not match the version you approved.', 'Pritha paused the build. Restore the approved version before continuing.'],
+  improvement_not_demonstrated: ['Revision shows no change', 'Revise the examples or repair without an example?', 'The current version already passes every example of this revision, so nothing shows the requested change.', 'Pritha built nothing and changed nothing. The current version stays in use until you decide.'],
+  repair_no_changes_applied: ['Repair changed nothing', 'Build again or stop?', 'The build ended without changing the project, so the requested repair was not made.', 'Pritha kept the current version in use. Another build needs your decision.'],
   checkpoint_commit_failed: ['Could not save the verified version', 'Fix the save settings or stop the build?', 'The verified result could not be committed to the project history.', 'Pritha saved the working files. Resolve the cause and repeat verification before handoff.'],
 };
 const choices = {
@@ -24,10 +26,14 @@ const choices = {
   'review-failures':['Review results','The build will remain paused.'],
   'inspect-worktree':['Inspect build files','No new attempt will start.'],
   'retry-accounting':['Reconcile usage','The host will check the executor record without resubmitting the request.'],
+  'count-reserved':['Count the reserved amount','The interrupted request is charged at the amount reserved for it, which may be more than its real cost. The build then continues within the remaining limit.'],
   'retry-after-upgrade':['Restore and retry','After recovery, Pritha will check the availability of the selected environment.'],
   'revise-contract':['Revise the Contract','Changed requirements will require a new decision.'],
   'resume-build':['Continue the build','The executor will work within the remaining limits.'],
   'revise-outcome':['Revise the outcome','New criteria will require separate approval.'],
+  'revise-examples':['Revise the examples','This revision ends. A new one needs an example that the current version fails.'],
+  'repair-without-example':['Repair without an example','One build must change the project. The report will say that no failing check showed the change.'],
+  'retry-build':['Build again','Another build attempt will run within the agreed limits.'],
   'stop-run':['Stop','Work will stop; the files will be retained.'],
   'abandon':['End this attempt','The files and recorded usage will be retained.'],
   'add-guidance':['Clarify the task','Clarification will guide the next attempt within the agreed outcome.'],
@@ -55,6 +61,8 @@ export function deliveryExplanation(s) {
   return {status:s.status,phase:s.phase,version:s.version,iteration:s.iteration,
     lastFailureKind:s.failure_history?.at(-1)?.trial_ids?.includes('build-executor')?'executor':s.failure_history?.length?'trial':null,
     budget:{tokensUsed:s.budget.tokens_used,maxTokens:s.budget.max_tokens,maxIterations:s.budget.max_iterations,
-      usageStatus:deliveryUsageStatus(s.budget),overrun:Math.max(0,s.budget.tokens_used-s.budget.max_tokens)},
+      usageStatus:deliveryUsageStatus(s.budget),overrun:Math.max(0,s.budget.tokens_used-s.budget.max_tokens),
+      // The total stays honest about its parts: some of it is a reservation, not a measurement.
+      ...((s.budget.accounted_turns || []).some(turn=>turn?.usage_source===RESERVED_USAGE_SOURCE)?{reservedUsage:true}:{})},
     acceptance:s.accepted_by==='user'?'accepted':'pending',blockers};
 }

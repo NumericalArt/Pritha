@@ -1,3 +1,4 @@
+import {hasCreationAuthority} from './factory-creation-authority.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -67,12 +68,22 @@ export function readFactoryConversation(options){
   return validateVoiceFactory(p,value,{chatId:value.chatId,connectorId:value.connectorId});
 }
 export const FACTORY_BUILD_EFFORTS=Object.freeze(['none','minimal','low','medium','high','xhigh','max','ultra','default']);
+const EFFORT_RANK=['none','minimal','low','medium','high','xhigh','max','ultra'];
 export function inheritedFactoryBuildEffort(connectorId,modelId,requested){
   // Native NeuralDeep preparation omits unsupported/ignored effort controls.
   // Inherit that same provider-default behavior for the builder, rather than a
   // raw selector value from another model. Explicit build decisions are separate.
-  if(connectorId==='neuraldeep' && neuralDeepExecutionProfile(modelId).effortControl!=='documented')return 'none';
-  return requested;
+  if(connectorId!=='neuraldeep')return requested;
+  const profile=neuralDeepExecutionProfile(modelId);
+  if(profile.effortControl!=='documented')return 'none';
+  // A chat can carry a level this builder does not document, such as xhigh
+  // kept from another model's preset. Use the strongest documented level that
+  // does not exceed it (the lowest one if none does), so a routine mismatch
+  // never stops the build for an approval (observed 2026-11-15). An explicit
+  // configure_build decision still overrides this inheritance.
+  if(profile.supportedEfforts.includes(requested) || !EFFORT_RANK.includes(requested))return requested;
+  const ranked=profile.supportedEfforts.filter(effort=>EFFORT_RANK.includes(effort)).sort((a,b)=>EFFORT_RANK.indexOf(a)-EFFORT_RANK.indexOf(b));
+  return ranked.filter(effort=>EFFORT_RANK.indexOf(effort)<=EFFORT_RANK.indexOf(requested)).at(-1) ?? ranked[0] ?? requested;
 }
 export function validateFactoryBuildEffort(connectorId,modelId,effort){
   if(!FACTORY_BUILD_EFFORTS.includes(effort))throw factoryFail('factory_input_invalid');
@@ -86,6 +97,13 @@ export function validateVoiceFactory(paths,value,{chatId,connectorId}){
   if(value.schema!=='pritha-voice-factory-v1' || value.chatId!==chatId || value.connectorId!==connectorId || value.slug!==paths.slug
       || value.target!==paths.target || value.stateRoot!==paths.stateRoot || !Number.isSafeInteger(value.revision))throw factoryFail('factory_binding_changed');
   for(const field of ['contract','outcome','research','pattern'])if(value[field] && (path.dirname(value[field])!==path.join(paths.memory,['research','pattern'].includes(field)?'research':'contracts') || !value[field].endsWith('.md')))throw factoryFail('factory_artifact_boundary');
+  if(value.creationAuthority!==undefined && !hasCreationAuthority(value))throw factoryFail('factory_creation_authority_changed');
+  const preparation=value.preparation;
+  if(preparation!==undefined && (!preparation || preparation.version!==1
+      || Object.keys(preparation).some(key=>!['version','requestHash','contractDraftSha256','product','productHash','preparedOutcomeSha256'].includes(key))
+      || ['requestHash','contractDraftSha256','productHash'].some(key=>!/^[a-f0-9]{64}$/.test(preparation[key] || ''))
+      || !preparation.product || typeof preparation.product!=='object' || Array.isArray(preparation.product) || factoryHash(preparation.product)!==preparation.productHash
+      || preparation.preparedOutcomeSha256!==null && !/^[a-f0-9]{64}$/.test(preparation.preparedOutcomeSha256 || '')))throw factoryFail('factory_proposal_changed');
   const config=value.buildConfiguration;
   if(config!==undefined && (!config || Object.keys(config).some(key=>!['connectorId','modelId','parentModelId','effort','operationId','approvedBy','approvedAt'].includes(key))
       || config.parentModelId!==undefined && (typeof config.parentModelId!=='string' || !/^[A-Za-z0-9][A-Za-z0-9._:/+\-]{0,199}$/.test(config.parentModelId))
@@ -109,7 +127,7 @@ export function validateFactoryDelivery(paths,state,result){
 /** Literal edits to an unapproved draft are exact, bounded and hash-checked.
  * The caller still enforces artifact identity, draft status and content safety. */
 export function patchFactoryDraft(text,input){
-  if(!/^[a-f0-9]{64}$/.test(input.expected_result_sha256 || '') || !Array.isArray(input.edits) || input.edits.length<1 || input.edits.length>8)throw factoryFail('factory_patch_invalid');
+  if(input.expected_result_sha256!==undefined && !/^[a-f0-9]{64}$/.test(input.expected_result_sha256) || !Array.isArray(input.edits) || input.edits.length<1 || input.edits.length>8)throw factoryFail('factory_patch_invalid');
   for(const edit of input.edits){
     if(!edit || typeof edit!=='object' || Object.keys(edit).length!==2 || typeof edit.from!=='string' || !edit.from || typeof edit.to!=='string')throw factoryFail('factory_patch_invalid');
     const index=text.indexOf(edit.from);
@@ -117,7 +135,7 @@ export function patchFactoryDraft(text,input){
     text=text.slice(0,index)+edit.to+text.slice(index+edit.from.length);
     if(Buffer.byteLength(text)>48000)throw factoryFail('factory_patch_invalid');
   }
-  if(factoryHash(text)!==input.expected_result_sha256)throw factoryFail('factory_patch_hash_mismatch');
+  if(input.expected_result_sha256!==undefined && factoryHash(text)!==input.expected_result_sha256)throw factoryFail('factory_patch_hash_mismatch');
   return text;
 }
 /** Capture at turn settlement, not on polling: a later successful retry must

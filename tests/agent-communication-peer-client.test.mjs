@@ -10,6 +10,7 @@ import { canonicalJson } from "../scripts/agent-communication/contracts.mjs";
 import { enrollCapability, listCapabilities } from "../scripts/agent-communication/directory.mjs";
 import { CONTEXT_HEADER, createGrant, setHostSwitch } from "../scripts/agent-communication/policy.mjs";
 import { PEER_ROUTE, closeCommunicationHost, communicationHost, interactionTaskContext, peerStartEnvironment, servePeerHttpRequest } from "../scripts/agent-communication/host.mjs";
+import { childModelSourceFiles } from "../scripts/lib/child-model-sources.mjs";
 import { peerClientSourceFiles } from "../scripts/lib/peer-client-sources.mjs";
 import { PEER_STATES, PeerClientError, TASK_CONTEXT_HEADER, TERMINAL_PEER_STATES, createPeerClient, taskContextFrom } from "../scripts/lib/peer-client.mjs";
 import { CALLER, SPECIALIST, communicationFixture, readFixtureDocuments } from "./helpers/agent-communication-fixture.mjs";
@@ -642,7 +643,7 @@ test("the task context is read from the served request, and only a well-formed o
   for (const headers of absent) assert.equal(taskContextFrom(headers), null);
 });
 
-test("the peer client's source list is this one file, complete on its own", async t => {
+test("the peer client's source list is this one file, complete on its own, and the model sources are untouched", async t => {
   const files = peerClientSourceFiles();
   assert.deepEqual(files.map(file => file.path), ["scripts/lib/peer-client.mjs"]);
   assert.equal(files[0].content, fs.readFileSync(clientPath, "utf8"));
@@ -656,6 +657,10 @@ test("the peer client's source list is this one file, complete on its own", asyn
     }
     assert.doesNotMatch(file.content, /\brequire\s*\(|import\.meta/);
   }
+  assert.deepEqual(childModelSourceFiles().map(file => file.path), [
+    "scripts/lib/child-model-client.mjs", "scripts/lib/child-provider-configuration.mjs", "scripts/lib/provider-http.mjs", "scripts/claude/messages-client.mjs", "scripts/claude/stream-state.mjs",
+  ]);
+
   // Copied alone into an empty project, the client works.
   const project = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pritha-peer-client-")));
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));

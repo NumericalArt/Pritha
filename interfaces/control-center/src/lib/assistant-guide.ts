@@ -13,7 +13,7 @@ export const screens = {
   },
   agents: {
     title: "Agents",
-    guide: "Open an agent card to see its purpose, verification and service controls. An empty list is normal on a fresh installation. Start a Local factory conversation in Task Chat to create an agent.",
+    guide: "Open an agent card to see its purpose, verification and service controls. Choose Browser to find an agent or open a report. Back to Agents returns to your list. An empty list is normal on a fresh installation. Start a Local factory conversation in Task Chat to create an agent.",
   },
   agent: {
     title: "Agent details",

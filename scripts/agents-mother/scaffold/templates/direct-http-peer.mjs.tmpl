@@ -1,0 +1,40 @@
+const peerEnvironment = {};
+const directPeers = new Map();
+let activeDirectPeer;
+async function startDirectPeers(){
+  for(const variable of new Set(checks.http.map(c=>c.peer_mocks?.url_variable).filter(Boolean))){
+    const server=http.createServer(async(req,res)=>{
+      const state=activeDirectPeer;
+      const response=state?.spec?.responses[state.calls++];
+      if(!response || state.spec.url_variable!==variable || req.method!==response.method || req.url!==response.path){
+        if(state)state.invalid=true;
+        res.writeHead(400);res.end();return;
+      }
+      req.resume();
+      state.active++;
+      if(state.active>1)state.invalid=true;
+      try{
+        await sleep(response.delay_ms || 0);
+        const body={...response.json};
+        if(response.padding_bytes)body.fixture_padding='x'.repeat(response.padding_bytes);
+        res.writeHead(response.status,{'content-type':'application/json'});res.end(JSON.stringify(body));
+      }finally{state.active--;}
+    });
+    directPeers.set(variable,server);
+    await new Promise((ok,bad)=>{server.once('error',bad);server.listen(0,'127.0.0.1',ok);});
+    peerEnvironment[variable]='http://127.0.0.1:'+server.address().port;
+  }
+}
+function directExample(example){
+  const prepared=example.peer_mocks?JSON.parse(JSON.stringify(example).replaceAll('__PRITHA_PEER_TEXT__',randomBytes(20).toString('hex')).replaceAll('__PRITHA_DIRECT_PEER_NAME__','peer-'+randomBytes(5).toString('hex'))):example;
+  activeDirectPeer={spec:prepared.peer_mocks,calls:0,active:0,invalid:false};
+  return prepared;
+}
+function assertDirectPeer(check){
+  assert.equal(activeDirectPeer.invalid,false,'The direct peer requires serial requests on the declared method and path.');
+  assert.equal(activeDirectPeer.calls,check.peer_mocks?.responses.length || 0,'Every expected segment must reach the direct HTTP peer.');
+  assert.equal(activeDirectPeer.active,0,'The product returned before all peer responses completed.');
+}
+async function stopDirectPeers(){
+  for(const server of directPeers.values()){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+}

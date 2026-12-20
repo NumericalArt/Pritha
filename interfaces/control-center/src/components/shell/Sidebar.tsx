@@ -6,11 +6,12 @@ import { Copy, ExternalLink, Link2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { desktopNavItems } from "@/lib/routes";
 import { copyTextToClipboard } from "@/lib/clipboard";
-import type { ControlCenterStatus } from "@/lib/control-center/types";
+import type { ControlCenterOverview } from "@/lib/control-center/types";
 import { PrithaLogoPlaceholder } from "@/components/primitives/PrithaLogoPlaceholder";
 import { LanguageDropdown } from "@/components/primitives/LanguageDropdown";
 import { useControlCenterStatus } from "./ControlCenterStatusProvider";
 import { HelpButton } from "@/components/assistant/PageHelp";
+import { BrowserLauncher } from "@/components/browser/BrowserLinks";
 
 const CONTROL_CENTER_PRODUCT = "Control Center";
 
@@ -30,14 +31,14 @@ function formatUptime(seconds: number | undefined) {
   return `${minutes}m`;
 }
 
-function voiceUrlForStatus(status: ControlCenterStatus | null) {
+function voiceUrlForStatus(status: ControlCenterOverview | null) {
   if (!status) return undefined;
   if (status.access.tailscale === "ready" && status.access.tailscaleVoiceUrl) return status.access.tailscaleVoiceUrl;
   if (status.access.lan === "ready" && status.access.lanUrl) return `${status.access.lanUrl}/voice`;
   return `${status.access.localhost}/voice`;
 }
 
-function accessView(status: ControlCenterStatus | null): AccessView {
+function accessView(status: ControlCenterOverview | null): AccessView {
   if (!status) {
     return {
       mode: "Checking",
@@ -111,6 +112,7 @@ export function Sidebar({ desktop = false }: { desktop?: boolean }) {
       <nav className="sidebar-nav" aria-label="Primary">
         {desktopNavItems.filter(item => desktop || item.href !== "/knowledge").map((item) => {
           const Icon = item.icon;
+          if (item.href === "#browser") return <BrowserLauncher key={item.href} className="nav-item browser-nav-launcher"><span className="nav-icon"><Icon size={20}/></span><span>{item.label}</span></BrowserLauncher>;
           const active = pathname === item.href || (item.href !== "/agents" && !(item.href === "/task-chat" && pathname === "/task-chat/direct") && pathname.startsWith(item.href));
           return (
             <Link href={item.href} className={`nav-item ${active ? "active" : ""}`} key={item.href}>

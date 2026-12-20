@@ -7,6 +7,7 @@ import { parseBoundedJson } from "../lib/bounded-json.mjs";
 import { resolvePrithaAgentMemoryRoot, resolvePrithaAgentParent, resolvePrithaStateRoot, resolvePrithaRoot, isPrithaCodeCheckout } from "../lib/paths.mjs";
 import { CHILD_AGENT_TYPES } from "../lib/child-agent-artifacts.mjs";
 import { readAgentKind, operationsApplicability } from "./agent-kind.mjs";
+import {hasCreationAuthority,hasDelegatedContract} from './factory-creation-authority.mjs';
 
 // Identity is attribution, never proof of approval, verification or ownership of
 // a running process. Those decisions still require their host-owned receipts.
@@ -203,6 +204,64 @@ function isUncreatedFactory(group, context) {
       && !item.projectRef && ["draft","approved"].includes(item.fm.status)));
 }
 
+function withdrawnConfiguration(contract,context) {
+  const request=contract.fm.factory_configuration_request;
+  if(!/^[a-f0-9]{64}$/.test(request || ''))return false;
+  const text=safeText(contract.path,context.memoryRoot),slug=bodyValue(text,'Technical slug');
+  if(!/^[a-z0-9][a-z0-9-]{0,99}$/.test(slug))return false;
+  try {
+    const file=path.join(context.memoryRoot,'voice-factory',slug,'configuration-history',request+'-withdrawn.json');
+    const row=parseBoundedJson(safeText(file,context.memoryRoot,4096),{maxBytes:4096,maxDepth:3,maxNodes:24});
+    return row.request===request && row.artifact===contract.path && row.hash===createHash('sha256').update(text).digest('hex');
+  }catch{return false;}
+}
+function currentFactoryArtifacts(group,context){
+  const removed=new Set();
+  for(const item of group.artifacts){
+    if(item.type==='agent-contract' && withdrawnConfiguration(item,context)){item.withdrawn=true;removed.add(item.path);}
+  }
+  const artifacts=removed.size?group.artifacts.filter(item=>!removed.has(item.path) && !removed.has(item.contractPath)):group.artifacts;
+  const contracts=artifacts.filter(item=>item.type==='agent-contract');
+  if(contracts.length<2 || !group.agentId)return artifacts;
+  const byId=new Map(contracts.map(item=>[item.fm.id,item]));
+  if(byId.size!==contracts.length)return artifacts;
+  const replaced=new Set(contracts.map(item=>item.fm.factory_revision_of).filter(Boolean));
+  const heads=contracts.filter(item=>!replaced.has(item.fm.id));
+  if(heads.length!==1)return artifacts;
+  const head=heads[0],visited=new Set();let cursor=head;
+  while(cursor){
+    if(visited.has(cursor) || cursor.agentId!==group.agentId || cursor.name!==head.name || cursor.projectRef!==head.projectRef)return artifacts;
+    visited.add(cursor);
+    if(!cursor.fm.factory_revision_of)break;
+    const parent=byId.get(cursor.fm.factory_revision_of);
+    if(!parent || Number(cursor.fm.factory_proposal_revision)!==(Number(parent.fm.factory_proposal_revision)||0)+1)return artifacts;
+    cursor=parent;
+  }
+  if(visited.size!==contracts.length)return artifacts;
+  const text=safeText(head.path,context.memoryRoot),slug=bodyValue(text,'Technical slug');
+  if(!/^[a-z0-9][a-z0-9-]{0,99}$/.test(slug))return artifacts;
+  let state;
+  try{state=parseBoundedJson(safeText(path.join(context.memoryRoot,'voice-factory',slug,'session.json'),context.memoryRoot,100000),{maxBytes:100000,maxDepth:12,maxNodes:1000});}
+  catch{return artifacts;}
+  const expected=head.fm.status==='accepted' && hasDelegatedContract(state)?state.contractApproval?.sha256
+    :head.fm.status==='draft' && hasCreationAuthority(state) && !state.contractApproval?state.preparation?.contractDraftSha256:null;
+  if(!expected || state.schema!=='pritha-voice-factory-v1' || state.slug!==slug || state.agentId!==group.agentId || state.agentName!==head.name
+      || state.contract!==head.path || canonical(state.stateRoot || '')!==canonical(context.stateRoot)
+      || state.target!==projectReferencePath(head.projectRef,context) || expected!==createHash('sha256').update(text).digest('hex'))return artifacts;
+  // Keep all artifacts in the catalog's audit view. Only current attribution
+  // and the planned-project diagnostic use this host-bound lineage head.
+  let active=head;
+  const applied=state.improvement?.applied;
+  if(applied?.contract && state.improvement.configuration){
+    const previous=contracts.find(item=>item.path===applied.contract && item.fm.status==='accepted' && item.fm.id===head.fm.factory_revision_of);
+    if(!previous || applied.localApplication?.status!=='applied' || applied.localApplication.runId!==applied.runId
+        || createHash('sha256').update(safeText(previous.path,context.memoryRoot)).digest('hex')!==applied.contractApproval?.sha256)return artifacts;
+    active=previous;
+  }
+  const historical=new Set(contracts.filter(item=>item!==active).map(item=>item.path));
+  return artifacts.filter(item=>!historical.has(item.path) && !(item.type==='agent-outcome-spec' && historical.has(item.contractPath) && item.agentId===group.agentId && !item.projectRef));
+}
+
 function assemble(artifacts, folders, rows, context, diagnostics) {
   const groups = new Map();
   const contractGroups = new Map();
@@ -261,8 +320,9 @@ function assemble(artifacts, folders, rows, context, diagnostics) {
   const sorted = (items) => [...items].sort((a, b) => `${b.updated}:${b.path}`.localeCompare(`${a.updated}:${a.path}`));
   for (const group of groups.values()) {
     group.artifacts = sorted(group.artifacts);
-    const profile = group.artifacts.find((item) => item.type === "child-agent-profile");
-    const contract = group.artifacts.find((item) => item.type === "agent-contract");
+    const currentArtifacts=currentFactoryArtifacts(group,context),currentGroup={...group,artifacts:currentArtifacts};
+    const profile = currentArtifacts.find((item) => item.type === "child-agent-profile");
+    const contract = currentArtifacts.find((item) => item.type === "agent-contract");
     group.name = profile?.name || contract?.name || group.name || group.agentId || "Unclassified agent";
     // Report titles and registry rows cannot replace authored product purpose.
     group.mission = profile?.mission || contract?.mission || "";
@@ -280,7 +340,7 @@ function assemble(artifacts, folders, rows, context, diagnostics) {
     if (paths.length > 1) group.diagnostics.push("conflicting-project-paths");
     else if (paths.length === 1) group.projectPath = paths[0];
     else if (selected.some(({ item }) => !logicalProjectRef(item.projectRef))) {
-      group.diagnostics.push(isUncreatedDraft(group, context) || isUncreatedFactory(group, context) ? "project-planned-not-created" : "project-path-outside-or-missing");
+      group.diagnostics.push(isUncreatedDraft(currentGroup, context) || isUncreatedFactory(currentGroup, context) ? "project-planned-not-created" : "project-path-outside-or-missing");
     } else {
       const matching = folders.filter((folder) => group.aliases.includes(agentAlias(folder.name)));
       if (matching.length === 1) { group.projectPath = matching[0].path; group.diagnostics.push("legacy-folder-attribution"); }

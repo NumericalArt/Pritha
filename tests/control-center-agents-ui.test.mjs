@@ -3,13 +3,12 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const agentsOperatorSource = readFileSync("interfaces/control-center/src/components/agents/AgentsOperatorExperience.tsx", "utf8");
-const mobileAgentsSource = readFileSync("interfaces/control-center/src/components/agents/MobileAgents.tsx", "utf8");
 const agentCardSource = readFileSync("interfaces/control-center/src/components/agents/AgentCard.tsx", "utf8");
 const globalCssSource = readFileSync("interfaces/control-center/src/styles/globals.css", "utf8");
 const serverSource = readFileSync("interfaces/control-center/src/lib/control-center/server.ts", "utf8");
 
 test("Agents runtime actions support automatic execution and confirmation-gated execution", () => {
-  assert.match(agentsOperatorSource, /window\.confirm/);
+  assert.doesNotMatch(agentsOperatorSource, /window\.confirm/);
   assert.match(agentsOperatorSource, /const needsConfirmation = plan\.requiresConfirmation === true/);
   assert.match(agentsOperatorSource, /body: JSON\.stringify\(\{ confirmation: needsConfirmation \? requiredPhrase : "" \}\)/);
   assert.match(agentsOperatorSource, /runtimeActionEnabled = Boolean\(runtimeAction && panel\.plan\?\.actionEnabled && !panel\.running && \(!panel\.plan\.requiresConfirmation \|\| requiredPhrase\)\)/);
@@ -54,22 +53,21 @@ test("Agents runtime backend exposes mandatory lifecycle readiness checks", () =
 });
 
 test("Agent status page renders operational readiness rows", () => {
-  const statusPageSource = readFileSync("interfaces/control-center/src/app/agents/[id]/page.tsx", "utf8");
+  const route = readFileSync("interfaces/control-center/src/app/agents/[id]/page.tsx", "utf8");
+  assert.match(route, /<AgentStatusContent agent=\{agent\}/);
+  const statusPageSource = readFileSync("interfaces/control-center/src/components/agents/AgentStatusContent.tsx", "utf8");
   assert.match(statusPageSource, /\["Readiness", agent\.readiness\.status, agent\.readiness\.summary\]/);
   assert.match(statusPageSource, /\["Runtime service", agent\.readiness\.runtime\.status, agent\.readiness\.runtime\.detail\]/);
   assert.match(statusPageSource, /\["Access", agent\.readiness\.access\.tailscale, agent\.readiness\.access\.detail\]/);
 });
 
-test("Mobile Agents mirrors desktop filtering and uses readable fleet audit summary", () => {
+test("One responsive catalog owns the search, filters and fleet view", () => {
+  assert.equal(agentsOperatorSource.match(/<AgentsGrid\b/g)?.length,1);
+  assert.doesNotMatch(agentsOperatorSource, /<MobileAgents/);
   assert.match(agentsOperatorSource, /agents=\{visibleAgents\}/);
-  assert.match(agentsOperatorSource, /agentView=\{agentView\}/);
-  assert.match(agentsOperatorSource, /onAgentViewChange=\{setAgentView\}/);
-  assert.match(mobileAgentsSource, /type AgentView = "active" \| "drafts" \| "all"/);
-  assert.match(mobileAgentsSource, /Fleet: \$\{result\.summary\.passed\} ok · \$\{result\.summary\.warnings\} warn · \$\{result\.summary\.failed\} failed/);
-  assert.match(mobileAgentsSource, /Active\s*<\/button>/);
-  assert.match(mobileAgentsSource, /Drafts\s*<\/button>/);
-  assert.match(mobileAgentsSource, /All\s*<\/button>/);
-  assert.match(globalCssSource, /\.mobile-agent-view-toggle/);
+  assert.match(agentsOperatorSource, /Failed health check/);
+  assert.match(agentsOperatorSource, /Neighboring projects/);
+  assert.match(globalCssSource,/\.agents-catalog \.agent-grid/);
 });
 
 test("Mobile agent cards do not render unused menu dots", () => {

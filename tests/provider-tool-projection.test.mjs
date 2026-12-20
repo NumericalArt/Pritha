@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {projectProviderToolRequest,wireCall} from '../scripts/lib/provider-tool-projection.mjs';
 import {listenNeuralDeepAdapter,closeNeuralDeepAdapter} from '../scripts/neuraldeep/responses-adapter.mjs';
 import {PROVIDER_FACTORY_TOOLS} from '../scripts/lib/provider-factory-tools.mjs';
+import {ResponsesRequestBudget} from '../scripts/lib/responses-request-budget.mjs';
 
 const model='qwen3.8-27b',token='t'.repeat(48),allowedTools=['mcp__pritha__read_file','mcp__pritha__list_files'];
 const namespace=name=>({type:'namespace',name:'mcp__pritha',tools:[{type:'function',name,parameters:{type:'object'}}]});
@@ -125,6 +126,9 @@ test('unapproved returned calls and model drift never release executable calls o
     assert.match(body,mode==='model'?/neuraldeep_model_identity_mismatch/:/provider_tool_identity_mismatch/);
     assert.doesNotMatch(body,/"type":"(?:function_call|custom_tool_call|local_shell_call)"/);
     assert.equal(calls,1);assert.equal(receipts.length,1);assert.equal(receipts[0].error.class,'input');
+    // The refused response still records which public model ID the provider answered with, and nothing else from it.
+    if(mode==='model'){assert.equal(receipts[0].modelDiagnostic.returned,'foreign-model');assert.equal(typeof receipts[0].modelDiagnostic.requested,'string');assert.doesNotMatch(body,/foreign-model/);}
+    else assert.equal(receipts[0].modelDiagnostic,undefined);
   }
 });
 
@@ -152,6 +156,35 @@ test('failed durable receipts never release a NeuralDeep tool in JSON or SSE',as
 
 const metadataPrelude=()=>({type:'response.created',response:{id:'response_fixture',model:'qwen3.8-flash-next',status:'in_progress',output:[]}});
 const sse=event=>'data: '+JSON.stringify(event)+'\n\n';
+
+for(const mode of ['completed','truncated','malformed','unknown-usage','wrong-model','missing-model','incomplete','output-limit'])test('rejected partial tools drain only bounded billing evidence: '+mode,async t=>{
+  const receipts=[],budget=new ResponsesRequestBudget({tokenBudget:50000,checkpoint:async()=>{}});let requests=0;
+  const completed=terminal([call('PRIVATE_UNDECLARED_TOOL'),call(allowedTools[0])]);
+  if(mode==='unknown-usage')delete completed.usage;
+  if(mode==='wrong-model')completed.model='other-model';
+  if(mode==='missing-model')delete completed.model;
+  if(mode==='incomplete'){completed.status='incomplete';completed.incomplete_details={reason:'max_output_tokens'};}
+  if(mode==='output-limit')completed.usage={input_tokens:4,output_tokens:128};
+  const post=await fixture(t,{prepareResponsesRequest:(payload,context)=>budget.begin(payload,context),onRequest:async event=>{receipts.push(event);await budget.record(event);},fetchImpl:async()=>{
+    requests++;
+    const prefix=sse({type:'response.output_item.added',output_index:0,item:{...call('PRIVATE_UNDECLARED_TOOL'),status:'in_progress',arguments:''}})
+      +sse({type:'response.output_text.delta',output_index:1,delta:'PRIVATE_SUPPRESSED_TEXT'});
+    return new Response(prefix+(mode==='truncated'?'':mode==='malformed'?'data: INVALID_JSON\n\n'
+      :sse({type:'response.'+completed.status,response:completed})+'data: [DONE]\n\n'),{headers:{'content-type':'text/event-stream'}});
+  }});
+  const result=await post({input:'Use only the declared tools.',max_output_tokens:128}),body=await result.text();
+  assert.equal(result.status,502);assert.equal(requests,1);assert.equal(receipts.length,1);
+  assert.doesNotMatch(body,/"type":"function_call"|PRIVATE_SUPPRESSED_TEXT|PRIVATE_UNDECLARED_TOOL/);
+  assert.doesNotMatch(JSON.stringify(receipts),/PRIVATE_SUPPRESSED_TEXT|PRIVATE_UNDECLARED_TOOL/);
+  const known=!['truncated','malformed','unknown-usage'].includes(mode);
+  assert.equal(budget.snapshot().usageKnown,known);
+  assert.equal(receipts[0].responseSummary?.rejectedToolRetrySafe===true,mode==='completed');
+  if(known){
+    assert.equal(budget.snapshot().tokensUsed,mode==='output-limit'?132:6);
+    assert.equal(receipts[0].error.code,'provider_tool_identity_mismatch');
+    assert.equal(budget.snapshot().requests[0].responseDiagnostics.rejectedToolRetrySafe,mode==='completed');
+  }
+});
 
 test('streaming tool placeholders are held until the complete declared identity and durable receipt arrive',async t=>{
   for(const name of [undefined,null,'']){
@@ -239,5 +272,27 @@ test('Kimi publisher identity does not weaken tool or durable accounting checks 
     assert.equal(result.status,mode==='receipt'?503:502);
     assert.match(body,/provider_tool_identity_mismatch|provider_receipt_failed|neuraldeep_model_identity_mismatch/);
     assert.doesNotMatch(body,/"type":"function_call"|PRIVATE_RECEIPT_ERROR/);
+  }
+});
+
+test('the observed Qwen noreason SSE alias releases tools after accounting and keeps the selected wire model',async t=>{
+  const requested='qwen3.6-35b-a3b-noreason',base='qwen3.6-35b-a3b';
+  for(const returned of [requested,base,'qwen3.8-27b','qwen3.6-fp8','qwen/'+base]){
+    const receipts=[];
+    const post=await fixture(t,{onRequest:event=>receipts.push(event),fetchImpl:async(_url,options)=>{
+      assert.equal(JSON.parse(options.body).model,requested);
+      const events=[{type:'response.created',response:{id:'response_fixture',model:returned,status:'in_progress',output:[]}},
+        {type:'response.completed',response:terminal([call(allowedTools[0])],{model:returned})}];
+      return new Response(events.map(sse).join('')+'data: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}});
+    }});
+    const result=await post({model:requested}),body=await result.text(),accepted=[requested,base].includes(returned);
+    assert.equal(result.status,accepted?200:502);assert.equal(receipts.length,1);assert.equal(receipts[0].usage.totalTokens,6);
+    if(accepted)assert.match(body,/"name":"read_file"/);
+    else{assert.match(body,/neuraldeep_model_identity_mismatch/);assert.doesNotMatch(body,/"type":"function_call"/);}
+  }
+  for(const mode of ['receipt','foreign-tool','different-request']){
+    const post=await fixture(t,{onRequest:()=>{if(mode==='receipt')throw Error('private accounting failure');},fetchImpl:async()=>response(terminal([call(mode==='foreign-tool'?'foreign_tool':allowedTools[0])],{model:base}),'sse')});
+    const result=await post({model:mode==='different-request'?'qwen3.8-27b-noreason':requested}),body=await result.text();
+    assert.equal(result.status,mode==='receipt'?503:502);assert.doesNotMatch(body,/"type":"function_call"/);
   }
 });

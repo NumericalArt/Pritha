@@ -1,5 +1,5 @@
 import path from 'node:path';
-import {childProviderConfiguration} from '../lib/child-provider-configuration.mjs';
+import {childProviderConfiguration} from '../lib/managed-child-configuration.mjs';
 import {readBoundedRegularFile} from '../lib/safe-file-read.mjs';
 import {parseInterviewBrief,interviewBriefOptions,INTERVIEW_PRESETS} from './interview-brief.mjs';
 import {activeCommunication} from './communication.mjs';

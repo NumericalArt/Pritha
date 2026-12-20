@@ -4,6 +4,7 @@ import path from "node:path";
 import { acquireFileLock, atomicWriteFile } from "../lib/atomic-file.mjs";
 import { today } from "../lib/date.mjs";
 import { resolvePrithaAgentMemoryRoot, resolvePrithaStatePathFrom, resolvePrithaRoot } from "../lib/paths.mjs";
+import {FactoryBudget, factoryBudgetForRun} from "./factory-budget.mjs";
 import { redactFilesystemPaths } from "../lib/redaction.mjs";
 import { parseFrontmatterData } from "../lib/frontmatter.mjs";
 import { readBoundedRegularFile } from "../lib/safe-file-read.mjs";
@@ -12,10 +13,14 @@ import { writeLifecycleReport } from "./lifecycle-report.mjs";
 import { authoredAgentId } from "./identity.mjs";
 import { contractFingerprint } from "./contract.mjs";
 import { createBuildExecutor } from "./build-executors.mjs";
+import { preparedTrialInputFiles } from "./prepared-trial-inputs.mjs";
 import {
   DELIVERY_ACTIVE_STATUSES,
   accountDeliveryExecutorResult as accountExecutorResult,
+  settleDeliveryUsageAtReservation,
+  deliveryUsageSettleable,
   budgetBlocker,
+  recordedDeliveryBudgetBlocker,
   deliveryUsageStatus,
   deliveryTokenPreflight,
   grantDeliveryBudget,
@@ -37,12 +42,14 @@ import {
   discardDeliveryIteration,
   DeliveryWorkspaceError,
   prepareDeliveryWorktree,
+  installPreparedTrialInputs,
   planDeliveryWorktreeCleanup,
   readDeliveryWorktree,
   verifyProtectedTrialInputs,
 } from "./delivery-worktree.mjs";
 import { compileOutcomeSpec, TRIAL_PLAN_SCHEMA, verifyCompiledTrialPlan, verifyOutcomeApproval } from "./outcome-spec.mjs";
 import { runTrialPlan, verifyTrialResultFreshness } from "./trial-runner.mjs";
+import { hostTrialGuidance } from "./host-trial-guidance.mjs";
 
 export class DeliveryLoopError extends Error {
   constructor(code, message, details = {}) {
@@ -148,6 +155,20 @@ function reconcileExecutorAccounting(runRoot) {
   return readDeliveryLedger(runRoot);
 }
 
+// A build that Pritha leads herself (its Outcome carries her decision, so the
+// compiled plan says model-led) does not stop for a separate answer when an
+// ended attempt contains a request the provider never measured. It is counted
+// at the amount the host reserved for it and the run goes on. User decision of
+// 2026-11-15; reviewed and custom builds still ask the user. An attempt that
+// has not provably ended, or whose reservation is not fully known, is never
+// settled this way and blocks as before.
+function settleUnmeasuredUsage(runRoot, plan) {
+  if (plan.delivery_policy?.repair_policy !== "model-led") return false;
+  if (!deliveryUsageSettleable(readDeliveryLedger(runRoot).budget)) return false;
+  try { settleDeliveryUsageAtReservation(runRoot, { approvedBy: "pritha" }); return true; }
+  catch { return false; }
+}
+
 async function recoverExecutorAttempts(runRoot, worktree, executor, input) {
   if (typeof executor.recover !== "function") return;
   const state = readDeliveryLedger(runRoot);
@@ -169,6 +190,33 @@ async function recoverExecutorAttempts(runRoot, worktree, executor, input) {
       accountExecutorResult(runRoot, result, attempt.executor_result);
     } catch { /* Keep the original unresolved receipt and fail closed. */ }
   }
+}
+
+// Host-only verification can finish a native receipt after a worker interruption.
+// Restore that exact measurement to the shared budget before considering another turn.
+async function reconcileAccountedBuild(runRoot, state, worktree, options) {
+  const scope = factoryBudgetForRun(state, options);
+  if (!scope || !worktree?.worktree || state.budget.unaccounted_attempts.length) return false;
+  const budget = new FactoryBudget(scope);
+  const identity = "sha256:" + createHash("sha256").update(worktree.worktree).digest("hex");
+  let matched = false;
+  for (const turn of state.budget.accounted_turns) {
+    if (!/^executor\/iteration-\d+\.json$/.test(turn.executor_result) || turn.usage_source !== "thread-token-usage") continue;
+    const file = path.join(runRoot, turn.executor_result);
+    const receipt = JSON.parse(readBoundedRegularFile(file, {allowedRoots:[runRoot],maxBytes:200000}).text);
+    if (receipt.executor !== "codex-app-server-build" || receipt.run_id !== state.run_id || receipt.worktree_identity !== identity ||
+        !Number.isSafeInteger(receipt.iteration) || receipt.iteration < 1 || turn.executor_result !== "executor/iteration-" + String(receipt.iteration).padStart(3,"0") + ".json" ||
+        receipt.turn_id !== turn.turn_id || receipt.thread_id !== turn.thread_id || receipt.usage_source !== turn.usage_source ||
+        receipt.usage_status !== "measured" || receipt.thread_cleanup !== "archived" || receipt.tokens_used !== turn.tokens_used ||
+        !["completed","failed","interrupted"].includes(receipt.turn_status)) continue;
+    await budget.observe("codex-build:" + state.run_id + ":" + receipt.iteration, "build", {
+      source:"native-counter",usageKnown:true,observedTokens:receipt.tokens_used,chargedTokens:receipt.tokens_used,activeMs:receipt.duration_ms,
+    });
+    matched = true;
+  }
+  const remaining = budget.view();
+  return matched && remaining.usageKnown && remaining.remainingTokens > 0 && remaining.remainingActiveMs > 0
+    && state.budget.max_tokens > state.budget.tokens_used;
 }
 
 function assertPlan(plan) {
@@ -365,9 +413,26 @@ function blockerForError(error) {
         { id: "inspect-worktree", label: "Review failures", effect: "Inspect the saved Trial evidence and implementation before continuing." },
       ],
     },
+    improvement_not_demonstrated: {
+      question: "How should this revision show the change it was asked to make?",
+      options: [
+        { id: "revise-examples", label: "Revise the examples", effect: "End this revision and start another one with an example that the applied version fails. The applied version stays in use." },
+        { id: "repair-without-example", label: "Repair without an example", effect: "Run a build that must change the project. The report states that no failing check demonstrated the change." },
+        { id: "stop-run", label: "Stop run", effect: "Abandon the revision. The applied version stays in use." },
+      ],
+    },
+    repair_no_changes_applied: {
+      question: "How should Pritha proceed after a build that changed nothing?",
+      options: [
+        { id: "retry-build", label: "Build again", effect: "Run another bounded build turn with the recorded request." },
+        { id: "add-guidance", label: "Add guidance", effect: "Say more precisely what to change, then run another bounded build turn." },
+        { id: "stop-run", label: "Stop run", effect: "Abandon the revision. The applied version stays in use." },
+      ],
+    },
     token_budget_exhausted: {
       question: "How should Pritha proceed after the confirmed token budget was exhausted?",
       options: [
+        { id: "retry-accounting", label: "Recheck measured usage", effect: "Reconcile a terminal native receipt with the shared budget before retrying." },
         { id: "extend-budget", label: "Continue this run", effect: "Authorize an explicit additional build budget and continue with the same worktree, approvals and usage." },
         { id: "verify-only", label: "Verify existing work", effect: "Run approved Trials without another model turn." },
         { id: "review-failures", label: "Review evidence", effect: "Keep the run blocked and inspect the existing evidence." },
@@ -496,7 +561,7 @@ confidence: ${["verified", "awaiting_acceptance", "accepted"].includes(state.sta
 - Evidence lock: ${trial.evidence_lock || "pending"}
 - Evidence reference: ${trial.path || "pending"}
 
-## Typed blockers
+${changeDemonstrationReport(safeState)}## Typed blockers
 
 ${blockers}
 
@@ -567,6 +632,7 @@ function ensureLedger(runRoot, plan, projectPath, runId, options = {}) {
     targetKey: targetKey(projectPath),
     targetLabel: path.basename(path.resolve(projectPath)),
     sourceProject: projectPath,
+    factoryBudget: options.buildExecutorOptions?.factoryBudget,
     spec: {
       id: plan.spec_id,
       semanticLock: plan.semantic_lock,
@@ -692,6 +758,81 @@ async function finalizePassingResult(plan, runRoot, worktree, protectedInputs, t
   throw new DeliveryLoopError("non_idempotent_trials", "Passing Trials kept changing the workspace after three verified checkpoints");
 }
 
+function trialResultReference(sequence) {
+  return `trial-results/verification-${String(sequence).padStart(3, "0")}.json`;
+}
+
+// What the builder is told when every check already passes and a repair was
+// explicitly requested: the request itself is the work, and the checks stay.
+const REQUESTED_REPAIR = Object.freeze({
+  id: "requested-repair",
+  status: "feedback",
+  message: "Every approved check already passes on the current files. Make the change described in the guidance for this run. Keep all checks passing and do not edit verification files. A build that changes nothing does not complete this run.",
+});
+
+/**
+ * A revision shows its change by the checks that fail on the applied version
+ * before any build turn. A check that could not run proves nothing about behavior.
+ */
+function recordChangeDemonstration(runRoot, result, sequence) {
+  const state = readDeliveryLedger(runRoot);
+  if (!state.change_policy || state.change_policy.demonstrated_by || state.iteration !== 0) return;
+  const trials = (result.trials || [])
+    .filter((trial) => trial.kind === "automated" && trial.status !== "passed" && !trial.error)
+    .map((trial) => trial.id);
+  if (!trials.length) return;
+  updateDeliveryLedger(runRoot, (current) => ({
+    ...current,
+    change_policy: { ...current.change_policy, demonstrated_by: { verification: trialResultReference(sequence), trials } },
+  }), { eventType: "change_demonstrated", payload: { trials } });
+}
+
+/**
+ * Decides whether a revision whose checks pass may end. It may when a check
+ * failed on the applied version first, or when an explicitly requested repair
+ * changed the project. Returns null to finalize, { build: true } when a build
+ * turn must come first, or { error } for a typed blocker.
+ */
+function revisionChangeGate(runRoot, result) {
+  const state = readDeliveryLedger(runRoot);
+  const policy = state.change_policy;
+  if (!policy || policy.demonstrated_by) return null;
+  if (!policy.code_change) {
+    return { error: new DeliveryLoopError("improvement_not_demonstrated", state.iteration === 0
+      ? "The applied version already passes every check of this revision, so nothing shows the requested change. No build was started and nothing was changed."
+      : "No check of this revision failed on the applied version, so nothing shows the requested change. The build work so far is kept in the delivery worktree.") };
+  }
+  if (state.iteration <= (policy.code_change.build_required_after ?? 0)) {
+    // Remember the files as they are now; the next passing result is compared with them.
+    updateDeliveryLedger(runRoot, (current) => ({
+      ...current,
+      change_policy: { ...current.change_policy, code_change: { ...current.change_policy.code_change, start_token: result.workspace_after?.token || null } },
+    }), { eventType: "repair_build_required" });
+    return { build: true };
+  }
+  const start = policy.code_change.start_token;
+  if (!start || !result.workspace_before?.token || result.workspace_before.token === start) {
+    return { error: new DeliveryLoopError("repair_no_changes_applied", "The build ended without changing the project, so the requested repair was not made.") };
+  }
+  return null;
+}
+
+function changeDemonstrationReport(state) {
+  const policy = state.change_policy;
+  if (!policy) return "";
+  const lines = policy.demonstrated_by
+    ? [`- Demonstrated by checks that failed on the applied version before any build: ${policy.demonstrated_by.trials.join(", ")}`,
+       `- Evidence reference: ${policy.demonstrated_by.verification}`]
+    : policy.code_change
+      ? ["- Not demonstrated by a failing check: every check already passed on the applied version.",
+         `- A repair without an example was requested by: ${policy.code_change.required_by}`,
+         ["verified", "awaiting_acceptance", "accepted"].includes(state.status)
+           ? "- The build changed the project. The checks show that earlier behavior still holds, not that the requested change was made."
+           : "- The run has not produced a changed, passing result yet."]
+      : ["- Not demonstrated: no check of this revision failed on the applied version."];
+  return `## Change demonstration\n\n${lines.join("\n")}\n\n`;
+}
+
 export async function runDeliveryLoop(input = {}) {
   return withDeliveryExecution(path.resolve(input.runRoot), () => runDeliveryLoopLocked(input));
 }
@@ -704,6 +845,23 @@ async function runDeliveryLoopLocked(input = {}) {
   mkdirSync(runRoot, { recursive: true });
   ensureRunPlan(runRoot, plan);
   let state = ensureLedger(runRoot, plan, projectPath, runId, input);
+  // Guidance supplied with a new run (a revision says what it revises) is kept
+  // in the ledger, where every build attempt and a later resume read it.
+  if (typeof input.guidance === "string" && input.guidance.trim() && !state.operator_guidance && state.status === "created") {
+    updateDeliveryLedger(runRoot, (current) => ({ ...current, operator_guidance: bounded(input.guidance) }), { eventType: "delivery_guidance_updated", payload: { source: "deliver" } });
+  }
+  // A revision of a built result must show its change; see revisionChangeGate.
+  // The policy lives in the ledger, so a resume applies it without being told.
+  if ((input.requireDemonstratedChange || input.requireCodeChange) && !state.change_policy && state.status === "created") {
+    updateDeliveryLedger(runRoot, (current) => ({
+      ...current,
+      change_policy: {
+        mode: "revision",
+        demonstrated_by: null,
+        code_change: input.requireCodeChange ? { required_by: "request", build_required_after: 0 } : null,
+      },
+    }), { eventType: "change_policy_set", payload: { require_code_change: Boolean(input.requireCodeChange) } });
+  }
   state = reconcileExecutorAccounting(runRoot);
   let worktree = readDeliveryWorktree(runRoot);
   if (["verified", "awaiting_acceptance", "accepted", "failed", "abandoned", "cancelled"].includes(state.status)) {
@@ -723,6 +881,9 @@ async function runDeliveryLoopLocked(input = {}) {
 
   try {
     worktree = prepareDeliveryWorktree(projectPath, runRoot, runId, input);
+    // A revision of a built agent brings its reviewed verifier with it. It is
+    // installed here, in the build worktree; the project keeps its applied version.
+    if (input.preparedTrialInputRoot) worktree = { ...worktree, ...installPreparedTrialInputs(runRoot, preparedTrialInputFiles(plan, input.preparedTrialInputRoot)) };
     state = readDeliveryLedger(runRoot);
     if (state.status === "created" || state.status === "correcting" || state.status === "paused") {
       state = transitionDelivery(runRoot, "preparing", {
@@ -742,9 +903,10 @@ async function runDeliveryLoopLocked(input = {}) {
     return blockDelivery(runRoot, plan, worktree, blockerForError(error), input);
   }
 
+  const factoryBudget=input.buildExecutorOptions?.factoryBudget ?? (input.hostOnly?undefined:factoryBudgetForRun(state,input));
   const buildExecutor = typeof input.buildExecutor === "object" && input.buildExecutor
     ? input.buildExecutor
-    : createBuildExecutor(input.buildExecutor || "codex-app-server", { ...input.buildExecutorOptions,root:input.root,stateRoot:input.stateRoot });
+    : createBuildExecutor(input.buildExecutor || "codex-app-server", { ...input.buildExecutorOptions,factoryBudget,root:input.root,stateRoot:input.stateRoot });
   const trialBackend = input.trialBackend || "local";
   let buildProbeCompleted = false;
   let failures = [];
@@ -754,6 +916,7 @@ async function runDeliveryLoopLocked(input = {}) {
     : 0;
   try {
     await recoverExecutorAttempts(runRoot, worktree, buildExecutor, input);
+    settleUnmeasuredUsage(runRoot, plan);
     state = readDeliveryLedger(runRoot);
     if (deliveryUsageStatus(state.budget) !== "complete" && !(input.hostOnly && hostVerificationAllowed(state.budget))) {
       return blockDelivery(runRoot, plan, worktree, budgetBlocker(state), input);
@@ -771,7 +934,15 @@ async function runDeliveryLoopLocked(input = {}) {
         return blockDelivery(runRoot, plan, worktree, blockerForError(error), input);
       }
 
-      if (result.verification_status !== "failed") {
+      // A passing result of a revision ends the run only once its change is shown.
+      let repairTurn = false;
+      if (result.verification_status === "failed") recordChangeDemonstration(runRoot, result, verificationSequence);
+      const gate = result.verification_status !== "failed" ? revisionChangeGate(runRoot, result) : null;
+      if (gate?.error) return blockDelivery(runRoot, plan, worktree, blockerForError(gate.error), input);
+      if (gate?.build) {
+        repairTurn = true;
+        failures = [REQUESTED_REPAIR];
+      } else if (result.verification_status !== "failed") {
         let final;
         try {
           final = await finalizePassingResult(plan, runRoot, worktree, protectedInputs, trialBackend, result, verificationSequence, input);
@@ -801,14 +972,20 @@ async function runDeliveryLoopLocked(input = {}) {
       // A model budget limits the next model turn. Already-approved, bounded
       // Trials can finish the existing result before requesting more budget.
       state = readDeliveryLedger(runRoot);
-      const beforeBuild = budgetBlocker(state);
+      const beforeBuild = budgetBlocker(state) || recordedDeliveryBudgetBlocker(runRoot,state)
+        || (input.hostOnly ? input.hostVerificationBudgetBlocker : null);
       if (beforeBuild) return blockDelivery(runRoot, plan, worktree, beforeBuild, input);
-      if (input.hostOnly) return blockDelivery(runRoot, plan, worktree, blockerForError(new DeliveryLoopError("verification_needs_implementation", "The approved checks found remaining work; the result and evidence are preserved.")), input);
-      const failureUpdate = recordDeliveryFailure(runRoot, failures, { eventType: "verification_failed",observationKey:failureObservation(runRoot,state,result) });
-      state = failureUpdate.state;
-      if (state.status === "blocked") {
-        const reportPath = emitDeliveryReport(state, plan, worktree, input);
-        return { state, worktree, trialResult: result, reportPath, blocked: true };
+      if (input.hostOnly) return blockDelivery(runRoot, plan, worktree, blockerForError(new DeliveryLoopError("verification_needs_implementation", repairTurn
+        ? "The requested repair has not been built yet; the result and evidence are preserved."
+        : "The approved checks found remaining work; the result and evidence are preserved.")), input);
+      // A requested repair is not a failed check: it enters no failure history.
+      if (!repairTurn) {
+        const failureUpdate = recordDeliveryFailure(runRoot, failures, { modelLedRepair:plan.delivery_policy?.repair_policy==="model-led",eventType: "verification_failed",observationKey:failureObservation(runRoot,state,result) });
+        state = failureUpdate.state;
+        if (state.status === "blocked") {
+          const reportPath = emitDeliveryReport(state, plan, worktree, input);
+          return { state, worktree, trialResult: result, reportPath, blocked: true };
+        }
       }
       const budget = budgetBlocker(state);
       if (budget) return blockDelivery(runRoot, plan, worktree, budget, input);
@@ -872,7 +1049,7 @@ async function runDeliveryLoopLocked(input = {}) {
           remainingIterations: Math.max(0, state.budget.max_iterations - state.iteration),
           worktree: worktree.worktree,
           plan,
-          failures: sanitize(failures, { projectRoot: worktree.worktree, stateRoot: input.stateRoot, root: input.root }),
+          failures: sanitize([...(state.consecutive_failure_count>=state.budget.repeated_failure_threshold && plan.delivery_policy?.repair_policy==="model-led"?[{id:"repair-strategy",status:"feedback",message:"The same checks still fail. Review the observed diagnostics, identify the faulty assumption and change the implementation approach. Do not weaken tests or ask the user to debug. The remaining time, tokens and iteration budget still apply."}]:[]),...hostTrialGuidance(plan,failures),...failures], { projectRoot: worktree.worktree, stateRoot: input.stateRoot, root: input.root }),
           protectedPaths: protectedInputs.entries,
           timeoutMs: Math.min(input.executorTimeoutMs || 900000,remainingElapsedMs),
           stateRoot: input.stateRoot,
@@ -893,10 +1070,13 @@ async function runDeliveryLoopLocked(input = {}) {
           const executorPath = storeExecutorResult(runRoot, error.details.executorResult, state.iteration);
           accountExecutorResult(runRoot, error.details.executorResult, executorPath);
         }
+        const settled = settleUnmeasuredUsage(runRoot, plan);
         const unresolved = readDeliveryLedger(runRoot);
         const postFailureBudget = budgetBlocker(unresolved);
         if (postFailureBudget?.code === "goal_usage_unavailable") return blockDelivery(runRoot, plan, worktree, postFailureBudget, input);
-        if ([
+        // Once its usage is counted, the ended attempt is an ordinary failed
+        // attempt: its work is verified and repaired within the same limits.
+        if (!(settled && error?.code === "goal_usage_unavailable") && [
           "manual_build_required",
           "no_git_in_place_not_implemented",
           "build_runtime_unavailable",
@@ -910,7 +1090,7 @@ async function runDeliveryLoopLocked(input = {}) {
           return blockDelivery(runRoot, plan, worktree, blockerForError(error), input);
         }
         const synthetic = [{ id: "build-executor", assertions: [], error: { code: error.code || "executor_failed" } }];
-        const failure = recordDeliveryFailure(runRoot, synthetic, { eventType: "build_executor_failed" });
+        const failure = recordDeliveryFailure(runRoot, synthetic, { modelLedRepair:plan.delivery_policy?.repair_policy==="model-led",eventType: "build_executor_failed" });
         if (failure.state.status === "blocked") {
           const reportPath = emitDeliveryReport(failure.state, plan, worktree, input);
           return { state: failure.state, worktree, reportPath, blocked: true };
@@ -918,6 +1098,7 @@ async function runDeliveryLoopLocked(input = {}) {
         continue;
       }
 
+      settleUnmeasuredUsage(runRoot, plan);
       const accountedState = readDeliveryLedger(runRoot);
       const postTurnBudget = budgetBlocker(accountedState);
       if (postTurnBudget?.code === "goal_usage_unavailable") return blockDelivery(runRoot, plan, worktree, postTurnBudget, input);
@@ -998,8 +1179,29 @@ export function resolveDeliveryBlocker(runRoot, answer, options = {}) {
   if (["stop-run", "stop-new-run", "resume-existing", "use-clean-clone", "revise-contract", "abandon"].includes(selected)) {
     return transitionDelivery(runRoot, "abandoned", { eventType: "delivery_abandoned_by_user" }).state;
   }
-  if (selected === "revise-outcome") return transitionDelivery(runRoot, "abandoned", { eventType: "outcome_revision_requested" }).state;
+  if (["revise-outcome", "revise-examples"].includes(selected)) return transitionDelivery(runRoot, "abandoned", { eventType: "outcome_revision_requested" }).state;
+  if (selected === "repair-without-example") {
+    // The build that follows must change the project; the checks alone cannot show this repair.
+    return updateDeliveryLedger(runRoot, (current) => ({
+      ...current,
+      status: "correcting",
+      phase: "operator_resolution",
+      next_action: "resume_delivery",
+      blockers: [],
+      change_policy: {
+        ...current.change_policy,
+        code_change: { required_by: options.answeredBy === "user" ? "user" : "operator", granted_at: new Date().toISOString(), build_required_after: current.iteration },
+      },
+    }), { eventType: "repair_without_example_authorized", payload: { blocker_code: state.blockers[0].code, answer: selected } }).state;
+  }
   const guidance = bounded(options.guidance || state.operator_guidance || "Operator selected the recorded retry path.", 2_000);
+  if (selected === "count-reserved") {
+    // Usage that was never measured is settled only by the user's own
+    // decision, at the amount the host reserved; the run then resumes below.
+    if (options.answeredBy !== "user") throw new DeliveryLoopError("usage_decision_actor_invalid", "Counting the reserved amount requires an explicit user decision");
+    try { settleDeliveryUsageAtReservation(runRoot, { approvedBy: "user" }); }
+    catch { throw new DeliveryLoopError("usage_settlement_unavailable", "The saved attempt can no longer be counted at its reservation; reconcile it again"); }
+  }
   if (["review-failures", "inspect-worktree", "implement-manually"].includes(selected)) {
     return updateDeliveryLedger(runRoot, (current) => ({
       ...current,
@@ -1045,6 +1247,9 @@ export function resolveDeliveryBlocker(runRoot, answer, options = {}) {
       operator_guidance: guidance,
       ...(selected === "add-guidance" && state.blockers[0].code === "repeated_trial_failure"
         ? { consecutive_failure_signature: null, consecutive_failure_count: 0 } : {}),
+      // After a build that changed nothing, continuing means another build turn.
+      ...(state.blockers[0].code === "repair_no_changes_applied" && current.change_policy?.code_change
+        ? { change_policy: { ...current.change_policy, code_change: { ...current.change_policy.code_change, build_required_after: current.iteration } } } : {}),
     };
   }, { eventType: "blocker_resolved", payload: { blocker_code: state.blockers[0].code, answer: selected } }).state;
 }
@@ -1103,8 +1308,10 @@ async function resumeDeliveryLocked(runId, options) {
   const planPath = path.join(status.runRoot, "trial-plan.json");
   const plan = JSON.parse(readFileSync(planPath, "utf8"));
   const hostOnly = options.hostOnly === true || options.answer === "verify-only";
-  const bound = policyBoundOptions(plan, { ...options, hostOnly });
   let state = status.state;
+  const hostVerificationBudgetBlocker=hostOnly && state.status==='blocked' && state.blockers.length===1
+    && ['token_budget_exhausted','iteration_budget_exhausted','elapsed_budget_exhausted'].includes(state.blockers[0].code)?state.blockers[0]:null;
+  const bound = policyBoundOptions(plan, { ...options, hostOnly, hostVerificationBudgetBlocker });
   if (hostOnly && !canHostVerifyDelivery(state)) {
     if (state.status === "blocked") return { state, worktree: status.worktree, blocked: true, reportPath: null };
     throw new DeliveryLoopError("delivery_not_verifiable", "This terminal run is preserved. A new result requires a new delivery run.");
@@ -1116,6 +1323,14 @@ async function resumeDeliveryLocked(runId, options) {
       addTokens: options.addTokens, setTokens: options.setTokens, addIterations: options.addIterations,
       addElapsedMs: options.addElapsedMs, expectedVersion: options.expectedVersion,
     });
+  }
+  if (!hostOnly && options.answer === "retry-accounting" && state.status === "blocked" && state.blockers[0]?.code === "token_budget_exhausted") {
+    approvedPlanBinding(plan, options);
+    if (!await reconcileAccountedBuild(status.runRoot,state,status.worktree,options)) {
+      return {state,worktree:status.worktree,blocked:true,reportPath:null};
+    }
+    state = updateDeliveryLedger(status.runRoot, current => ({...current, status:"correcting", phase:"usage_reconciled", next_action:"resume_delivery", blockers:[]}),
+      {eventType:"delivery_shared_usage_reconciled",payload:{source:"thread-token-usage"}}).state;
   }
   if (state.status === "blocked" && !hostOnly) {
     const answer = options.answer;
@@ -1150,7 +1365,7 @@ async function resumeDeliveryLocked(runId, options) {
   if (hostOnly && ["blocked", "verified", "awaiting_acceptance"].includes(state.status)) {
     state = transitionDelivery(status.runRoot, "correcting", {
       eventType: "host_verification_requested", phase: "fresh_verification", nextAction: "verify_current_candidate",
-      payload: { previous_status: state.status, previous_trial_result: state.last_trial_result, model_turn: "not_requested" },
+      payload: { previous_status: state.status, previous_trial_result: state.last_trial_result, previous_budget_blocker:hostVerificationBudgetBlocker, model_turn: "not_requested" },
     }).state;
   }
   if (!hostOnly && state.last_trial_result?.path && worktree?.worktree) {

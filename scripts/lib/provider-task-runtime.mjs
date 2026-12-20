@@ -14,7 +14,7 @@ import { VoiceTopicBindings } from './voice-topic-bindings.mjs';
 import {resolveProviderAgentWorkspace} from './provider-agent-workspace.mjs';
 import {voiceFactoryPaths,prepareFactoryBinding,factoryDraftReceipt,readFactoryConversation} from '../agents-mother/voice-factory-state.mjs';
 import {factoryControlInput,runFactoryControl} from './provider-factory-control.mjs';
-import {FactoryBudget} from '../agents-mother/factory-budget.mjs';
+import {FactoryBudget,setBoundFactoryTokenLimit} from '../agents-mother/factory-budget.mjs';
 
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const stamp=()=>new Date().toISOString();
@@ -22,10 +22,22 @@ const validClient=value=>typeof value==='string' && /^[A-Za-z0-9_-]{8,128}$/.tes
 const activeStates=['dispatching','running','unknown'];
 const waitingStates=['queued','dispatching','unknown','blocked'];
 const safeCode=error=>/^[a-z][a-z0-9_]{0,79}$/.test(error?.code || '') ? error.code : 'provider_runtime_failed';
+// Public model identifiers only; anything else a provider sends is dropped.
+const publicModelId=value=>typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9._:\/+\-]{0,199}$/.test(value)?value:null;
+/** Name the identity the provider answered with, so the operator can see
+ * whether it is another model or only another spelling of the selected one. */
+function identityMismatchMessage(diagnostic){
+  const returned=publicModelId(diagnostic?.returned),requested=publicModelId(diagnostic?.requested);
+  return 'NeuralDeep returned a different model identity from the selected model'+(returned?': it answered as '+returned+(requested?' for '+requested:''):'')
+    +'. The response was stopped. Pritha preserved the attempt; retry this chat or select a model in a new chat.';
+}
+
 export class ProviderTaskError extends Error { constructor(code,message='The provider task could not be completed safely.',status=409){super(message);this.code=code;this.status=status;this.retryable=false;} }
 const failure=(code,message,status)=>new ProviderTaskError(code,message,status);
 const queueKey=(chat,client)=>'provider-queued:'+chat+':'+client;
 const turnKey=(chat,client)=>'turn:'+chat+':'+client;
+// A queued message whose chat has nothing running waits only for a free task slot.
+const CAPACITY_WAIT='capacity';
 const channelKey=chat=>'provider-control:'+chat;
 const streamUrl=chat=>'/api/codex-chat/v1/threads/'+encodeURIComponent(chat)+'/events';
 
@@ -97,6 +109,9 @@ export class ProviderTaskRuntime {
   }
   activeIntent(chat){return this.execution.listIntents({kind:'turn',states:activeStates,limit:1000}).find(row=>row.chatId===chat) || null;}
   async workspacePreview(){return inspectTaskWorkspace(this.root);}
+  setFactoryTokenLimit(chat,change){
+    return setBoundFactoryTokenLimit({root:this.root,stateRoot:this.stateRoot,connectorId:this.connectorId,coordinator:this.execution,agentParent:this.options.agentParent},this.require(chat),change);
+  }
   async create(input,{voice}={}){
     const intent=normalizeFactoryIntent(input?.factoryIntent);
     if(intent && (Object.keys(input).some(key=>!['factoryIntent','clientThreadId','source','title','settings','workspace','subject','initialTurn'].includes(key)) || voice || input.subject!=null || input.workspace && (Object.keys(input.workspace).some(key=>key!=='mode') || input.workspace.mode!=='read-only')))
@@ -134,7 +149,7 @@ export class ProviderTaskRuntime {
       const workspace=await prepareTaskWorkspace({coordinator:this.execution,source:child?.source || this.root,directory:path.join(this.privateRoot,'workspaces'),id:this.connectorId+':'+input.clientThreadId,
         mode:sandbox==='read-only'?'read-only':'worktree',baseRevision:input.workspace?.baseRevision});
       if(child)workspace.agentId=child.agentId;
-      if(factory){workspace.factorySlug=factory.slug;workspace.factoryTarget=factory.target;}
+      if(factory){workspace.factorySlug=factory.slug;workspace.factoryTarget=factory.target;if(intent?.maxTokens)workspace.factoryInitialMaxTokens=intent.maxTokens;}
       const result=this.registry.create({clientThreadId:input.clientThreadId,request,title:input.title,modelId:executionConfig.modelId,effortId:executionConfig.reasoningEffort,timeoutMs:executionConfig.timeoutMs,
         workspacePath:workspace.cwd,workspace,capabilitySnapshot:capabilities,executionConfig,...(subject?{subject}:{}),...(voice?{voice:{topicId:voice.topicId,generation:voice.generation}}:{})});
       this.changed(result.binding.chatId);return {binding:result.binding,replayed:!result.created};
@@ -214,7 +229,8 @@ export class ProviderTaskRuntime {
       const attachments=await this.attachmentInput(binding,input,{phase:'turn',expected:queue?.attachmentReceipt || intent.attachmentReceipt,retain:true});
       if(attachments.files.length && !intent.attachmentReceipt)intent=this.execution.updateIntent(key,{attachmentReceipt:attachments.receipt},intent.revision);
       const lease=this.execution.claim(['provider-thread:'+this.registry.scope+':'+chat,'chat-binding:'+chat],key,{kind:'turn',capacity:this.execution.admission().capacity,detail:{chatId:chat,connectorId:this.connectorId,intentKey:key}});
-      if(!lease)throw failure('turn_active','Execution capacity or this task is already reserved.');
+      // All slots taken is a wait, not a conflict: the caller queues the message for a free slot.
+      if(!lease)throw this.execution.capacityFull()?failure('capacity_full','All task slots are busy. This message waits for a free slot.'):failure('turn_active','Execution capacity or this task is already reserved.');
       let accepted=false;
       try{
         const policy=taskWorkspaceResources(binding.workspace,binding.executionConfig.sandbox);
@@ -228,7 +244,8 @@ export class ProviderTaskRuntime {
           if(!Number.isSafeInteger(limit) || limit<1 || limit>64)throw failure('provider_limits_unknown');
           let slot=false;
           for(let i=0;i<limit && !slot;i++)slot=this.execution.extend(lease.owner,lease.generation,['provider-slot:'+this.connectorId+':'+i]);
-          if(!slot)throw failure('provider_rate_limited','This provider has no free parallel execution slot.');
+          // A full provider slot is a wait like a full task capacity, not an upstream rate limit.
+          if(!slot)throw failure('provider_slots_full','This provider runs a limited number of tasks at a time; this message waits for its slot.');
         }
         lease.assertOwned();
         const {turn,created}=this.registry.reserveTurn(chat,{clientMessageId:input.clientMessageId,text,request:input,attachments:attachments.receipt.originals});
@@ -251,9 +268,9 @@ export class ProviderTaskRuntime {
     let journal,delivery,completedResult;
     try{
       const factoryBudget=binding.workspace.factorySlug?new FactoryBudget({root:this.root,stateRoot:this.stateRoot,agentParent:this.options.agentParent,
-        slug:binding.workspace.factorySlug,target:binding.workspace.factoryTarget,chatId:binding.chatId,connectorId:this.connectorId}):null;
+        slug:binding.workspace.factorySlug,target:binding.workspace.factoryTarget,initialMaxTokens:binding.workspace.factoryInitialMaxTokens,chatId:binding.chatId,connectorId:this.connectorId}):null;
       if(factoryBudget){
-        await factoryBudget.ensure();
+        await factoryBudget.ensure({coordinator:this.execution});
         for(const row of this.execution.listIntents({kind:'turn',chatId:binding.chatId,limit:1000})){
           if(row.turnId===active.turnId || row.factoryBudgetRecorded || !row.turnId)continue;
           const savedUsage=row.providerUsage || this.registry.turn(binding.chatId,row.turnId)?.usage;
@@ -280,31 +297,42 @@ export class ProviderTaskRuntime {
       if(delivery.receipt)this.execution.updateIntent(active.key,{attachmentDelivery:delivery.receipt,attachmentCleanup:'pending'});
       active.lease.assertOwned();
       if(active.controller.signal.aborted)throw failure('operator_cancel');
+      const deadline=Date.now()+binding.timeoutMs;
       const portSelection=this.connectorId==='local' && binding.origin==='chat' && binding.workspace.factorySlug
-        ? {readRequestedFactoryPort:()=>this.registry.requestedFactoryPort(binding,active.turnId)} : {};
+        ?{readRequestedFactoryPort:()=>this.registry.requestedFactoryPort(binding,active.turnId)}:{};
+      let recovery=0,result;
+      for(;;){
+      const attempt=recovery;
+      const accountingId=recovery?active.turnId+':empty-recovery:'+recovery:active.turnId;
+      completedResult=undefined;
       active.run=await this.options.launch({...binding.executionConfig,root:this.root,stateRoot:this.stateRoot,privateRoot:path.join(this.privateRoot,this.connectorId),cwd:binding.workspacePath,
-        ...(reservedAccounting?{tokenBudget:factoryBudget.check().remainingTokens,onBudgetCheckpoint:snapshot=>factoryBudget.checkpoint(active.turnId,'preparation',snapshot)}:{}),
+        ...(reservedAccounting?{tokenBudget:factoryBudget.check().remainingTokens,onBudgetCheckpoint:snapshot=>factoryBudget.checkpoint(accountingId,'preparation',snapshot)}:{}),
         ...(!reservedAccounting && factoryBudget?{onNativeUsage:nativeUsage}:{}),
         modelContextTokens:active.capabilities.contextTokens,maxOutputTokens:active.capabilities.outputTokens,
         reasoningControl:active.capabilities.reasoningControl,
-        model:binding.modelId,effort:binding.effortId,timeoutMs:binding.timeoutMs,resume:binding.nativeThreadId || undefined,prompt:[text,delivery.prompt,binding.workspace.factorySlug?'Use factory_step for this exact child. Read status first and resume the saved phase; never restart or ask again to approve an accepted document. Prioritize a working product and useful progress over token economy. Read workflowBudget and recommendedBuildBudget from status; absent an explicit smaller user limit, propose the generous stability defaults for all budgets. For a new workflow prepare a complete brief and proposed build budget, obtain separate Contract and Outcome approvals, then continue canonical research, scaffold, bounded delivery and verification. For a deterministic local HTTP/CLI product set childModelProvider and childModelId to none with no repository adoption. The host supplies operation IDs. Consult continued results before selecting the next step. Read each research_status page with offset until nextOffset is null; select actual passages and publish your synthesis. Give the verified directory, first-use command and observed output. General workspace tools cannot write factory state. Final operator acceptance remains separate.':''].filter(Boolean).join('\n\n'),
+        model:binding.modelId,effort:binding.effortId,timeoutMs:recovery?Math.max(1,deadline-Date.now()):binding.timeoutMs,resume:(recovery?this.require(active.chat).nativeThreadId:binding.nativeThreadId) || undefined,prompt:recovery
+          ?'Pritha host continuation: '+(result?.errorCode==='provider_tool_identity_mismatch'
+            ?'the last completed response requested an undeclared tool. The host rejected that call without executing it and recorded the response usage. Use only tools actually declared in this session; do not invent tool names or namespaces. '
+            :'the last completed provider response contained no usable answer or tool call. ')
+            +'Continue the saved factory in this same session. Read factory status first, keep the original brief and selected child model, and take the next valid step. Copy explicit requested port, child model and response limits into the proposal. Before scaffold, correct Pritha-owned preparation with factory_propose when status.proposalRevision.available is true; the host retains prior versions and usage. Preserve user-reviewed documents, completed operations and protected evidence; do not restart creation.'
+          :[text,delivery.prompt,binding.workspace.factorySlug?'Use factory_step for this exact child. Read status first and resume the saved phase; never restart or ask again to approve an accepted document. Read workflowBudget and recommendedBuildBudget from status. Size the build to the work and the available shared allowance. When the host needs an operator decision, end the turn. Progress is available in Task Chat without another model request. For a new local API agent use factory_propose with a complete brief, proposed build limits and product examples; each example.functions lists one-based brief.coreFunctions indexes. The host records Contract and Outcome as Pritha decisions under this creation request; no extra user votes for the standard local proposal. Legacy/custom workflows retain their existing decisions. Use factory_continue for a saved structured proposal. Custom non-API workflows retain init and the low-level tools. Review the saved memory research, call research_decide with your implementation rationale, then scaffold, build and repair. External source checks are optional for the supported local profile: consult primary documentation when it resolves a concrete uncertainty, not a mandatory topic checklist. For a deterministic local HTTP/CLI product set childModelProvider and childModelId to none with no repository adoption. The host supplies operation IDs. Consult continued results before selecting the next step. If you choose external research, read its relevant pages and cite actual passages; never claim an unavailable source was verified. A failed optional source does not prevent research_decide and implementation. Give the verified directory, first-use command and observed output. General workspace tools cannot write factory state. Final operator acceptance remains separate.':''].filter(Boolean).join('\n\n'),
         // The host pins the Voice search intent in this turn's hashed request,
         // including queued/resumed delivery. Never infer it from an assembled prompt.
         searchUserText:binding.origin==='voice'?(typeof attachments.input.voiceSearchText==='string'?attachments.input.voiceSearchText.slice(0,16000):'Do not browse.'):text,
         ...(binding.subject?{factorySubject:binding.subject}:{}),
         images:delivery.images || [],...(delivery.attachmentManifest?{attachmentManifest:delivery.attachmentManifest}:{}),signal:active.controller.signal,
         ...(delivery.hostAttachments?{hostAttachments:delivery.hostAttachments}:{}),
-        ...(active.approvals?{hostExecutionContext:{coordinator:this.execution,chatId:active.chat,turnId:active.turnId,lease:active.lease,...portSelection,...(!reservedAccounting && factoryBudget?{onToolActivity:toolActivity}:{}),...(binding.workspace.factorySlug?{factory:{slug:binding.workspace.factorySlug,target:binding.workspace.factoryTarget,agentParent:this.options.agentParent,preset:binding.executionConfig,model:binding.modelId,effort:binding.effortId}}:{})},approve:request=>active.approvals.ask(request),cancelPendingApprovals:()=>active.approvals.close()}:{}),
+        ...(active.approvals?{hostExecutionContext:{coordinator:this.execution,chatId:active.chat,turnId:active.turnId,lease:active.lease,...portSelection,...(!reservedAccounting && factoryBudget?{onToolActivity:toolActivity}:{}),...(binding.workspace.factorySlug?{factory:{creationMode:'model-led',slug:binding.workspace.factorySlug,target:binding.workspace.factoryTarget,agentParent:this.options.agentParent,preset:binding.executionConfig,model:binding.modelId,effort:binding.effortId}}:{})},approve:request=>active.approvals.ask(request),cancelPendingApprovals:()=>active.approvals.close()}:{}),
         beforeStart:async proof=>{
           active.lease.assertOwned();
-          if(binding.profileIdentity && binding.profileIdentity!==proof.identity)throw failure('runtime_identity_mismatch');
+          if(binding.profileIdentity && binding.profileIdentity!==proof.identity || recovery && active.identity!==proof.identity)throw failure('runtime_identity_mismatch');
           active.identity=proof.identity;
           this.execution.updateIntent(active.key,{processProof:proof.evidence,profileIdentity:proof.identity});
           active.started=true;
         },
         onEvidence:evidence=>this.execution.updateIntent(active.key,{processProof:evidence}),
         onRawChunk:chunk=>appendFileSync(journal,chunk),
-        onEvent:event=>this.handleEvent(binding,active,event),
+        onEvent:event=>this.handleEvent(binding,active,event,attempt),
         beforeRequest:()=>{active.lease.assertOwned();if(active.controller.signal.aborted)throw failure('operator_cancel');factoryBudget?.check();return this.options.beforeRequest?.(binding,active);},
         onProviderRequest:event=>{
           if(event.method==='POST' && event.path==='/v1/responses'){
@@ -313,13 +341,39 @@ export class ProviderTaskRuntime {
             const total={...(row.providerUsage || {inputTokens:0,outputTokens:0,cachedInputTokens:0,reasoningTokens:0,totalTokens:0})};
             if(observed)for(const field of Object.keys(total))total[field]+=Number.isSafeInteger(event.usage?.[field])?event.usage[field]:0;
             this.execution.updateIntent(active.key,{providerRequests:count,providerUsage:total,providerUsageKnown:row.providerUsageKnown!==false && Boolean(observed),
-              lastProviderRequest:{status:event.status,upstreamAttempted:event.upstreamAttempted===true,durationMs:event.durationMs,errorCode:event.error?.code || null,...(event.toolDiagnostic?{toolDiagnostic:event.toolDiagnostic}:{})}});
+              lastProviderRequest:{status:event.status,upstreamAttempted:event.upstreamAttempted===true,durationMs:event.durationMs,errorCode:event.error?.code || null,
+                emptyOutputRetrySafe:event.responseSummary?.emptyOutputRetrySafe===true,rejectedToolRetrySafe:event.responseSummary?.rejectedToolRetrySafe===true,...(event.toolDiagnostic?{toolDiagnostic:event.toolDiagnostic}:{}),
+                ...(event.modelDiagnostic?{modelDiagnostic:{requested:publicModelId(event.modelDiagnostic.requested),returned:publicModelId(event.modelDiagnostic.returned)}}:{})}});
           }
           this.options.onProviderRequest?.(binding,active,event);
         },
       });
       if(active.stopping)active.run.stop();
-      const result=completedResult=await active.run.completion;
+      result=completedResult=await active.run.completion;
+      const row=this.connectorId==='neuraldeep' && binding.workspace.factorySlug && !result.ok && ['neuraldeep_empty_response','provider_tool_identity_mismatch'].includes(result.errorCode)
+        ?this.execution.getIntent(active.key):null;
+      const resumable=row && result.processTreeExited===true
+        && result.sessionId && result.sessionId===this.require(active.chat).nativeThreadId
+        && result.budget?.usageKnown===true && row.providerUsageKnown===true
+        && row.lastProviderRequest?.errorCode===result.errorCode
+        && (result.errorCode==='neuraldeep_empty_response'?row.lastProviderRequest.emptyOutputRetrySafe===true:row.lastProviderRequest.rejectedToolRetrySafe===true)
+        && !active.stopping && !active.controller.signal.aborted && !this.pendingRequests(active.chat).length
+        && recovery<2 && deadline-Date.now()>1000;
+      if(!resumable)break;
+      active.lease.assertOwned();factoryBudget.check();
+      recovery++;
+      const recoveries=[...(row.providerRecoveries || []),{attempt:recovery,reason:result.errorCode,at:stamp(),processProof:row.processProof,processTreeExited:true,providerRequests:row.providerRequests}];
+      this.execution.updateIntent(active.key,{state:'dispatching',providerRecoveries:recoveries});
+      const item=this.registry.putItem(active.chat,active.turnId,{id:'provider_recovery_'+active.turnId+'_'+recovery,kind:'notice',tone:'info',status:'completed',startedAt:stamp(),completedAt:stamp(),
+        text:(result.errorCode==='provider_tool_identity_mismatch'?'The model requested an unavailable tool. Pritha blocked that call and is asking the model to use the available tools. ':'The model returned an empty response. ')
+          +'Pritha is continuing from the saved step (automatic continuation '+recovery+' of 2).'});
+      this.emit(active.chat,'item.completed',{item},{turnId:active.turnId,itemId:item.id});
+      appendFileSync(journal,JSON.stringify({type:'pritha.provider_continuation',attempt:recovery,reason:result.errorCode})+'\n');
+      active.approvals?.close();
+      if(active.capabilities.approvals===true)active.approvals=new ProviderApprovalBroker({coordinator:this.execution,chatId:active.chat,turnId:active.turnId,lease:active.lease,signal:active.controller.signal,emit:()=>this.emit(active.chat,'history.changed',{})});
+      active.run=null;active.started=false;
+      }
+      if(recovery)result={...result,usage:this.execution.getIntent(active.key).providerUsage};
       if(factoryBudget && !reservedAccounting)await nativeUsage(result,false);
       try{await this.options.recordUsage?.(binding,active,result);}catch{this.execution.updateIntent(active.key,{usageRecording:'failed'});}
       await delivery.hostAttachments?.close();await this.cleanupAttachmentDelivery(active.key,result.processTreeExited===true);
@@ -338,7 +392,7 @@ export class ProviderTaskRuntime {
     }
     this.execution.updateIntent(key,{attachmentCleanup:status});
   }
-  handleEvent(binding,active,event){
+  handleEvent(binding,active,event,recovery=0){
     if(active.finished)return;
     active.lease.assertOwned();
     if(event.type==='thread.started'){
@@ -349,6 +403,10 @@ export class ProviderTaskRuntime {
     if(['item.started','item.updated','item.completed'].includes(event.type)){
       const normalized=this.options.normalizeEvent?.(active,event,binding);
       if(normalized){
+        // Native CLI item numbers may restart at zero when the same session is
+        // resumed. Keep earlier output instead of overwriting its history item.
+        if(recovery){const id='continuation_'+recovery+'_'+normalized.item.id;
+          normalized.item={...normalized.item,id,...(normalized.item.message?{message:{...normalized.item.message,id}}:{})};}
         const item=this.registry.putItem(active.chat,active.turnId,normalized.item,normalized.originalText);
         this.emit(active.chat,event.type==='item.updated'?'item.started':event.type,{item},{turnId:active.turnId,itemId:item.id});
         if(event.type==='item.completed' && item.kind==='assistant_message')this.emit(active.chat,'message.completed',{message:item.message},{turnId:active.turnId,itemId:item.id});
@@ -361,7 +419,25 @@ export class ProviderTaskRuntime {
     const exited=result.processTreeExited===true;
     const status=!exited?'failed':active.stopping || result.errorCode==='operator_cancel'?'interrupted':result.ok?'completed':'failed';
     const code=exited ? result.errorCode || 'provider_runtime_failed' : 'provider_process_exit_unconfirmed';
-    const error=status==='failed'?{code,message:exited?(code==='provider_native_login_required'?'Claude Code needs you to sign in again. Open Settings → Providers → Claude Code → Local CLI session, complete sign-in, then continue this chat.':code==='neuraldeep_model_identity_mismatch'?'NeuralDeep returned a different model from the one selected for this chat. The response was stopped. Retry when the provider restores this model, or select another available model for a new chat; saved history and defaults are unchanged.':'The provider task stopped with an error. Its history has been saved.'):'Process exit is unconfirmed. This workspace remains reserved; the request will not repeat automatically.'}:null;
+    // A turn that used up its time is not a provider error (2026-11-16).
+    const timeLimit='This turn reached its time limit (Task timeout in Settings) and stopped before its next model request. Everything done so far is saved, including completed factory steps. Send a message in this chat to continue from where it stopped.';
+    const factoryMessages={
+      provider_iteration_deadline:timeLimit,iteration_deadline:timeLimit,job_deadline:timeLimit,
+      factory_attempt_active:'An earlier creation attempt is still running or awaiting reconciliation. Open its chat and stop or finish that attempt before continuing here.',
+      factory_attempt_moved:'This unfinished creation has continued in a newer chat. Open that chat to continue; its history and total usage are preserved.',
+      factory_attempt_recovery_required:'This name already has saved creation work. Continue in the original agent chat, or choose a new name for a separate agent.',
+      factory_budget_identity:'The saved creation belongs to another chat. Pritha preserved it. Continue in that chat or choose a new agent name; this is not a provider outage or an exhausted token budget.',
+      factory_token_budget_exhausted:'The shared creation budget has been used. Saved work is preserved; extend the task budget to continue.',
+      factory_time_budget_exhausted:'The agreed active creation time has been used. Saved work is preserved; extend the task time to continue.',
+      provider_usage_unconfirmed:'The request ended before its token usage could be confirmed. Pritha preserved the chat and its completed steps; automatic requests are paused until the usage record is reconciled. This is not an exhausted token budget.',
+      provider_tool_identity_mismatch:'The model requested a tool that is not available in this session. Pritha blocked that call without executing it. '
+        +(this.execution.getIntent(active.key).providerRecoveries?.length===2?'Two automatic continuations did not resolve the problem. ':'')
+        +'The saved factory and document approvals are preserved. Continue here to retry with the declared tools.',
+      neuraldeep_empty_response:'The model completed a request without a usable answer or tool call. '
+        +(code==='neuraldeep_empty_response' && this.execution.getIntent(active.key).providerRecoveries?.length===2?'Two automatic continuations also returned empty output. ':'')
+        +'Pritha preserved this chat and its completed steps. Continue here to retry, or choose a stronger model for a new agent.',
+    };
+    const error=status==='failed'?{code,message:exited?(factoryMessages[code] || (code==='provider_native_login_required'?'Claude Code needs you to sign in again. Open Settings → Providers → Claude Code → Local CLI session, complete sign-in, then continue this chat.':code==='neuraldeep_model_identity_mismatch'?identityMismatchMessage(this.execution.getIntent(active.key).lastProviderRequest?.modelDiagnostic):'The provider task stopped with an error. Its history has been saved.')):'Process exit is unconfirmed. This workspace remains reserved; the request will not repeat automatically.'}:null;
     const binding=this.require(active.chat);
     const factory=status==='completed' && binding.workspace.factorySlug
       ? factoryDraftReceipt({root:this.root,stateRoot:this.stateRoot,agentParent:this.options.agentParent,slug:binding.workspace.factorySlug,chatId:binding.chatId,connectorId:this.connectorId}) : undefined;
@@ -427,19 +503,20 @@ export class ProviderTaskRuntime {
           return JSON.stringify({...view,sha256})===JSON.stringify(saved[index])?view:null;
         }catch{return null;}
       }));
-      return {id:row.id,revision:row.revision,state:row.state,text:row.input.input[0].text,clientMessageId:row.input.clientMessageId,createdAt:row.createdAt,reason:row.reason || null,
+      return {id:row.id,revision:row.revision,state:row.state,text:row.input.input[0].text,clientMessageId:row.input.clientMessageId,createdAt:row.createdAt,reason:row.reason || (row.predecessorKey===CAPACITY_WAIT?'waiting_for_capacity':null),
         attachments:files.filter(Boolean),attachmentsUnavailable:files.some(file=>!file)};
     }));
   }
-  async enqueue(chat,input){
+  async enqueue(chat,input,{waitForCapacity=false}={}){
     if(Object.hasOwn(input || {},'factoryAction'))throw failure('factory_control_queue_denied','Run an agent action after the current turn completes.',400);
     return this.execution.withMutation('provider-admission:'+chat,async()=>{
       const binding=this.require(chat);this.validateTurn(binding,input);
       const key=queueKey(chat,input.clientMessageId),prior=this.execution.getIntent(key);
       if(!prior){
         const tail=this.queuedRows(chat).at(-1),direct=this.activeIntent(chat);
-        if(!tail && !direct)throw failure('queue_target_ended','The preceding task ended. Send this draft as a new turn.');
-        const predecessorKey=tail?turnKey(chat,tail.input.clientMessageId):turnKey(chat,direct.clientMessageId);
+        if(!tail && !direct && !waitForCapacity)throw failure('queue_target_ended','The preceding task ended. Send this draft as a new turn.');
+        // With nothing to follow in this chat, the message waits only for a free task slot.
+        const predecessorKey=tail?turnKey(chat,tail.input.clientMessageId):direct?turnKey(chat,direct.clientMessageId):CAPACITY_WAIT;
         const attachments=await this.attachmentInput(binding,input,{phase:'queue',retain:true});
         this.execution.reserveIntent(key,hash(input),{kind:'provider-queued-message',connectorId:this.connectorId,chatId:chat,input,predecessorKey,...(attachments.files.length?{attachmentReceipt:attachments.receipt}:{})},{initialState:'queued',limit:{max:128,scopeField:'chatId',scopeMax:16,states:waitingStates}});
       }else if(prior.hash!==hash(input))throw failure('idempotency_conflict');
@@ -469,23 +546,34 @@ export class ProviderTaskRuntime {
   async drainQueue(chat){
     return this.execution.withMutation('provider-queue-drain:'+chat,async()=>{
       const row=this.queuedRows(chat).find(item=>item.state==='queued');if(!row)return;
-      let key=row.predecessorKey,predecessor=this.execution.getIntent(key);
-      for(let depth=0;!predecessor && depth<32;depth++){
+      let key=row.predecessorKey,predecessor=key===CAPACITY_WAIT?null:this.execution.getIntent(key);
+      for(let depth=0;key!==CAPACITY_WAIT && !predecessor && depth<32;depth++){
         const cancelled=this.execution.getIntent('provider-queued:'+key.slice(5));
         if(cancelled?.state!=='cancelled')break;
-        key=cancelled.predecessorKey;predecessor=this.execution.getIntent(key);
+        key=cancelled.predecessorKey;predecessor=key===CAPACITY_WAIT?null:this.execution.getIntent(key);
       }
-      if(predecessor?.state!=='completed' || this.require(chat).archived)return;
+      const waitsForCapacity=key===CAPACITY_WAIT;
+      if((!waitsForCapacity && predecessor?.state!=='completed') || this.require(chat).archived)return;
+      if(waitsForCapacity && this.execution.capacityFull())return;
       const queuedKey=queueKey(chat,row.input.clientMessageId);
       this.execution.updateIntent(queuedKey,{state:'dispatching'},row.revision);
       try{await this.start(chat,row.input,{fromQueue:queuedKey});this.execution.updateIntent(queuedKey,{state:'delivered'});}
-      catch(error){const code=safeCode(error);this.execution.updateIntent(queuedKey,{state:['turn_active','workspace_busy','execution_draining','execution_metadata_busy'].includes(code)?'queued':code==='fallback_confirmation_required'?'unknown':'blocked',reason:code});}
+      catch(error){const code=safeCode(error);this.execution.updateIntent(queuedKey,{state:['turn_active','capacity_full','provider_slots_full','workspace_busy','execution_draining','execution_metadata_busy'].includes(code)?'queued':code==='fallback_confirmation_required'?'unknown':'blocked',reason:code});}
       this.changed(chat);
     });
   }
   changed(chat){this.execution.appendEvent({chatId:chat,connectorId:this.connectorId});}
   pendingRequests(chat){this.require(chat);return pendingProviderRequests(this.execution,chat);}
-  async answerRequest(chat,input){this.require(chat);return answerProviderRequest(this.execution,chat,input);}
+  async answerRequest(chat,input){
+    this.require(chat);const result=await answerProviderRequest(this.execution,chat,input);
+    if(result.resumeRequired){
+      const continuation={clientMessageId:'document_'+input.requestId,input:[{type:'text',text:'Continue this agent factory after the recorded document approval. Read factory status, apply the exact saved decision, and continue within the accepted Contract and Outcome. Do not ask again for an unchanged approved document.'}]};
+      try{await this.start(chat,continuation);}catch(error){
+        if(error.code==='turn_active' || error.code==='queue_waiting')await this.enqueue(chat,continuation);else if(['capacity_full','provider_slots_full'].includes(error.code))await this.enqueue(chat,continuation,{waitForCapacity:true});else throw error;
+      }
+    }
+    return result;
+  }
   emit(chat,event,payload={},refs={}){const record=this.registry.appendEvent(chat,event,payload,refs);this.changed(chat);return record;}
   subscribe(chat,send,close=null){
     this.require(chat);let cursor=this.registry.latestEventId(chat) || this.emit(chat,'connection.ready',{}).data.eventId,closed=false;

@@ -5,7 +5,9 @@ if (process.env.PRITHA_E2E_ISOLATED_STATE !== "1" || process.env.PRITHA_INSTANCE
   || !process.env.PRITHA_STATE_ROOT || !process.env.PRITHA_AGENT_PARENT || process.env.PRITHA_CONTROL_CENTER_DIST_DIR !== ".next-pritha-e2e") {
   throw new Error("Use npm run test:e2e to create a disposable test instance");
 }
-const child = spawn(process.execPath, [path.resolve("node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", process.env.PRITHA_CONTROL_CENTER_PORT], { stdio: "inherit", env: process.env });
+const child = spawn(process.execPath, [path.resolve("node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", process.env.PRITHA_CONTROL_CENTER_PORT], {
+  stdio: "inherit", env: { ...process.env, PRITHA_SCHEDULE_HOST: `${process.env.PRITHA_INSTANCE_ID}:${process.pid}` },
+});
 let stopTimer;
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => {
   child.kill(signal);

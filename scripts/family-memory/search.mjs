@@ -29,8 +29,9 @@ function installIndex(directory, file, definitions, fingerprint) {
   const tmp = fs.mkdtempSync(path.join(directory, '.reindex-'));
   try {
     const staged = path.join(tmp, 'index.sqlite');
-    const rows = definitions.map(d => 'INSERT INTO facts VALUES (' + literal(d.key) + ',' + literal(d.definition) + ');');
-    sql(staged, ['BEGIN;', 'CREATE VIRTUAL TABLE facts USING fts5(key, definition);',
+    const rows = definitions.map(d => 'INSERT INTO facts VALUES (' +
+      [d.key, d.definition, d.reason ?? ''].map(literal).join(',') + ');');
+    sql(staged, ['BEGIN;', 'CREATE VIRTUAL TABLE facts USING fts5(key, definition, reason);',
       'CREATE TABLE meta (fingerprint TEXT NOT NULL);', ...rows, 'INSERT INTO meta VALUES (' + literal(fingerprint) + ');', 'COMMIT;'].join('\n'));
     fs.chmodSync(staged, 0o600);
     fs.renameSync(staged, file);
@@ -38,9 +39,9 @@ function installIndex(directory, file, definitions, fingerprint) {
   finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
-export function searchDefinitions(store, directory, definitions, query = null) {
+export function searchDefinitions(store, directory, definitions, query = null, match = 'all') {
   const file = privateStateFile(store.stateRoot, path.join(directory, 'index.sqlite'));
-  const fingerprint = digest(JSON.stringify(definitions.map(d => [d.key, d.revision, d.definition])));
+  const fingerprint = digest(JSON.stringify([2, definitions.map(d => [d.key, d.revision, d.definition, d.reason])]));
   let matches = false;
   if (query !== null && fs.existsSync(file)) {
     try { matches = sql(file, 'SELECT fingerprint FROM meta;', true) === fingerprint; } catch { /* Rebuild from authored events. */ }
@@ -49,7 +50,7 @@ export function searchDefinitions(store, directory, definitions, query = null) {
   if (query === null) return { indexed: definitions.length };
   const words = query.normalize('NFKC').match(/[\p{L}\p{N}]+/gu)?.slice(0, 20) || [];
   if (!words.length) return [];
-  const expression = words.map(word => '"' + word + '"*').join(' AND ');
+  const expression = words.map(word => '"' + word + '"*').join(match === 'any' ? ' OR ' : ' AND ');
   const statement = 'SELECT key FROM facts WHERE facts MATCH ' + literal(expression) + ' ORDER BY rank, key LIMIT 20;';
   let keys;
   try { keys = sql(file, statement, true); } catch {

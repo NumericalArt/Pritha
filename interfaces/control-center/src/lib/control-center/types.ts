@@ -142,6 +142,7 @@ export type ControlCenterAgentOperationalReadinessStatus =
   | "tailscale_pending"
   | "unmanaged_local"
   | "service_install_required"
+  | "stopped"
   | "blocked"
   | "missing";
 
@@ -196,6 +197,7 @@ export type ControlCenterAgent = {
     relativePath?: string;
   };
   operations: {
+    interactionUrl?: string;
     status: CapabilityStatus;
     applicability?: OperationsApplicability;
     serviceMode?: string;
@@ -207,7 +209,11 @@ export type ControlCenterAgent = {
     issue?: string;
   };
   readiness: ControlCenterAgentOperationalReadiness;
+  childModel?: { provider: string; id: string; maxOutputTokens: number; lastRequest: { state: string; at: string } | null };
+  projectStage?: "contract_draft" | "scaffold" | "project" | "missing";
+  neighboringProject?: boolean;
   health: {
+    issue?: "port_conflict" | "identity_mismatch";
     status: "ok" | "failed" | "unknown" | "not_checked";
     checkedUrl?: string;
     detail?: string;
@@ -216,8 +222,10 @@ export type ControlCenterAgent = {
     status: "available" | "unavailable";
     local?: string;
     tailscale?: string;
+    external?: string;
     reason?: string;
   };
+  browser?: { embedOrigins: string[]; embedPaths?: string[]; apiOnly?: boolean };
   ui: {
     state: "alive" | "missing" | "needs-check" | "unknown";
     activity: "active" | "inactive" | "unknown";
@@ -820,7 +828,7 @@ export type ControlCenterStatus = {
   };
   proactivity: {
     status: CapabilityStatus;
-    mode: "disabled" | "manual" | "planned";
+    mode: "disabled" | "manual" | "planned" | "scheduled";
     cronAdapter: CapabilityStatus;
     manualChecks: CapabilityStatus;
   };
@@ -841,8 +849,32 @@ export type ControlCenterStatus = {
   warnings: string[];
 };
 
+export type ControlCenterAgentSummary = {
+  id: string;
+  name: string;
+  identityStatus: NonNullable<ControlCenterAgent["identity"]>["status"];
+  draft: boolean;
+  onDemand: boolean;
+  neighboringProject: boolean;
+  state: ControlCenterAgent["ui"]["state"];
+  activity: ControlCenterAgent["ui"]["activity"];
+  healthStatus: ControlCenterAgent["health"]["status"];
+  issue?: string;
+  childModel?: Pick<NonNullable<ControlCenterAgent["childModel"]>, "provider" | "id">;
+};
+
+export type ControlCenterIndicators = Pick<ControlCenterStatus, "pritha" | "voice" | "proactivity">;
+export type ControlCenterOverview = ControlCenterIndicators & Pick<ControlCenterStatus,
+  "ok" | "generatedAt" | "app" | "access" | "counts" | "selfTest"
+> & {
+  childAgents: ControlCenterAgentSummary[];
+  latestReports: { title: string }[];
+  operatorActivity: Pick<ControlCenterOperatorActivityEntry, "id" | "agentId" | "agentName" | "action" | "result" | "checks" | "timestamp">[];
+};
+
 export type ControlCenterDiagnostics = {
   status: ControlCenterStatus;
+  console: import("./dev-console").DeveloperConsole;
   modules: Array<{
     id: string;
     label: string;

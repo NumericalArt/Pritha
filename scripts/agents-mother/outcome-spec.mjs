@@ -1,3 +1,5 @@
+import {verifyCreationAuthority} from './factory-creation-authority.mjs';
+import {supportsLocalApiContinuation} from './factory-continuation.mjs';
 import { sha256Text as sha256 } from "../lib/hash.mjs";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
@@ -404,13 +406,13 @@ export function validateOutcomeSpecText(text, options = {}) {
   }
 
   const coverage = buildOutcomeCoverage(parsed, contract);
-  if (coverage.some((entry) => !entry.covered)) {
+  if (coverage.some((entry) => !entry.covered) && contract?.outcomeApprovalPolicy!=="request-delegated-local-v1") {
     issues.push(issue("OS013", `uncovered required outcomes: ${coverage.filter((entry) => !entry.covered).map((entry) => entry.id).join(", ")}`, "Trials.Covers"));
   }
 
   if (status === "approved") {
     if (contract && contract.fm.status !== "accepted") issues.push(issue("OS019", "approved Outcome Spec requires an accepted agent contract", "frontmatter.contract_path"));
-    if (fm.approved_by !== "user" || missing(fm.approved_at)) issues.push(issue("OS016", "approved spec requires approved_by user and approved_at", "frontmatter.approved_by"));
+    if (!(["user","pritha"].includes(fm.approved_by)) || missing(fm.approved_at)) issues.push(issue("OS016", "approved spec requires an attributed approval actor and approved_at", "frontmatter.approved_by"));
     if (fm.outcome_semantic_lock !== outcomeSemanticLock(parsed) || fm.outcome_document_lock !== outcomeDocumentLock(text)) {
       issues.push(issue("OS015", "approved spec locks are missing or stale", "frontmatter.outcome_*_lock"));
     }
@@ -592,10 +594,41 @@ export function createOutcomeSpec(contractPath, options = {}) {
   const contractDir = path.join(resolvePrithaAgentMemoryRoot({ root, stateRoot: options.stateRoot }), "contracts");
   mkdirSync(contractDir, { recursive: true });
   const date = options.date || today();
+  // A revision of a built agent keeps its accepted Contract and gets a new
+  // Outcome. The draft names the approved Outcome it is meant to replace; that
+  // one stays approved and current until the revision is verified and applied.
+  const lineage = options.supersedes ? {
+    supersedes: `\n  - ${JSON.stringify(path.relative(root, path.resolve(root, options.supersedes)).replaceAll(path.sep, "/"))}`,
+    ...(Number.isSafeInteger(options.factoryOutcomeRevision) && options.factoryOutcomeRevision > 0 ? { factory_outcome_revision: String(options.factoryOutcomeRevision) } : {}),
+  } : null;
   return writeUniqueArtifact(
     path.join(contractDir, `${date}-${slug(data.agentName, { fallback: "agent" })}-agent-outcome-spec.md`),
-    ({ artifactId }) => renderOutcomeSpecFromContract(data, { ...options, date, artifactId }),
+    ({ artifactId }) => {
+      const text = renderOutcomeSpecFromContract(data, { ...options, date, artifactId });
+      return lineage ? replaceFrontmatterFields(text, lineage) : text;
+    },
   );
+}
+
+/** Take an Outcome out of use: after its successor was verified and applied
+ * (`supersededBy`), or because the revision it described ended without a
+ * verified result (no successor). The file keeps its content and history. */
+export function retireOutcomeSpec(specPath, options = {}) {
+  const root = options.root ? path.resolve(options.root) : resolvePrithaRoot();
+  const fullPath = path.resolve(root, specPath);
+  const original = readFileSync(fullPath, "utf8");
+  const parsed = parseOutcomeSpecText(original);
+  if (parsed.frontmatter.type !== "agent-outcome-spec") throw new Error("Only an agent-outcome-spec can be retired");
+  if (parsed.frontmatter.status === "superseded") return { path: fullPath, changed: false };
+  const successor = options.supersededBy ? path.relative(root, path.resolve(root, options.supersededBy)).replaceAll(path.sep, "/") : null;
+  atomicCompareAndSwapFile(fullPath, original, replaceFrontmatterFields(original, {
+    status: "superseded",
+    updated: options.date || today(),
+    review_status: "superseded",
+    outcome_spec_status: "superseded",
+    superseded_by: successor ? `\n  - ${JSON.stringify(successor)}` : "[]",
+  }));
+  return { path: fullPath, changed: true };
 }
 
 export function reviseOutcomeSpec(specPath, options = {}) {
@@ -648,7 +681,7 @@ export function outcomeSpecsForContract(contractPath, options = {}) {
   const data = contractData(contractPath, { root });
   const contractDir = path.join(resolvePrithaAgentMemoryRoot({ root, stateRoot: options.stateRoot }), "contracts");
   if (!existsSync(contractDir)) return [];
-  return readdirSync(contractDir)
+  const rows = readdirSync(contractDir)
     .filter((entry) => entry.endsWith(".md"))
     .map((entry) => path.join(contractDir, entry))
     .map((filePath) => {
@@ -663,6 +696,7 @@ export function outcomeSpecsForContract(contractPath, options = {}) {
         return {
           path: filePath,
           relPath: path.relative(root, filePath),
+          supersedes: (Array.isArray(parsed.frontmatter.supersedes) ? parsed.frontmatter.supersedes : []).filter((entry) => typeof entry === "string" && entry).map((entry) => path.resolve(root, entry)),
           status: String(parsed.frontmatter.status || "unknown"),
           id: parsed.frontmatter.id,
           semanticLock: parsed.frontmatter.outcome_semantic_lock,
@@ -675,12 +709,21 @@ export function outcomeSpecsForContract(contractPath, options = {}) {
         return null;
       }
     })
-    .filter(Boolean)
-    .sort((left, right) => {
-      const approvalRank = Number(right.status === "approved") - Number(left.status === "approved");
-      if (approvalRank) return approvalRank;
-      return path.basename(right.path).localeCompare(path.basename(left.path));
-    });
+    .filter(Boolean);
+  // A successor precedes the document it replaces whatever the file names are:
+  // two Outcomes of one Contract can be approved at once while a revision of a
+  // built agent is being verified. Depth is the length of the replaced chain.
+  const byPath = new Map(rows.map((row) => [row.path, row]));
+  const depth = (row, seen = new Set()) => {
+    if (seen.has(row.path)) return 0;
+    seen.add(row.path);
+    return 1 + Math.max(0, ...row.supersedes.map((entry) => byPath.get(entry)).filter(Boolean).map((parent) => depth(parent, seen)));
+  };
+  return rows.sort((left, right) => {
+    const approvalRank = Number(right.status === "approved") - Number(left.status === "approved");
+    if (approvalRank) return approvalRank;
+    return depth(right) - depth(left) || path.basename(right.path).localeCompare(path.basename(left.path));
+  });
 }
 
 export function latestOutcomeSpecForContract(contractPath, options = {}) {
@@ -747,7 +790,8 @@ export function verifyOutcomeApproval(specPath, options = {}) {
     && candidate.contract_fingerprint === fm.contract_fingerprint
     && candidate.semantic_lock === fm.outcome_semantic_lock
     && candidate.document_lock === fm.outcome_document_lock
-    && candidate.approved_by === "user"
+    && candidate.approved_by === fm.approved_by
+    && (candidate.approved_by === "user" || candidate.approved_by === "pritha" && verifyCreationAuthority(candidate.creation_authority,validation.contract,fullPath,{...options,root}))
   )) || null;
   if (!event) reasons.push("approval_evidence_missing_or_stale");
   return { ok: reasons.length === 0, reasons: [...new Set(reasons)], event, validation };
@@ -756,7 +800,7 @@ export function verifyOutcomeApproval(specPath, options = {}) {
 export function approveOutcomeSpec(specPath, options = {}) {
   const root = options.root ? path.resolve(options.root) : resolvePrithaRoot();
   const approvedBy = String(options.approvedBy || "").trim();
-  if (approvedBy !== "user") throw new Error("Outcome approval requires explicit --approved-by user");
+  if (!["user","pritha"].includes(approvedBy)) throw new Error("Outcome approval requires a user decision or a host-bound creation request");
   const fullPath = path.resolve(root, specPath);
   const original = readFileSync(fullPath, "utf8");
   const current = parseOutcomeSpecText(original);
@@ -765,6 +809,7 @@ export function approveOutcomeSpec(specPath, options = {}) {
     if (existing.ok) return { path: fullPath, text: original, event: existing.event, evidencePath: approvalEvidencePath({ ...options, root }), unchanged: true };
   }
   const validation = validateOutcomeSpecText(original, { root });
+  if(approvedBy==="pritha" && (!supportsLocalApiContinuation(validation.contract) || !verifyCreationAuthority(options.creationAuthority,validation.contract,fullPath,{...options,root})))throw new Error("Outcome delegation requires the exact host-bound local creation request");
   const blocking = validation.issues.filter((entry) => !["OS015", "OS016"].includes(entry.code));
   if (blocking.length) throw new Error(`Outcome Spec is not ready for approval:\n- ${blocking.map((entry) => `${entry.code} ${entry.message}`).join("\n- ")}`);
   if (!validation.contract || validation.contract.fm.status !== "accepted") {
@@ -783,7 +828,7 @@ export function approveOutcomeSpec(specPath, options = {}) {
     updated: approvedAt.slice(0, 10),
     outcome_semantic_lock: semanticLock,
     outcome_document_lock: "pending",
-    approved_by: "user",
+    approved_by: approvedBy,
     approved_at: approvedAt,
     review_status: "accepted",
   });
@@ -802,9 +847,10 @@ export function approveOutcomeSpec(specPath, options = {}) {
     contract_fingerprint: fm.contract_fingerprint,
     semantic_lock: semanticLock,
     document_lock: documentLock,
-    approved_by: "user",
+    approved_by: approvedBy,
     approved_at: approvedAt,
   };
+  if(approvedBy==="pritha")event.creation_authority=options.creationAuthority;
   const evidencePath = appendApprovalEvent(event, { ...options, root });
   return { path: fullPath, text: next, event, evidencePath, unchanged: false };
 }
@@ -871,6 +917,7 @@ export function approvedTrialPlan(specPath, options = {}) {
       max_tokens: validation.contract?.buildTokenBudget || 1_000_000,
       token_budget_source: validation.contract?.buildTokenBudgetSource || "legacy-default",
       repeated_failure_threshold: validation.contract?.repeatedFailureThreshold || 3,
+      ...(approval.event?.approved_by==="pritha"?{repair_policy:"model-led"}:{}),
       autonomous_effects_denied: validation.contract?.autonomousEffectsDenied || "push, merge, deployment, service enablement, secret provisioning, Outcome Spec mutation, verifier mutation",
       acceptance_policy: validation.contract?.acceptancePolicy || "verified is distinct from accepted",
     },
