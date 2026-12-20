@@ -59,6 +59,47 @@ test('a child pinned to a documented Claude alias reaches the provider under its
   }
   assert.equal(requested.length,4);
 });
+for (const [alias, snapshot] of [
+  ['gpt-4.1', 'gpt-4.1-2025-04-14'],
+  ['gpt-4.1-nano', 'gpt-4.1-nano-2025-04-14'],
+]) {
+  test(`OpenAI child contract ${alias} uses the exact dated ID ${snapshot}`, async t => {
+    const f = fixture(t, 'openai', alias);
+    const child = readChildProvider(f.projectPath, {environment: f.environment});
+    const requestedIds = [];
+    const completion = model => Response.json({
+      model, choices: [{message: {role: 'assistant', content: 'model answer'}, finish_reason: 'stop'}],
+    });
+    let response = completion(snapshot);
+    const upstream = async (_url, options) => {
+      requestedIds.push(JSON.parse(options.body).model);
+      return response;
+    };
+    const viaBroker = async (_url, options) => {
+      try {
+        return Response.json(await serveChildModel({
+          ...f, request: JSON.parse(options.body), validateGrant: () => true,
+          readCredential: () => 'test-key', fetchImpl: upstream,
+        }));
+      } catch (error) {
+        return Response.json({error: error.code}, {status: 503});
+      }
+    };
+    const ask = () => requestChildModel(child.configuration, {messages: [{role: 'user', content: 'input'}]},
+      {...child, fetchImpl: viaBroker});
+
+    const result = await ask();
+    assert.deepEqual(requestedIds, [snapshot]);
+    assert.equal(result.model, alias);
+    assert.equal(result.content[0].text, 'model answer');
+
+    response = completion('gpt-4.1-mini-2025-04-14');
+    await assert.rejects(ask(), {code: 'runtime_identity_mismatch'});
+    response = new Response(null, {status: 404});
+    await assert.rejects(ask(), {code: 'provider_unavailable'});
+    assert.deepEqual(requestedIds, [snapshot, snapshot, snapshot]);
+  });
+}
 test('broker rejects changed authority, revoked tokens and repeated requests before another inference',async t=>{
   const f=fixture(t);let calls=0;
   const opts={...f,request:{requestId:'request-00000000001',input:{messages:[{role:'user',content:'one'}]}},validateGrant:()=>false,readCredential:()=> 'key',fetchImpl:async()=>{calls++;throw Error('upstream failed');}};

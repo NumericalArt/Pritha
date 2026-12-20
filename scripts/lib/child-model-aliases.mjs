@@ -9,6 +9,12 @@
 // Checked 2026-11-14 against the reference cached 2026-11-03. Models released
 // from Claude 4.6 onward have no separate dated ID and are reported verbatim.
 const ALIASES=Object.freeze({
+  // OpenAI lists these aliases and snapshots together in its API retirement schedule.
+  // https://developers.openai.com/api/docs/deprecations
+  openai:Object.freeze({
+    'gpt-4.1':'gpt-4.1-2025-04-14',
+    'gpt-4.1-nano':'gpt-4.1-nano-2025-04-14',
+  }),
   claude:Object.freeze({
     'claude-haiku-4-5':'claude-haiku-4-5-20251001',
     'claude-opus-4-5':'claude-opus-4-5-20251101',
