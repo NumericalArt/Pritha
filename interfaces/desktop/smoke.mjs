@@ -18,6 +18,7 @@ import { issueFamilyConnection, reviewFamilyGrant, revokeFamilyConnection } from
 
 const require = createRequire(new URL("../control-center/package.json", import.meta.url));
 const { _electron: electron } = require("playwright");
+const { expect } = require("@playwright/test");
 const desktop = path.dirname(fileURLToPath(import.meta.url));
 const binaries = { darwin: "mac-" + process.arch + "/Pritha.app/Contents/MacOS/Pritha",
   win32: "win-unpacked/Pritha.exe", linux: "linux-unpacked/pritha" };
@@ -198,11 +199,12 @@ try {
       await page.context().setOffline(false);
       await page.getByLabel("Setup question").fill("My pasted key is sk-test-fixture-only");
       await continueInTaskChat.click();
-      const composer = page.getByLabel("Message Pritha", { exact: true });
-      await page.waitForFunction(() => document.querySelector('[aria-label="Message Pritha"]')?.value.includes("нет ключа"));
+      const activeComposer = page.getByRole("group", { name: "Message composer", exact: true });
+      const composer = activeComposer.getByRole("textbox", { name: "Message Pritha", exact: true });
+      await expect(composer).toHaveValue(/нет ключа/, { timeout: 30_000 });
       assert.match(await composer.inputValue(), /Free models only/);
       assert.match(await composer.inputValue(), /Reply in English by default\./);
-      assert.equal(await page.getByLabel("Dictation language").locator('option[value="ru-RU"]').textContent(), "Russian");
+      assert.equal(await activeComposer.getByLabel("Dictation language").locator('option[value="ru-RU"]').textContent(), "Russian");
       assert.match(await composer.inputValue(), /My pasted key is \[API key removed\]/);
       await composer.fill("Preserve my existing edited draft.");
       await page.getByRole("navigation", { name: "Primary", exact: true }).getByText("Connect & chat", { exact: true }).click();
@@ -263,7 +265,7 @@ try {
       await page.getByRole("log").getByText("First reply.").waitFor();
       await directMessage.fill("Now check the file.");
       await continueInTaskChat.click();
-      await page.waitForFunction(() => document.querySelector('[aria-label="Message Pritha"]')?.value.includes("Now check the file."));
+      await expect(composer).toHaveValue(/Now check the file\./, { timeout: 30_000 });
       const transferred = await composer.inputValue();
       assert.match(transferred, /User\n> Hello/);
       assert.match(transferred, /Assistant\n> First reply\./);
@@ -271,7 +273,7 @@ try {
       assert.doesNotMatch(transferred, /synthetic-value/);
       assert.ok(!page.url().includes("Hello"));
       await page.reload();
-      await page.waitForFunction(text => document.querySelector('[aria-label="Message Pritha"]')?.value === text, transferred);
+      await expect(composer).toHaveValue(transferred, { timeout: 30_000 });
       const drafts = await page.evaluate(() => JSON.parse(sessionStorage.getItem("pritha.task-chat.drafts.v1")).drafts);
       assert.ok(Object.values(drafts).includes("Preserve my existing edited draft."));
       assert.ok(!JSON.stringify(drafts).includes("synthetic-value"));
