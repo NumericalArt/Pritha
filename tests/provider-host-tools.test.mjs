@@ -26,6 +26,34 @@ test('host files require exact approval and version; receipt replays without rew
   await assert.rejects(f.tools.call('write_file',{...input,content:'different'}),{code:'idempotency_conflict'});
   await assert.rejects(f.tools.call('write_file',{...input,operation_id:'write_fixture_002'}),{code:'provider_tool_file_changed'});
 });
+test('host writes and edits preserve existing permission bits with umask 077', {skip: process.platform === 'win32'}, async t => {
+  const {tools, cwd} = fixture(t);
+  const file = path.join(cwd, 'tool.sh');
+  const previousMask = process.umask(0o077);
+  t.after(() => process.umask(previousMask));
+
+  const create = await tools.call('write_file', {
+    operation_id: 'create_mode_fixture', path: 'tool.sh', expected_sha256: null, content: 'original',
+  });
+  assert.equal(result(create).status, 'completed');
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+
+  chmodSync(file, 0o755);
+  const rewrite = await tools.call('write_file', {
+    operation_id: 'rewrite_mode_fixture', path: 'tool.sh', expected_sha256: hash('original'), content: 'updated',
+  });
+  assert.equal(result(rewrite).status, 'completed');
+  assert.equal(statSync(file).mode & 0o777, 0o755);
+
+  chmodSync(file, 0o750);
+  const edit = await tools.call('edit_file', {
+    operation_id: 'edit_mode_fixture', path: 'tool.sh', expected_sha256: hash('updated'),
+    old_text: 'updated', new_text: 'edited',
+  });
+  assert.equal(result(edit).status, 'completed');
+  assert.equal(readFileSync(file, 'utf8'), 'edited');
+  assert.equal(statSync(file).mode & 0o777, 0o750);
+});
 test('declined writes, read-only policy, secret paths, traversal and links have no side effect',async t=>{
   const f=fixture(t,{approve:async()=>({decision:'decline'})}),input={operation_id:'write_fixture_001',path:'new.txt',expected_sha256:null,content:'new'};
   assert.equal(result(await f.tools.call('write_file',input)).status,'declined');assert.throws(()=>readFileSync(path.join(f.cwd,'new.txt')),{code:'ENOENT'});
