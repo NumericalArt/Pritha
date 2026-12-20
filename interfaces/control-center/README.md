@@ -17,9 +17,9 @@ Use the native installer to open this interface on a clean computer. [Desktop do
 - `/settings` - compact settings.
 - `/dev` - diagnostics.
 - Desktop `/knowledge` searches and opens passages in the local library offline.
-- Desktop `/task-chat/direct` opens the text-only OpenRouter chat with a personal key.
+- `/task-chat/direct?connect=help` opens **Connect & chat**, where you can use the offline setup guide or connect a provider to **Pritha Assistant**.
 
-Desktop `/` resolves to `/agents`; mobile `/` resolves to `/voice`.
+Opening `/` takes you to **Connect & chat** on desktop and mobile. Choose **Help** in the sidebar or phone navigation to ask about the current screen. You can return to your work with the draft intact. [Assistant setup](../../docs/desktop.md)
 
 ## Agent Browser
 
