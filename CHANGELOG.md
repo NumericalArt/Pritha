@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format follows Keep a Changelog, and this project uses semantic versioning for public releases.
 
+## 0.5.0 — Offline startup and Help on every screen
+
+- Open Pritha directly in the English offline setup guide on every launch, including after an upgrade.
+- Choose OpenRouter, OpenAI, Anthropic or NeuralDeep, then activate a persistent Pritha assistant with your key or a connection from Settings. OpenRouter selects a free model by default.
+- Open **Help** from desktop or mobile navigation to ask about the current page and return to your work. The assistant remembers the conversation across screens and launches.
+- Use **Continue in Task Chat** to carry the conversation and your next request into an editable draft for files and tools. One-time desktop connections remain available under **Other chat connections**.
+
 ## 0.4.1 — Desktop child model connections
 
 - Installed agents can send authenticated model requests through Desktop. The broker recognizes the dated OpenAI model IDs for contracts pinned to `gpt-4.1` or `gpt-4.1-nano` and rejects a different model in the response.

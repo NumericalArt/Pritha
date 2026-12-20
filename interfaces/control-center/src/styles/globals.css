@@ -340,6 +340,15 @@ a {
   box-shadow: var(--nav-active-shadow);
 }
 
+button.nav-item, button.mobile-nav-item {
+  font-family: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+button.nav-item { font-size: inherit; }
+button.mobile-nav-item { border: 0; padding: 0; }
+
 .nav-icon {
   width: 28px;
   height: 28px;
@@ -726,7 +735,7 @@ a {
   height: 72px;
   border-radius: 20px;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   background: var(--surface-panel-flat);
   border: 1px solid var(--border-soft);
   backdrop-filter: blur(18px);

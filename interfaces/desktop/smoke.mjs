@@ -13,6 +13,7 @@ import {issueChildModelConnection,revokeChildModelConnection} from "../../script
 import {childProviderConfiguration} from "../../scripts/lib/child-provider-configuration.mjs";
 import {readAgentCatalog} from "../../scripts/agents-mother/identity.mjs";
 import { checkPeerGateway } from "../../tests/helpers/agent-communication-http-check.mjs";
+import { prithaAssistantRequest } from "../../scripts/lib/pritha-assistant.mjs";
 import { issueFamilyConnection, reviewFamilyGrant, revokeFamilyConnection } from "../../scripts/family-memory/access.mjs";
 
 const require = createRequire(new URL("../control-center/package.json", import.meta.url));
@@ -98,11 +99,19 @@ try {
       timeout: 90_000, env: appEnv });
     assert.equal(await realpath(await application.evaluate(({ app }) => app.getPath("userData"))), profile);
     const page = await application.firstWindow();
-    await page.waitForURL(visit === 1 ? /\/task-chat\/direct(?:\?|$)/ : /\/knowledge(?:\?|$)/, { timeout: 240_000, waitUntil: "domcontentloaded" });
+    await page.waitForURL(/\/task-chat\/direct\?connect=help$/, { timeout: 240_000, waitUntil: "domcontentloaded" });
+    await page.getByRole("heading", { name: "Offline setup guide" }).waitFor();
     if (visit === 1) origin = new URL(page.url()).origin;
     else assert.equal(new URL(page.url()).origin, origin);
     assert.equal((await fetch(origin + "/api/status")).status, 403, "ordinary browsers cannot access the private desktop instance");
     const api = route => page.evaluate(async route => { const r = await fetch(route); return { status: r.status, body: await r.json() }; }, route);
+    const savedAssistant = await api("/api/pritha-assistant");
+    assert.equal(savedAssistant.status, 200);
+    if (visit === 1) assert.equal(savedAssistant.body.connection, null);
+    else {
+      assert.equal(savedAssistant.body.connection.model, "fixture/help:free");
+      await page.getByRole("form", { name: "Pritha assistant conversation" }).getByText("OpenRouter · fixture/help:free").waitFor();
+    }
     const health = await api("/api/health");
     assert.equal(health.body.instance.id, "desktop");
     assert.equal(health.body.execution.runtimeReady, true);
@@ -161,7 +170,7 @@ try {
       console.log("Verified eight Control Center pages and " + checked + " packaged JavaScript chunks.");
       assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
       const connection = page.getByRole("combobox", { name: "Connection", exact: true });
-      assert.equal(await connection.inputValue(), "help");
+      assert.equal(await page.getByRole("combobox", { name: "Assistant provider", exact: true }).inputValue(), "openrouter");
       assert.match(await application.evaluate(({ app }) => app.getLocale()), /^en\b/i);
       await page.context().addInitScript(() => Object.defineProperty(navigator, "language", { get: () => "ru-RU" }));
       await page.evaluate(() => sessionStorage.setItem("pritha.desktop.setup-guide.v1", JSON.stringify([
@@ -191,15 +200,18 @@ try {
       await continueInTaskChat.click();
       const composer = page.getByLabel("Message Pritha", { exact: true });
       await page.waitForFunction(() => document.querySelector('[aria-label="Message Pritha"]')?.value.includes("нет ключа"));
-      assert.match(await composer.inputValue(), /Only free models/);
+      assert.match(await composer.inputValue(), /Free models only/);
       assert.match(await composer.inputValue(), /Reply in English by default\./);
       assert.equal(await page.getByLabel("Dictation language").locator('option[value="ru-RU"]').textContent(), "Russian");
       assert.match(await composer.inputValue(), /My pasted key is \[API key removed\]/);
       await composer.fill("Preserve my existing edited draft.");
       await page.getByRole("navigation", { name: "Primary", exact: true }).getByText("Connect & chat", { exact: true }).click();
-      await page.getByRole("button", { name: "Open OpenRouter connection" }).click();
+      await page.getByRole("button", { name: "Set up OpenRouter assistant" }).click();
+      await page.getByLabel("Assistant API key").waitFor();
+      await page.getByText("Other chat connections", { exact: true }).click();
+      await connection.selectOption("openrouter");
       const filter = page.getByLabel("Only free models");
-      assert.ok(await filter.isChecked());
+      await filter.check();
       await page.reload();
       await page.getByRole("checkbox", { name: "Only free models", checked: true }).waitFor();
       const catalog = [{ id: "example/paid", label: "Paid fixture" }];
@@ -265,6 +277,7 @@ try {
       assert.ok(!JSON.stringify(drafts).includes("synthetic-value"));
       assert.deepEqual(taskStarts, [], "handoff and reload must never submit a turn");
       await page.getByRole("navigation", { name: "Primary", exact: true }).getByText("Connect & chat", { exact: true }).click();
+      await page.getByText("Other chat connections", { exact: true }).click();
       await connection.selectOption("openrouter");
       assert.equal(await page.getByLabel("OpenRouter API key").inputValue(), "");
       assert.equal(await page.getByRole("log").innerText(), "");
@@ -307,6 +320,32 @@ try {
       await page.evaluate(() => localStorage.setItem("pritha-control-center-theme-v2", "classic"));
       await writeFile(path.join(profile, "Workspace", "my-note.md"), "A private first-run note.");
       await page.evaluate(() => localStorage.setItem("desktop-smoke", "saved"));
+      // Upgrade a v0.4 profile, including its obsolete restore preferences.
+      await writeFile(path.join(profile, "State", "desktop-last-page"), "/knowledge");
+      await page.evaluate(() => localStorage.setItem("pritha-desktop-connection-v1", "codex"));
+      await page.getByRole("link", { name: "Connect & chat", exact: true }).click();
+      const fixtureKey = "fixture-assistant-key";
+      // Substitute only the provider catalog. The production handler writes the
+      // disposable profile, which the installed app must read after restart.
+      await page.route("**/api/pritha-assistant", async route => {
+        const request = route.request();
+        if (request.method() !== "POST" || request.postDataJSON().action !== "activate") return route.continue();
+        const response = await prithaAssistantRequest(new Request(request.url(), { method: "POST",
+          headers: { host: new URL(origin).host, origin, "content-type": "application/json" }, body: request.postData() }), {
+          stateRoot: path.join(profile, "State"), settingsKey: () => "", guide: () => "",
+          listModels: async (provider, key) => {
+            assert.equal(provider, "openrouter");
+            assert.equal(key, fixtureKey);
+            return [{ id: "fixture/help:free" }];
+          },
+        });
+        await route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
+      });
+      await page.getByLabel("Assistant API key").fill(fixtureKey);
+      await page.getByRole("button", { name: "Activate assistant" }).click();
+      await page.getByText("OpenRouter · fixture/help:free").waitFor();
+      await page.unroute("**/api/pritha-assistant");
+      assert.equal((await api("/api/pritha-assistant")).body.connection.model, "fixture/help:free");
     } else {
       assert.equal(await page.locator("html").getAttribute("data-theme"), "classic");
       assert.equal(await readFile(path.join(profile, "Workspace", "my-note.md"), "utf8"), "A private first-run note.");
@@ -319,7 +358,17 @@ try {
     await first.waitFor();
     await first.click();
     await page.getByRole("link", { name: "Back to results" }).waitFor();
+    await page.getByRole("button", { name: "Help", exact: true }).click();
+    const help = page.getByRole("dialog", { name: "Help for Knowledge" });
+    await help.getByText("OpenRouter · fixture/help:free").waitFor();
+    await help.getByRole("button", { name: "Close Help" }).click();
+    await page.getByRole("link", { name: "Back to results" }).waitFor();
     if (visit === 2) {
+      await page.getByRole("link", { name: "Connect & chat", exact: true }).click();
+      await page.getByText("Manage connection", { exact: true }).click();
+      await page.getByRole("button", { name: "Disconnect assistant" }).click();
+      await page.getByLabel("Assistant API key").waitFor();
+      assert.equal((await api("/api/pritha-assistant")).body.connection, null);
       await checkChildDictionary(origin);
       await checkChildModel(origin);
       await checkPeerGateway(origin, {
@@ -337,7 +386,7 @@ try {
     }
     assert.ok(stopped, "closing the desktop app must stop its owned listener");
   }
-  console.log("Packaged first run, offline knowledge, relaunch, private data and shutdown passed.");
+  console.log("Packaged offline guide, assistant activation, Help, relaunch, private data and shutdown passed.");
 } catch (error) {
   // The smoke profile is newly allocated and contains only synthetic data.
   try { console.error((await readFile(path.join(profile, "State", "logs", "desktop-startup.log"), "utf8")).slice(-4000)); } catch {}

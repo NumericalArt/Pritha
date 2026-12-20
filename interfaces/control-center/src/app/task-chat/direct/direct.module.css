@@ -1,6 +1,7 @@
 .chat { max-width: 46rem; margin: 0 auto; padding: clamp(1.25rem, 4vw, 3rem); overflow-wrap: anywhere; }
 .chat h1 { margin: 0 0 .45rem; }
 .chat p { line-height: 1.5; }
+.chat p a, .actions a, .offline { text-decoration: underline; text-underline-offset: .15em; }
 .field, .form label { display: grid; gap: .45rem; font-weight: 600; }
 .field { margin: 1.5rem 0 1rem; }
 .form { display: grid; gap: .85rem; padding: 1.2rem; background: var(--panel-0); border: 1px solid var(--border, #485260); border-radius: .75rem; }
@@ -11,6 +12,17 @@
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .85rem; }
 .offline { display: inline-block; margin-top: 1.25rem; }
 .form .toggle { display: flex; align-items: center; gap: .5rem; }
-.toggle input { width: auto; }
+.form .toggle input { width: auto; }
 .handoff { display: grid; justify-items: start; gap: .45rem; border-top: 1px solid var(--border); padding-top: .85rem; }
 .handoff label { width: 100%; }
+.chat h2, .helpDialog h2 { margin: 0; font-size: 1.15rem; }
+.chat > section, .guideDetails, .advanced { margin-block: 1rem; }
+.guideDetails summary, .advanced summary, .form summary { cursor: pointer; font-weight: 600; padding-block: .5rem; }
+.helpDialog { width: min(32rem, calc(100vw - 2rem)); max-height: min(80dvh, 48rem); overflow: auto; overscroll-behavior: contain; margin: auto; padding: 1.25rem; border: 1px solid var(--border-soft); border-radius: 1rem; color: var(--text-primary); background: var(--surface-panel-flat); overflow-wrap: anywhere; }
+.helpDialog::backdrop { background: rgb(0 0 0 / 48%); }
+.helpHeading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.helpHeading button { min-width: 44px; min-height: 44px; }
+.helpDialog :is(input:not([type="checkbox"]), textarea, select) { box-sizing: border-box; width: 100%; padding: .6rem; color: var(--text-primary); background: var(--bg-0); border: 1px solid var(--border-soft); border-radius: .45rem; font: inherit; }
+.transcript { max-height: 32vh; overflow-y: auto; }
+.transcript:empty { display: none; }
+.form small { line-height: 1.45; color: var(--text-secondary); }

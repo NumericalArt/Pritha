@@ -10,6 +10,7 @@ import type { ControlCenterStatus } from "@/lib/control-center/types";
 import { PrithaLogoPlaceholder } from "@/components/primitives/PrithaLogoPlaceholder";
 import { LanguageDropdown } from "@/components/primitives/LanguageDropdown";
 import { useControlCenterStatus } from "./ControlCenterStatusProvider";
+import { HelpButton } from "@/components/assistant/PageHelp";
 
 const CONTROL_CENTER_PRODUCT = "Control Center";
 
@@ -108,7 +109,7 @@ export function Sidebar({ desktop = false }: { desktop?: boolean }) {
       </div>
 
       <nav className="sidebar-nav" aria-label="Primary">
-        {desktopNavItems.filter(item => desktop || (item.href !== "/knowledge" && item.href !== "/task-chat/direct")).map((item) => {
+        {desktopNavItems.filter(item => desktop || item.href !== "/knowledge").map((item) => {
           const Icon = item.icon;
           const active = pathname === item.href || (item.href !== "/agents" && !(item.href === "/task-chat" && pathname === "/task-chat/direct") && pathname.startsWith(item.href));
           return (
@@ -120,6 +121,7 @@ export function Sidebar({ desktop = false }: { desktop?: boolean }) {
             </Link>
           );
         })}
+        <HelpButton />
       </nav>
 
       <div className="sidebar-spacer" />
