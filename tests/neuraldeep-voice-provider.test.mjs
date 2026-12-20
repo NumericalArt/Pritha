@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { wav } from './helpers/voice-wav.mjs';
 import {
   parseVoiceSSE,
   voiceHttp,
@@ -79,24 +80,6 @@ test('body limits stop reading excessive provider data', async () => {
     /body_limit/,
   );
 });
-function wav({ rate = 16000, seconds = 0.2, amplitude = 0.2 } = {}) {
-  const b = Buffer.alloc(44 + Math.floor(rate * seconds) * 2);
-  b.write('RIFF');
-  b.writeUInt32LE(b.length - 8, 4);
-  b.write('WAVEfmt ', 8);
-  b.writeUInt32LE(16, 16);
-  b.writeUInt16LE(1, 20);
-  b.writeUInt16LE(1, 22);
-  b.writeUInt32LE(rate, 24);
-  b.writeUInt32LE(rate * 2, 28);
-  b.writeUInt16LE(2, 32);
-  b.writeUInt16LE(16, 34);
-  b.write('data', 36);
-  b.writeUInt32LE(b.length - 44, 40);
-  for (let i = 44; i < b.length; i += 2)
-    b.writeInt16LE(amplitude * 32767 * Math.sin(i), i);
-  return b;
-}
 test('audio validates container, duration, mono PCM rate and silence without trusting MIME', () => {
   assert.ok(validateVoiceWav(wav()).rms > 0.1);
   assert.equal(validateVoiceWav(wav({ amplitude: 0 })).rms, 0);

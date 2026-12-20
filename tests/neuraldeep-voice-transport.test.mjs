@@ -8,6 +8,7 @@ import ts from '../interfaces/control-center/node_modules/typescript/lib/typescr
 import * as http from '../scripts/neuraldeep/voice-provider.mjs';
 import * as journal from '../scripts/neuraldeep/voice-journal.mjs';
 import {openVoiceJournal} from '../scripts/neuraldeep/voice-journal-store.mjs';
+import { wav } from './helpers/voice-wav.mjs';
 const source=ts.transpileModule(readFileSync('interfaces/control-center/src/lib/voice/provider.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 function fixture(t,fetcher){
   const stateRoot=mkdtempSync(path.join(os.tmpdir(),'pritha-voice-provider-')),store=openVoiceJournal({stateRoot});
@@ -54,15 +55,37 @@ test('malformed tool identity and excessive output do not escape to a tool handl
   }
 });
 test('STT and TTS use bounded direct requests and never retain raw audio or spoken text in the journal',async t=>{
-  const audio=new Uint8Array([1,2,3,4]);
-  const f=fixture(t,async url=>url.pathname.endsWith('transcriptions')?Response.json({text:'  Привет  '}):new Response(audio,{headers:{'content-type':'audio/wav','x-tts-engine':'fixture'}}));
-  assert.equal(await f.voiceTranscribe(f.identity,f.settings,audio),'Привет');
-  assert.deepEqual(new Uint8Array(await f.voiceSynthesize(f.identity,f.settings,'PRIVATE_SPEECH_CANARY')),audio);
+  const speech = wav({ rate: 24000 });
+  const f = fixture(t, url => url.pathname.endsWith('transcriptions')
+    ? Response.json({ text: '  Привет  ' })
+    : new Response(speech, { headers: { 'content-type': 'audio/wav', 'x-tts-engine': 'fixture' } }));
+  assert.equal(await f.voiceTranscribe(f.identity, f.settings, wav()), 'Привет');
+  assert.deepEqual(await f.voiceSynthesize(f.identity, f.settings, 'PRIVATE_SPEECH_CANARY'), speech);
   assert.ok(f.state.calls[0].request.body instanceof FormData);assert.equal(f.state.calls[0].request.body.get('language'),'ru');
   assert.equal(JSON.parse(f.state.calls[1].request.body).language,'Russian');assert.equal(f.state.releases,2);
   const receipts=f.store.coordinator.db.prepare('SELECT * FROM voice_http_requests').all();assert.equal(receipts.length,2);
   assert.doesNotMatch(JSON.stringify(receipts),/PRIVATE_SPEECH_CANARY|SYNTHETIC_VOICE_KEY/);assert.equal(f.state.usage.length,0);
 });
+
+test('TTS accepts 24 kHz PCM WAV bytes labelled audio/mpeg', async t => {
+  const speech = wav({ rate: 24000 });
+  const f = fixture(t, () => new Response(speech, { headers: { 'Content-Type': 'audio/mpeg' } }));
+  assert.deepEqual(await f.voiceSynthesize(f.identity, f.settings, 'Тест'), speech);
+  const receipt = f.store.coordinator.db.prepare("SELECT status FROM voice_http_requests WHERE kind = 'tts'").get();
+  assert.equal(receipt.status, 'completed');
+});
+
+test('TTS rejects MP3 and wrong-rate WAV bytes labelled audio/mpeg', async t => {
+  const mp3Frame = Buffer.alloc(417);
+  mp3Frame.set([0xff, 0xfb, 0x90, 0xc0]); // MPEG-1 Layer III, 128 kb/s at 44.1 kHz.
+  for (const body of [mp3Frame, wav({ rate: 16000 })]) {
+    const f = fixture(t, () => new Response(body, { headers: { 'Content-Type': 'audio/mpeg' } }));
+    await assert.rejects(f.voiceSynthesize(f.identity, f.settings, 'Тест'), { code: 'invalid_voice_audio' });
+    const receipt = f.store.coordinator.db.prepare("SELECT status FROM voice_http_requests WHERE kind = 'tts'").get();
+    assert.equal(receipt.status, 'failed');
+  }
+});
+
 test('abort before dispatch prevents a provider request; a provider error never causes fallback',async t=>{
   const f=fixture(t,async()=>new Response('PRIVATE_UPSTREAM_ERROR',{status:401}));
   await assert.rejects(f.voiceCompletion({...f.identity,signal:AbortSignal.abort()},f.settings,[],[]));assert.equal(f.state.calls.length,0);

@@ -311,11 +311,6 @@ async function speak(s: VoiceSession, turn: ActiveTurn, text: string) {
       phrase,
     );
     signal.throwIfAborted();
-    validateVoiceWav(bytes, {
-      sampleRate: 24000,
-      maxSeconds: 80,
-      maxBytes: 4 * 1024 * 1024,
-    });
     const id = `audio_${randomUUID()}`;
     s.audio.set(id, { bytes, turnId: turn.id, expiresAt: Date.now() + 120000 });
     emit(s, "audio.segment", { turnId: turn.id, audioId: id });
