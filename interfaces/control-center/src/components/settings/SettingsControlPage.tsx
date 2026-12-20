@@ -30,11 +30,12 @@ import { PageHeader } from "@/components/shell/PageHeader";
 import { PrithaUpdateSettings } from "@/components/shell/PrithaReleaseUpdates";
 import { ProviderSettingsSection } from "@/components/settings/ProviderSettingsSection";
 import { LimitsSettingsSection } from "@/components/settings/LimitsSettingsSection";
-import { MusicSettingsSection } from "@/components/settings/MusicSettingsSection";
+import dynamic from "next/dynamic";
+const MusicSettingsSection = dynamic(() => import("@/components/settings/MusicSettingsSection").then(module => module.MusicSettingsSection), { ssr: false });
 import { OpenAIKeysSection } from "@/components/settings/OpenAIKeysSection";
 import { LanguageDropdown } from "@/components/primitives/LanguageDropdown";
 import { VoiceSettingsSection } from "@/components/settings/VoiceSettingsSection";
-import type { CapabilityStatus, ControlCenterStatus } from "@/lib/control-center/types";
+import type { CapabilityStatus, ControlCenterOverview } from "@/lib/control-center/types";
 import {
   type AccessMode,
   accessModeReady,
@@ -69,7 +70,7 @@ const THEME_OPTIONS: Array<{id:ControlCenterTheme;label:string;appliedLabel:stri
   {id:"light",label:"Light",appliedLabel:"Light",detail:"Mineral green and blue",icon:Sun},
 ];
 
-function memoryIndexLabel(status?: ControlCenterStatus) {
+function memoryIndexLabel(status?: ControlCenterOverview) {
   const stats = status?.selfTest.memoryStats;
   if (!stats?.documents && !stats?.chunks) return "Unknown";
   return `${stats.documents.toLocaleString("en-US")} docs / ${stats.chunks.toLocaleString("en-US")} chunks`;
@@ -243,8 +244,8 @@ function LanguageSection({ id = "settings-language" }: { id?: string }) {
 }
 
 type AccessProps = {
-  access?: ControlCenterStatus["access"];
-  status?: ControlCenterStatus;
+  access?: ControlCenterOverview["access"];
+  status?: ControlCenterOverview;
 };
 
 function VoiceLinkModal({ mode, url, onClose }: { mode: AccessMode; url?: string; onClose: () => void }) {
@@ -295,7 +296,7 @@ function VoiceLinkModal({ mode, url, onClose }: { mode: AccessMode; url?: string
   );
 }
 
-function accessStatusLabel(access: ControlCenterStatus["access"] | undefined, mode: AccessMode) {
+function accessStatusLabel(access: ControlCenterOverview["access"] | undefined, mode: AccessMode) {
   if (!access) return "Loading";
   if (mode === "localhost") return "Mac only";
   if (mode === "lan") return access.lan === "ready" ? "Ready" : "Disabled";
@@ -304,7 +305,7 @@ function accessStatusLabel(access: ControlCenterStatus["access"] | undefined, mo
   return "Not configured";
 }
 
-function TailscaleSetupPanel({ access }: { access?: ControlCenterStatus["access"] }) {
+function TailscaleSetupPanel({ access }: { access?: ControlCenterOverview["access"] }) {
   const statusLabel = access?.tailscale === "ready" ? "Ready" : access?.tailscale === "pending_auth" ? "Needs Serve" : "Not configured";
   let controlCenterPort = "3420";
   try {
@@ -502,7 +503,7 @@ function AppearanceSection() {
   );
 }
 
-function DataStorageSection({ status }: { status?: ControlCenterStatus }) {
+function DataStorageSection({ status }: { status?: ControlCenterOverview }) {
   const stats = status?.selfTest.memoryStats;
   return (
     <section className="settings-section">
@@ -510,7 +511,7 @@ function DataStorageSection({ status }: { status?: ControlCenterStatus }) {
       <div className="settings-rowline settings-memory-row">
         <div>
           <strong>Pritha memory snapshot</strong>
-          <span>Portable authored memory plus rebuildable SQLite/vector cache committed for fresh-clone usability.</span>
+          <span>Markdown holds the authored memory. Setup rebuilds the local SQLite and vector indexes.</span>
         </div>
         <div className="settings-mini-metrics" aria-label="Pritha memory snapshot">
           <span>{metricLabel(stats?.documents)} docs</span>
@@ -544,7 +545,7 @@ function DataStorageSection({ status }: { status?: ControlCenterStatus }) {
   );
 }
 
-function SummaryCard({ status }: { status?: ControlCenterStatus }) {
+function SummaryCard({ status }: { status?: ControlCenterOverview }) {
   const selfTest = status?.selfTest;
   return (
     <section className="side-card summary-card">
@@ -588,15 +589,12 @@ function SummaryCard({ status }: { status?: ControlCenterStatus }) {
           </dd>
         </div>
       </dl>
-      <button className="outline-button full" type="button" aria-disabled="true" title="Run from CLI: node scripts/self-test.mjs">
-        <Play size={16} />
-        Self-test is CLI-only
-      </button>
+      <p className="settings-cli-hint">Run a self-test in a terminal: <code>node scripts/self-test.mjs</code></p>
     </section>
   );
 }
 
-function LimitsCard({ status }: { status?: ControlCenterStatus }) {
+function LimitsCard({ status }: { status?: ControlCenterOverview }) {
   return (
     <section className="side-card limits-card">
       <h2>Capability Overview</h2>
@@ -825,22 +823,27 @@ function MaintenanceGroupFeedback({
 function MaintenanceSettingsSection() {
   const [maintenance, setMaintenance] = useState<MaintenanceStatus | null>(null);
   const [lastResult, setLastResult] = useState<MaintenanceStatus | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
-  const loadMaintenance = useCallback(async () => {
+  const loadMaintenance = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     try {
-      const response = await fetch("/api/maintenance", { cache: "no-store" });
+      const response = await fetch("/api/maintenance", { cache: "no-store", signal });
+      if (!response.ok) throw new Error("Maintenance status unavailable.");
       const payload = (await response.json()) as MaintenanceStatus;
-      setMaintenance(payload);
+      if (!signal?.aborted) setMaintenance(payload);
+    } catch {
+      if (!signal?.aborted) setMaintenance(null);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadMaintenance();
+    const controller = new AbortController();
+    void loadMaintenance(controller.signal);
+    return () => controller.abort();
   }, [loadMaintenance]);
 
   const runAction = useCallback(
@@ -882,7 +885,7 @@ function MaintenanceSettingsSection() {
         <div>
           <strong>Local GitHub update</strong>
           <span>
-            {maintenanceStatusLabel(maintenance)}
+            {maintenance || loading ? maintenanceStatusLabel(maintenance) : "Status unavailable"}
             {github ? ` on ${github.branch}; behind ${github.behind}, ahead ${github.ahead}.` : "."}
             {github ? ` ${githubBlockingSummary(github)}` : ""}
           </span>
@@ -970,11 +973,10 @@ function MaintenanceSettingsSection() {
   );
 }
 
-function ProactivityCard({ status }: { status?: ControlCenterStatus }) {
+function ProactivityCard({ status }: { status?: ControlCenterOverview }) {
   const proactivity = status?.proactivity;
   const statusLabel = proactivity ? statusText(proactivity.status) : "unknown";
-  const cronLabel = proactivity?.cronAdapter === "not_installed" ? "Cron adapter not installed" : `Cron adapter ${proactivity ? statusText(proactivity.cronAdapter) : "unknown"}`;
-  const modeLabel = proactivity?.mode === "manual" ? "Manual-only" : proactivity?.mode === "planned" ? "Planned" : "Disabled";
+  const modeLabel = proactivity?.mode === "scheduled" ? "Scheduling on" : proactivity?.mode === "manual" ? "Manual only" : statusLabel;
 
   return (
     <section className="side-card proactivity-card">
@@ -985,51 +987,47 @@ function ProactivityCard({ status }: { status?: ControlCenterStatus }) {
       <div className="proactivity-box">
         <Clock3 size={34} />
         <div>
-          <strong>{cronLabel}</strong>
+          <strong>Readiness reports</strong>
           <span>Proactivity status: {statusLabel}.</span>
         </div>
       </div>
-      <button className="outline-button full" type="button" aria-disabled="true" title="Proactivity configuration is planned">
-        Configure Draft
-      </button>
       <div className="manual-action-row">
-        <span>Manual Actions</span>
-        <button className="outline-button" type="button" aria-disabled="true" title="Manual checks live on the Agents page">
+        <span>Manual checks</span>
+        <a className="outline-button" href="/agents">
           <Play size={16} />
           Agents page
-        </button>
+        </a>
       </div>
     </section>
   );
 }
 
-function ProactivitySettingsSection({ status }: { status?: ControlCenterStatus }) {
+function ProactivitySettingsSection({ status }: { status?: ControlCenterOverview }) {
   const proactivity = status?.proactivity;
   const statusLabel = proactivity ? statusText(proactivity.status) : "unknown";
-  const cronLabel = proactivity?.cronAdapter === "not_installed" ? "Cron adapter not installed" : `Cron adapter ${proactivity ? statusText(proactivity.cronAdapter) : "unknown"}`;
-  const modeLabel = proactivity?.mode === "manual" ? "Manual-only" : proactivity?.mode === "planned" ? "Planned" : "Disabled";
+  const modeLabel = proactivity?.mode === "scheduled" ? "Scheduling on" : proactivity?.mode === "manual" ? "Manual only" : statusLabel;
 
   return (
     <section className="settings-section">
       <div className="settings-section-row">
-        <SectionHeader icon={<Clock3 size={22} />} title="Proactivity" subtitle="Manual-first activity model" />
+        <SectionHeader icon={<Clock3 size={22} />} title="Proactivity" subtitle="Agent readiness reports" />
         <span className="inline-status orange">{modeLabel}</span>
       </div>
       <div className="settings-rowline">
         <div>
           <strong>Mode</strong>
-          <span>Pritha remains manual-first until a separate operations decision enables scheduled work.</span>
+          <span>Run a check manually or activate a saved calendar.</span>
         </div>
         <span className="settings-status-chip unknown">{modeLabel}</span>
       </div>
       <div className="settings-rowline">
         <div>
-          <strong>Cron adapter</strong>
-          <span>{cronLabel}. Proactivity status: {statusLabel}.</span>
+          <strong>Control Center scheduler</strong>
+          <span>Manage active schedules, upcoming runs and reports.</span>
         </div>
-        <button className="outline-button" type="button" aria-disabled="true" title="Proactivity configuration is planned">
-          Configure Draft
-        </button>
+        <a className="outline-button" href="/settings/scheduled-tasks">
+          <Clock3 size={16} aria-hidden="true" /> Scheduled Tasks
+        </a>
       </div>
     </section>
   );

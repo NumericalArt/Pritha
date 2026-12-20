@@ -1,5 +1,6 @@
 import { Fragment, type JSX, type ReactNode } from "react";
 import { markdownLink } from "./link-policy";
+import { BrowserLink } from "@/components/browser/BrowserLinks";
 
 type Block =
   | { type: "paragraph"; lines: string[] }
@@ -9,28 +10,47 @@ type Block =
   | { type: "quote"; lines: string[] }
   | { type: "table"; rows: string[][] };
 
+function plainLinks(text: string, offset: number): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  let end = 0;
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"\x60]+/gi)) {
+    let url = match[0].replace(/[.,;:!?]+$/, "");
+    const trailing = /\)+$/.exec(url);
+    if (trailing) {
+      let excess = 0;
+      for (const char of url) excess += char === ")" ? 1 : char === "(" ? -1 : 0;
+      if (excess > 0) url = url.slice(0, -Math.min(excess, trailing[0].length));
+    }
+    if (!markdownLink(url).href) continue;
+    nodes.push(text.slice(end, match.index), <BrowserLink key={offset + match.index} href={url}>{url}</BrowserLink>);
+    end = match.index + url.length;
+  }
+  if (end < text.length) nodes.push(text.slice(end));
+  return nodes;
+}
+
 function inline(text: string): ReactNode[] {
-  const pattern = /(\[[^\]]+\]\([^)]+\)|`[^`]+`|\*\*[^*]+\*\*)/g;
+  const pattern = /\[([^\]]+)\]\(((?:[^()\n]|\([^()\n]*\))+)\)|`[^`]+`|\*\*[^*]+\*\*/g;
   const nodes: ReactNode[] = [];
   let cursor = 0;
   for (const match of text.matchAll(pattern)) {
     const index = match.index || 0;
-    if (index > cursor) nodes.push(text.slice(cursor, index));
+    if (index > cursor) nodes.push(...plainLinks(text.slice(cursor, index), cursor));
     const token = match[0];
     if (token.startsWith("`")) {
       nodes.push(<code key={`${index}-code`}>{token.slice(1, -1)}</code>);
     } else if (token.startsWith("**")) {
-      nodes.push(<strong key={`${index}-strong`}>{token.slice(2, -2)}</strong>);
+      nodes.push(<strong key={`${index}-strong`}>{inline(token.slice(2, -2))}</strong>);
     } else {
-      const link = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
-      const policy = markdownLink(link?.[2] || "");
+      const [, label, destination] = match;
+      const policy = markdownLink(destination);
       const href = policy.href;
-      nodes.push(href ? <a key={`${index}-link`} href={href} target={href.startsWith("http") ? "_blank" : undefined} rel="noreferrer">{link?.[1]}</a>
-        : policy.local ? <code key={`${index}-path`} title={link?.[1]}>{link?.[2].replace(/^<|>$/g, "")}</code> : token);
+      nodes.push(href ? <BrowserLink key={`${index}-link`} href={href}>{label}</BrowserLink>
+        : policy.local ? <code key={`${index}-path`} title={label}>{destination.replace(/^<|>$/g, "")}</code> : token);
     }
     cursor = index + token.length;
   }
-  if (cursor < text.length) nodes.push(text.slice(cursor));
+  if (cursor < text.length) nodes.push(...plainLinks(text.slice(cursor), cursor));
   return nodes;
 }
 

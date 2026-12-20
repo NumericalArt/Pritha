@@ -53,6 +53,12 @@ export function readLocalServerConfiguration(options,preset){
   if(config.endpoint!==normalizeLocalProviderUrl(preset.baseUrl) || config.model.id!==preset.modelId)throw fail('provider_local_configuration_mismatch');
   return {...config,identity:sha(JSON.stringify(config))};
 }
+export function readLocalChildServer(options, modelId) {
+  let saved;
+  try { saved=JSON.parse(boundedFile(configPath(options),64000,true)); }
+  catch { throw fail('provider_offline_unverified'); }
+  return readLocalServerConfiguration(options,{baseUrl:saved.endpoint,modelId:modelId ?? saved.model?.id});
+}
 export function saveLocalServerConfiguration(options,value){
   const config=validateLocalServerConfiguration(value),file=privateStateFile(options.stateRoot,configPath(options)),temporary=file+'.'+process.pid+'.tmp';
   const fd=openSync(temporary,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
@@ -68,7 +74,9 @@ async function listenerOwned(port,evidence){
 }
 export async function inspectOwnedLocalServer(options,config){
   let receipt;try{receipt=JSON.parse(boundedFile(activePath(options),64000,true));}catch(error){if(error.code==='ENOENT')return null;throw fail('provider_local_process_unverified');}
-  if(receipt.identity!==config.identity || !receipt.model)throw fail('provider_local_process_unverified');
+  if(receipt.identity!==config.identity)throw fail('provider_local_process_unverified');
+  // The lease is written before the model loads and gains its model once ready.
+  if(!receipt.model)throw fail(receipt.ownerPid && processSnapshot().some(row=>row.pid===receipt.ownerPid && row.started===receipt.ownerStarted)?'provider_local_starting':'provider_local_process_unverified');
   await listenerOwned(receipt.port,receipt.evidence);
   return receipt.model;
 }

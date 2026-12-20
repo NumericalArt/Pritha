@@ -1,43 +1,56 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import type { ControlCenterStatus } from "@/lib/control-center/types";
+import type { ControlCenterOverview } from "@/lib/control-center/types";
 
 type StatusContextValue = {
-  status: ControlCenterStatus;
+  status: ControlCenterOverview;
   refreshing: boolean;
   error: string | null;
-  refresh: () => Promise<ControlCenterStatus>;
+  refresh: () => Promise<ControlCenterOverview>;
 };
 
 const StatusContext = createContext<StatusContextValue | null>(null);
 
-export function ControlCenterStatusProvider({ initialStatus, children }: { initialStatus: ControlCenterStatus; children: React.ReactNode }) {
+export function ControlCenterStatusProvider({ initialStatus, children }: { initialStatus: ControlCenterOverview; children: React.ReactNode }) {
   const [status, setStatus] = useState(initialStatus);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const inFlight = useRef<Promise<ControlCenterStatus> | null>(null);
+  const inFlight = useRef<Promise<ControlCenterOverview> | null>(null);
 
-  const refresh = useCallback(() => {
-    if (inFlight.current) return inFlight.current;
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setStatus(previous => previous.generatedAt > initialStatus.generatedAt ? previous : initialStatus);
+  }, [initialStatus]);
+
+  const refresh = useCallback((fresh = false) => {
+    if (!fresh && inFlight.current) return inFlight.current;
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
     setRefreshing(true);
-    const request = fetch("/api/status", { cache: "no-store" })
+    const request = fetch(fresh ? "/api/status?view=overview&fresh=1" : "/api/status?view=overview", { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("status_unavailable");
-        return response.json() as Promise<ControlCenterStatus>;
+        return response.json() as Promise<ControlCenterOverview>;
       })
       .then((next) => {
-        setStatus(next);
-        setError(null);
+        if (!controller.signal.aborted) {
+          setStatus(previous => previous.generatedAt > next.generatedAt ? previous : next);
+          setError(null);
+        }
         return next;
       })
       .catch((cause) => {
-        setError("Control Center status could not refresh.");
+        if (!controller.signal.aborted) setError("Control Center status could not refresh.");
         throw cause;
       })
       .finally(() => {
-        inFlight.current = null;
-        setRefreshing(false);
+        if (active.current === controller) {
+          inFlight.current = null;
+          active.current = null;
+          setRefreshing(false);
+        }
       });
     inFlight.current = request;
     return request;
@@ -46,7 +59,7 @@ export function ControlCenterStatusProvider({ initialStatus, children }: { initi
   useEffect(() => {
     const onFocus = () => void refresh().catch(() => undefined);
     const onOnline = () => void refresh().catch(() => undefined);
-    const onRequestedRefresh = () => void refresh().catch(() => undefined);
+    const onRequestedRefresh = () => void refresh(true).catch(() => undefined);
     const onVisibility = () => {
       if (document.visibilityState === "visible") onFocus();
     };
@@ -55,6 +68,7 @@ export function ControlCenterStatusProvider({ initialStatus, children }: { initi
     window.addEventListener("pritha:status-refresh", onRequestedRefresh);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
+      active.current?.abort();
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("pritha:status-refresh", onRequestedRefresh);

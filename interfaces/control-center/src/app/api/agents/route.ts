@@ -1,8 +1,11 @@
-import { getControlCenterStatus } from "@/lib/control-center/server";
+import { getAgentBrowserRoutes, getControlCenterStatus } from "@/lib/control-center/server";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
+  if (new URL(request.url).searchParams.get("view") === "browser") {
+    return Response.json(await getAgentBrowserRoutes(), { headers: { "Cache-Control": "no-store" } });
+  }
   const status = await getControlCenterStatus();
   return Response.json({
     ok: status.ok,

@@ -473,8 +473,12 @@ test("the status read of the Control Center attaches the view to the cards it bu
   // host diagnostics around it and the building of a card are fixtures.
   const source = fs.readFileSync("interfaces/control-center/src/lib/control-center/server.ts", "utf8");
   const tree = ts.createSourceFile("server.ts", source, ts.ScriptTarget.Latest, true);
-  const declaration = tree.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "readControlCenterStatus");
-  const code = ts.transpileModule(declaration.getText(tree), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText;
+  const declarations = ["isChildAgent", "browserAccess", "scheduleIndicators", "voiceIndicators", "attachAgentCommunication", "readControlCenterStatus"].map(name => {
+    const declaration = tree.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
+    assert.ok(declaration, `Missing status function ${name}`);
+    return declaration.getText(tree);
+  });
+  const code = ts.transpileModule(declarations.join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText;
   const asked = [];
   let records = [
     { id: "card-specialist", name: SPECIALIST.name, agentId: SPECIALIST.agentId, readiness: verified()() },
@@ -484,7 +488,8 @@ test("the status read of the Control Center attaches the view to the cards it bu
   const context = {
     resolvePrithaRoot: () => fixture.root, resolvePrithaStateRoot: root => (root === fixture.root ? fixture.stateRoot : null), resolvePrithaAgentParent: root => (root === fixture.root ? fixture.agentParent : null),
     parseRegistry: () => ({ records, registryPath: "registry.md" }), liveRegistryRecords: (_root, rows) => rows,
-    accessLinks: async () => ({}), selfTestStatus: async () => ({ warnings: [{ message: "fixture warning" }],memoryStats:{documents:1,chunks:1} }), launchdRootWarnings: async () => [],
+    accessLinks: async () => ({}), selfTestStatus: async () => ({ warnings: [{ message: "fixture warning" }] }), launchdRootWarnings: async () => [],
+    fleetProjectMetadata: async () => ({metadata:new Map(),shared:new Set()}),
     buildAgent: async (_root, record) => ({ id: record.id, name: record.name, identity: { agentId: record.agentId, status: record.agentId ? "identified" : "legacy" }, ...(record.readiness ? { resultReadiness: record.readiness } : {}), ui: { state: "alive", activity: "inactive" } }),
     withAgentCommunication,
     readAgentResultReadinessAsync: async (agentId, options) => { asked.push([agentId, options]); return unverified("read-again")(); },

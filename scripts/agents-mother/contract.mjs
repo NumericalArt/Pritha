@@ -6,7 +6,7 @@ import { resolvePrithaRoot } from "../lib/paths.mjs";
 import { normalizeGitHubRepositoryUrl, normalizeRepositoryModulePath } from "../lib/github-repository-radar.mjs";
 import { authoredAgentId } from "./identity.mjs";
 import { readAgentKind } from "./agent-kind.mjs";
-import {childProviderConfiguration} from '../lib/child-provider-configuration.mjs';
+import {childProviderConfiguration} from '../lib/managed-child-configuration.mjs';
 import { readFamilySelection } from '../family-memory/policy.mjs';
 import { contractCommunication, parseCommunicationSection } from './communication.mjs';
 
@@ -327,8 +327,8 @@ export function validateContract(contractPath, options = {}) {
   if (rawBuildTokenBudget) {
     const value = Number(rawBuildTokenBudget);
     if (!Number.isSafeInteger(value) || value < 1) issues.push("Build token budget must be a positive JavaScript-safe integer compatible with App Server int64");
-    if (!new Set(["user", "pending", "legacy-default"]).has(buildTokenConfirmation)) {
-      issues.push("Build token budget confirmation must be user, pending, or legacy-default");
+    if (!new Set(["user", "creation-request", "pending", "legacy-default"]).has(buildTokenConfirmation)) {
+      issues.push("Build token budget confirmation must be user, creation-request, pending, or legacy-default");
     }
     const contractStatus = String(fm.status || "").toLowerCase();
     const autonomousBuild = (buildExecutor || "codex-app-server") !== "manual";

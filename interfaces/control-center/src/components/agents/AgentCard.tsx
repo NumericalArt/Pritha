@@ -5,8 +5,9 @@ import { type AccessMode, accessBaseUrl, agentUrlForAccessMode } from "@/lib/acc
 import { getCardAction, getCardActionLabel, getCardActionTone } from "@/data/mockAgents";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import type { ControlCenterStatus } from "@/lib/control-center/types";
-import { AgentIcon } from "./AgentIcon";
+import { AgentModelSettings } from "./AgentModelSettings";
 import { AgentResultReadiness } from "./AgentResultReadiness";
+import { BrowserLink, useBrowserActions } from "@/components/browser/BrowserLinks";
 
 function stateLabel(agent: AgentCardModel) {
   if (agent.resultReadiness && agent.state !== "missing") return "Project found";
@@ -18,6 +19,7 @@ function stateLabel(agent: AgentCardModel) {
 
 function activityLabel(agent: AgentCardModel) {
   if (agent.runtimeReadiness?.status === "not_applicable") return "On demand";
+  if (agent.readinessStatus === "stopped") return "Stopped";
   if (agent.resultReadiness) return agent.healthStatus === "ok" ? "Health OK" : agent.healthStatus === "failed" ? "No response" : "Process not checked";
   if (agent.activity === "active") return "Active";
   if (agent.activity === "inactive") return "Inactive";
@@ -106,12 +108,15 @@ export function AgentCard({
   const cardAction = getCardAction(agent);
   const actionTone = getCardActionTone(agent);
   const actionLabel = getCardActionLabel(agent);
-  const directUrl = access && accessMode ? agentUrlForAccessMode(agent.url, access, accessMode, agent.tailscaleUrl) : agent.url;
+  const externalOnly = !agent.url && !agent.tailscaleUrl ? agent.externalUrl : undefined;
+  const directUrl = externalOnly || (access && accessMode ? agentUrlForAccessMode(agent.url, access, accessMode, agent.tailscaleUrl) : agent.url);
   const fallbackStatusUrl = statusUrlForAccessMode(agent.statusUrl, access, accessMode);
-  const useDirectUrl = agent.activity === "active" && Boolean(directUrl);
-  const displayUrl = useDirectUrl ? directUrl : fallbackStatusUrl || directUrl;
-  const displayUrlLabel = useDirectUrl ? displayUrl?.replace("http://", mobile ? "" : "http://") : "Status page";
-  const canShowUrl = agent.state === "alive" && Boolean(displayUrl);
+  const useDirectUrl = (Boolean(externalOnly) || agent.activity === "active") && Boolean(directUrl);
+  const originalUrl = useDirectUrl ? directUrl : fallbackStatusUrl || directUrl;
+  const launch = useBrowserActions()?.resolve(originalUrl || "", agent.id, agent.browserRoute);
+  const displayUrl = launch?.kind === "agent" ? launch.href : originalUrl;
+  const displayUrlLabel = (launch ? launch.kind === "agent" : useDirectUrl) ? displayUrl?.replace("http://", mobile ? "" : "http://") : "Status page";
+  const canShowUrl = Boolean(displayUrl && (agent.state === "alive" || (externalOnly && launch?.kind === "agent")));
   const canOpenPlan = Boolean(onAction);
   const canOpenCredentials = Boolean(onCredentials && agent.credentials?.total);
 
@@ -123,28 +128,20 @@ export function AgentCard({
   }
 
   return (
-    <article className={`${mobile ? "mobile-agent-card" : "agent-card"}`} data-state={agent.state}>
-      {mobile ? (
-        <div className="mobile-agent-topline">
-          <span className={`state-label ${agent.state}`}>
-            <span className={`dot ${agent.state === "alive" ? "green" : agent.state === "missing" ? "red" : "orange"}`} />
-            {stateLabel(agent)}
-          </span>
-        </div>
-      ) : (
-        <span className={`agent-corner-dot ${agent.state}`} />
-      )}
-
-      <div className={mobile ? "mobile-agent-body" : "agent-top"}>
-        <AgentIcon type={agent.iconType} />
+    <div className="agent-detail-content">
+      <div className="agent-top">
         <div className="agent-copy">
           <div className="agent-title-row">
-            <h2>{agent.name}</h2>
             <span className="version-pill" title={agent.versionSource ? `Version source: ${agent.versionSource}` : "Assigned version unavailable"}>
               {agent.version}
             </span>
           </div>
-          <p>{agent.description}</p>
+          {agent.neighboringProject ? <small>Neighboring project</small> : null}
+          {agent.childModel ? <div className="agent-model-summary">
+            <small>Up to {agent.childModel.maxOutputTokens.toLocaleString("en")} output tokens · {agent.childModel.lastRequest ? "Last request " + agent.childModel.lastRequest.state + " · " + agent.childModel.lastRequest.at : "No recorded request"}</small>
+            <AgentModelSettings id={agent.id} provider={agent.childModel.provider} model={agent.childModel.id}/>
+          </div> : null}
+          <p title={mobile ? undefined : agent.description}>{agent.description}</p>
           {mobile ? (
             <span className={`activity-label ${agent.activity}`}>
               <span className={`dot ${agent.activity === "active" ? "green" : ""}`} />
@@ -168,6 +165,10 @@ export function AgentCard({
       ) : null}
 
       <AgentResultReadiness agent={agent} />
+      {agent.interactionUrl ? <BrowserLink className="agent-status-primary-link" href={agent.interactionUrl} agentHint={agent.browserRoute}>Try agent</BrowserLink> : null}
+      <a className="outline-button small" href={`/settings/scheduled-tasks?agent=${encodeURIComponent(agent.id)}#run-history`}>
+        Readiness history
+      </a>
 
       {agent.credentials?.total ? (
         <button
@@ -208,21 +209,24 @@ export function AgentCard({
         {actionLabel}
       </button>
 
-      {canShowUrl ? (
+      {canShowUrl && displayUrl ? (
         <div className={mobile ? "mobile-agent-url-row" : "agent-url-row"}>
           <span>{displayUrlLabel}</span>
-          <a
+          <BrowserLink
             className="icon-button"
             href={displayUrl}
+            homeAgentId={agent.id}
+            agentHint={agent.browserRoute}
             target="_blank"
             rel="noreferrer"
-            aria-label={`Open URL for ${agent.name}`}
+            aria-label={`Open in Browser: ${agent.name}`}
+            title="Open in Browser"
             data-testid="agent-url-link"
             data-agent-id={agent.id}
             data-url={displayUrl}
           >
             <ExternalLink size={17} />
-          </a>
+          </BrowserLink>
           <button className="icon-button" type="button" aria-label={`Copy URL for ${agent.name}`} title={copied ? "Copied" : "Copy URL"} onClick={() => void copyUrl()}>
             <Copy size={17} />
           </button>
@@ -230,6 +234,6 @@ export function AgentCard({
       ) : null}
 
       {footer(agent)}
-    </article>
+    </div>
   );
 }

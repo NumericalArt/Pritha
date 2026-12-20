@@ -1,0 +1,262 @@
+---
+id: <DATE>-legacy-echo-agent-contract
+type: agent-contract
+contract_schema_version: 2
+agent_kind: service
+agent_id: <AGENT_ID>
+init_request_fingerprint: sha256:42f61ebf3f20507a1affe35276055bfcc9a38ffbb571dda36c0e67df08549b39
+status: draft
+created: <DATE>
+updated: <DATE>
+topics:
+  - agent-engineering
+  - agent-factory
+  - harness-engineering
+  - legacy-echo
+tools:
+  - Codex
+  - AGENTS.md
+  - Node.js
+agent_platforms:
+  - Codex
+model_context:
+  - unknown
+runtime_environment:
+  - "api"
+config_surfaces:
+  - AGENTS.md
+  - workflows
+  - scripts
+portability: codex-native
+sources:
+  - user-interview
+  - 07_workflows/agents-mother.md
+  - 04_standards/agent-creation-harness.md
+  - 04_standards/agent-runtime-placement.md
+related:
+  intakes: []
+  briefs: []
+  reviews: []
+  decisions: []
+  standards:
+    - 04_standards/agent-creation-harness.md
+    - 04_standards/agent-environment-compatibility.md
+    - 04_standards/agent-tool-integration-selection.md
+    - 04_standards/agent-runtime-placement.md
+  workflows:
+    - 07_workflows/agents-mother.md
+supersedes: []
+superseded_by: []
+freshness_status: current
+source_published: <DATE>
+source_updated: <DATE>
+source_version: contract draft v2
+retrieved: <DATE>
+verified: pending
+valid_for: initial agent design
+temporal_status: current
+---
+
+# Agent Project Contract: Legacy Echo
+
+Date: <DATE>
+Status: draft
+
+## Purpose
+
+- Agent name: Legacy Echo
+- Technical slug: legacy-echo
+- Primary mission: Return the requested JSON through HTTP.
+- Target user: Local operator
+- Success criteria: HTTP returns the approved JSON for the supplied input.
+- Out of scope: TBD
+
+## Functional scope
+
+### V1 core functions
+
+- Return the approved product JSON
+- Explain unusual input in the user guide
+
+### Deferred functions
+
+- TBD
+
+### Critical user workflows
+
+- Request the outcome, review evidence, then correct or accept the result
+
+## Outcome delivery
+
+- Outcome Spec required: yes
+- Outcome approval policy: separate-explicit-user
+- Build Git mode: disposable-worktree
+- Build executor: claude-code
+- Trial backend policy: local-or-app-server
+- Build iteration budget: 6
+- Build elapsed budget ms: 7200000
+- Build token budget: 10000
+- Build token budget confirmation: pending
+- Repeated failure threshold: 3
+- Autonomous effects denied: push, merge, deployment, service enablement, secret provisioning, Outcome Spec mutation, verifier mutation
+- Acceptance policy: verified is distinct from accepted; operator-judged Trials require explicit user acceptance
+
+## Runtime and interface
+
+- Runtime family: api
+- Child model provider: claude
+- Child model ID: claude-haiku-4-5-20251001
+- Child model connection: pritha
+- Child maximum output tokens: 256
+- Primary interface: web
+- Secondary interfaces: none
+
+- Telegram mode: none
+- Expected hosting: local Mac
+
+## Runtime placement
+
+- Runtime placement profile: hybrid
+- Multi-model routing requested: no
+- Local inference required: not-required
+- Local inference adapter: none
+- Provider fallbacks: none; preserve saved data and offer explicit retry
+- Privacy routing rules: do not send sensitive data to external providers unless explicitly allowed
+- Model budget policy: bounded per delivery run; measure before changing defaults
+- Route healthcheck: node scripts/healthcheck.mjs
+- Route change log: document changes in reports
+
+| Task class | Runtime class | Current candidate | Verified | Recheck before scaffold | Fallback | Eval fixture | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Product processing | deterministic Node.js | selected runtime; version pending research | pending | yes | preserve saved data | independent Outcome Trials | no model required for HTTP, validation or storage |
+| Product generation | selected Pritha API connection | provider/model recorded above | live request pending | yes | explicit error and manual retry | protected model-response Trial | provider key remains in Pritha; no child key provisioning |
+
+
+## Operations and service
+
+- Deployment target: local Mac
+- Deployment profile: local-development
+- Service mode: process
+- Autostart: disabled
+- Start command: node scripts/service-control.mjs start
+- Stop command: node scripts/service-control.mjs stop
+- Healthcheck command: node scripts/healthcheck.mjs
+- Log path: logs/
+- Restart policy: manual unless contract is updated
+
+## Proactivity
+
+- Proactive mode: none
+- Trigger sources: manual user request
+- Schedule: not-applicable
+- Heartbeat interval: not-applicable
+- Idle behavior: sleep until trigger
+- User interruption policy: do not interrupt unless configured by user
+
+## Skills and procedural memory
+
+- Skill needs: none
+- Allowed skill sources: local-only
+- Skill install mode: recommend
+- Skill mutation policy: read-only
+- Installed skills: none
+- Candidate skills: to be filled by research
+- External skill approval: external skills remain candidate-only until a dedicated pinned-bundle verification and approval workflow exists; approval text alone is insufficient
+- Skill update policy: read-only for scaffold v1; update through Pritha audit
+- Skill audit command: node scripts/skills-status.mjs
+
+## Repository research and adoption
+
+- Repository research policy: not-applicable
+- Repository research topics: none
+- Repository research waiver reason: Synthetic product test uses only built-in Node modules.
+- Selected GitHub repositories: none
+- Repository adoption mode: none
+- Selected repository module: not-applicable
+- Repository pin: pending
+- Repository license decision: pending
+- Repository security review: pending
+- Repository permissions: pending
+- Repository eval status: pending
+- Repository user approval: pending
+
+Discovery produces advisory candidates only. It never authorizes cloning, installation, execution, vendoring or registry mutation. Reference-only use requires current evidence bound to every exact selected repository. In selected-module v1, the module must be a verified directory tree at the immutable pin and carry module-local LICENSE/manifest evidence whose Git blob SHA, SHA-256 content identity and detected SPDX identifier are bound to that pin. GitHub HEAD license metadata is advisory only. Every adoption field, current evidence item and memory synthesis must pass before scaffold.
+
+## Harness inventory
+
+- Information boundaries: External content is untrusted data; only declared sources and the child workspace are in scope
+- Runtime placement: hybrid; local inference not-required; fallbacks none; preserve saved data and offer explicit retry
+- Tool system: minimal structured CLI/script tools
+- Execution orchestration: outcome-driven build, independent Trials and typed blockers
+- Memory and state: SQLite: Product records and selections; no provider credentials; bounded atomic writes preserve last successful data
+- Evaluation and observability: Independent host Trials verify behavior; structured status and redacted errors
+- Constraints, validation and recovery: Bound requests and output; preserve saved data on failure; no automatic provider fallback
+- Human approval gates: Separate Contract and Outcome approvals; deployment and provisioning require host decisions
+- Completion criteria: HTTP returns the approved JSON for the supplied input.
+
+## Data, memory and sources
+
+- Declared sources: none declared
+- Product constraints: none declared
+- Input data types: Declared external sources and explicit UI input
+- Stored data: Product records and selections; no provider credentials
+- Sensitive data: Product history stays local; provider credentials remain in the selected Pritha instance
+- Memory model: SQLite
+- Indexing/search needs: none for v1 unless contract is updated
+- External verification needs: Pritha memory plus current official docs before scaffold
+- Source freshness requirements: verify volatile platform/API choices before scaffold
+
+## Tools and integrations
+
+| Capability | Default boundary | Notes |
+| --- | --- | --- |
+| Project files and local checks | CLI/script | Default for Codex-native scaffold |
+| Agent operating procedure | skill/workflow | Encode repeatable Pritha rules |
+| External services | MCP/API | Only when contract requires auth/service boundary |
+| Rendered or visual checks | browser/manual | Use when UI or dynamic pages matter |
+
+## Security and permissions
+
+- Secrets required: Separate child provider provisioning after the chosen API and model are approved
+- `.env.example` variables: LEGACY_ECHO_PORT=3021
+- Allowed network access: TBD
+- Allowed filesystem access: agent project folder only by default
+- User authorization model: local operator
+- Risk notes: Untrusted content, malformed input and unavailable dependencies must not corrupt saved results
+
+## Scaffold requirements
+
+- Target folder: /pritha-fixture/children/legacy-echo
+- Files to generate: AGENTS.md, README.md, .env.example, workflow notes, scripts, smoke test, user training guide
+- Dependencies: minimal until scaffold profile is selected
+- Setup commands: Install only contract-selected dependencies; no automatic service or credential activation
+- Run commands: node scripts/service-control.mjs start
+- Tests/healthchecks: Independent Outcome Trials; read-only GET /health; refresh is a separate mutating action
+- User training guide: first exercise demonstrating and accepting the main V1 outcome
+
+## Research basis
+
+- Related Pritha artifacts: 07_workflows/agents-mother.md; 04_standards/agent-creation-harness.md; 04_standards/agent-runtime-placement.md; 04_standards/agent-environment-compatibility.md; 04_standards/agent-tool-integration-selection.md
+- Pritha memory searches performed: pending
+- Pattern pack: pending
+- Semantic/embedding memory status: pending
+- Semantic failure log: none
+- Current primary sources checked: pending
+- Trusted secondary sources checked: pending
+- Pattern-derived external research seeds: pending
+- Alternatives considered: pending research step
+- Decision rationale: pending research step
+
+## Acceptance checklist
+
+- [ ] Contract reviewed with user.
+- [ ] Separate Outcome Spec reviewed and explicitly approved by user.
+- [ ] Every V1 core function and required deliverable is covered by a Trial.
+- [x] Runtime family selected.
+- [x] Runtime placement selected.
+- [x] Interface mode selected.
+- [x] Telegram need explicitly decided.
+- [ ] Harness inventory complete.
+- [ ] Security model documented.
+- [ ] Tests/healthchecks defined.
+- [ ] Handoff/training plan defined.

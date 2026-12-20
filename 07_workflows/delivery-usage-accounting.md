@@ -92,6 +92,10 @@ Build executor сохраняет прежние v2 receipts и добавляе
 Use the existing delivery accounting retry when the native build receipt is unresolved. The executor reads the thread named in the receipt and verifies the primary turn against the host's run, iteration and worktree. A second turn qualifies only when Codex recorded an automatic Goal trigger, a terminal interruption, full empty items and no model, tool or user activity. The bound rollout must also show the paused authorized Goal. An additional turn, a different owner or an incomplete accounting record keeps the attempt unresolved.
 
 Every native response charge must belong to the primary turn. The cumulative input, cached input and output counts must agree with the final thread counter. The effective Goal charge is input minus cached input plus output. A previously measured thread-counter receipt keeps its original units. The delivery ledger reuses the primary thread and turn key, and the factory replaces the reservation under the original build iteration. For an existing archive recovery uses a thread read. For a terminal rollout still awaiting archival it confirms the archive before checkpointing. Protected Trials then evaluate the candidate already in the worktree. [Recovery implementation](../scripts/agents-mother/codex-goal-continuation.mjs) · [Astra and Sol archive replay](../03_reviews/2026-12-17-native-delivery-prompt-ab.md#recovery-replay-on-the-closed-study-2026-12-17)
+New factory attempts marked `budget_enforcement: native-thread-total` charge
+the full native input (including cache hits) plus output. A legacy Goal
+receipt can be reconciled against the verified native archive. The ledger
+retains both readings and counts the verified total once.
 
 ## Границы доказательства
 

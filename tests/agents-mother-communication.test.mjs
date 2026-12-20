@@ -21,20 +21,21 @@ import { assertScaffoldCapability, scaffoldCapability } from "../scripts/agents-
 import { supportsLocalApiContinuation } from "../scripts/agents-mother/factory-continuation.mjs";
 import { PROVIDER_FACTORY_TOOLS } from "../scripts/lib/provider-factory-tools.mjs";
 import { communicationLines } from "./helpers/agent-communication-fixture.mjs";
+import { productFactoryFixture } from "./helpers/product-factory.mjs";
 
 const REPO = path.resolve(".");
-// Rendered by unmodified release v0.3.0, from LEGACY_BRIEF and the
+// Rendered by the code as it was before this step, from LEGACY_BRIEF and the
 // options in `render`, with the run's date and the agent ID derived from it
 // replaced. It is a record of that behavior: do not regenerate it to make a
 // failing comparison pass.
-const LEGACY_CONTRACT = readFileSync("tests/fixtures/contracts/legacy-llm-app-contract.txt", "utf8");
+const LEGACY_CONTRACT = readFileSync("tests/fixtures/contracts/pritha-connected-llm-app-contract.txt", "utf8");
 const TARGET = "/pritha-fixture/children/legacy-echo";
 const LEGACY_BRIEF = Object.freeze({
   schemaVersion: 1, identity: { name: "Legacy Echo", slug: "legacy-echo" }, goal: "Return the requested JSON through HTTP.", user: "Local operator",
   successCriteria: ["HTTP returns the approved JSON for the supplied input."],
   coreFunctions: ["Return the approved product JSON", "Explain unusual input in the user guide"],
   technical: {
-    childModelProvider: "claude", childModelId: "claude-haiku-4-5-20251001",
+    childModelProvider: "claude", childModelId: "claude-haiku-4-5-20251001", childModelConnection: "pritha", childMaxOutputTokens: "256",
     preset: "llm-app", runtimeFamily: "api", serviceMode: "process", primaryInterface: "web", secondaryInterfaces: "none", port: "3021",
     portVariable: "LEGACY_ECHO_PORT", repositoryResearchPolicy: "not-applicable", repositoryAdoptionMode: "none", repositoryResearchTopics: "none",
     repositoryResearchWaiverReason: "Synthetic product test uses only built-in Node modules.",
@@ -60,13 +61,13 @@ function init(at, brief, extra = []) {
   return spawnSync(process.execPath, ["scripts/pritha.mjs", "init", "--from-brief", file, "--contract-only", "--no-input",
     "--build-executor", "claude-code", "--build-token-budget", "10000", "--build-iterations", "6", "--repeated-failure-threshold", "3",
     "--build-git-mode", "disposable-worktree", "--autostart", "disabled", "--target-folder", TARGET, "--slug", "legacy-echo", ...extra],
-  { cwd: REPO, encoding: "utf8", timeout: 30000, env: { ...process.env, PRITHA_ROOT: at.root, TECHSCOPE_ROOT: at.root, PRITHA_STATE_ROOT: at.state, PRITHA_AGENT_PARENT: at.parent } });
+  { cwd: REPO, encoding: "utf8", timeout: 30000, env: { ...process.env, TECHSCOPE_ROOT: at.root, PRITHA_STATE_ROOT: at.state, PRITHA_AGENT_PARENT: at.parent } });
 }
 
 /** The Contract a brief renders to, as written and with the run's date and derived agent ID replaced. */
-function render(t, communication) {
+function render(t, communication, brief = LEGACY_BRIEF) {
   const at = instance(t);
-  const result = init(at, communication === undefined ? LEGACY_BRIEF : { ...LEGACY_BRIEF, communication });
+  const result = init(at, communication === undefined ? brief : { ...brief, communication });
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const file = path.join(at.contracts, readdirSync(at.contracts).find(name => name.endsWith("-agent-contract.md")));
   const text = readFileSync(file, "utf8");
@@ -77,6 +78,12 @@ function render(t, communication) {
 
 const fingerprintOf = text => text.match(/^init_request_fingerprint: (sha256:[a-f0-9]{64})$/m)[1];
 const sectionText = (communication, edit) => `${communicationLines(communication, edit).join("\n")}\n`;
+
+test("the original child-owned brief keeps its published contract and request fingerprint", t => {
+  const { childModelConnection, childMaxOutputTokens, ...technical } = LEGACY_BRIEF.technical;
+  const legacy = render(t, undefined, { ...LEGACY_BRIEF, technical });
+  assert.equal(legacy.normalized, readFileSync("tests/fixtures/contracts/legacy-llm-app-contract.txt", "utf8"));
+});
 
 test("a brief without communication, or with it disabled, renders the Contract byte for byte as before", t => {
   const legacy = render(t);
@@ -495,7 +502,7 @@ test("scaffold: a declaration never changes the adapter, and a delegating agent 
   const { data } = render(t);
   const legacy = scaffoldCapability(data);
   assert.equal(legacy.adapter, "api-process-v1");
-  const continuation=supportsLocalApiContinuation(data);
+  assert.equal(supportsLocalApiContinuation(data), true);
   // Declarations that need no generated code scaffold exactly as a legacy agent does.
   for (const communication of [null, undefined, { mode: "disabled" }, { mode: "discovery-only", consumes: [SUMMARIZE] }, { mode: "provider", provides: "notes.brief" }]) {
     assert.deepEqual(scaffoldCapability({ ...data, communication }), legacy, JSON.stringify(communication));
@@ -503,7 +510,7 @@ test("scaffold: a declaration never changes the adapter, and a delegating agent 
   for (const mode of ["client", "both"]) {
     // The factory worker's local API agent already has the adapter that writes the peer client (S11).
     assert.deepEqual(scaffoldCapability({ ...data, communication: { mode } }), legacy, mode);
-    assert.equal(supportsLocalApiContinuation({ ...data, communication: { mode } }), continuation, mode);
+    assert.equal(supportsLocalApiContinuation({ ...data, communication: { mode } }), true, mode);
     assert.equal(assertScaffoldCapability({ ...data, communication: { mode } }).adapter, "api-process-v1", mode);
     // No runtime is chosen for it instead.
     for (const runtimeFamily of ["codex-native", "cli"]) {
@@ -523,7 +530,7 @@ test("scaffold: a declaration never changes the adapter, and a delegating agent 
 
 test("factory tools: the brief schema offers the same object, optional and closed", () => {
   const schemas = PROVIDER_FACTORY_TOOLS.filter(tool => tool.inputSchema.properties.brief).map(tool => [tool.name, tool.inputSchema.properties.brief]);
-  assert.deepEqual(schemas.map(([name]) => name).sort(), ["factory_init", "factory_step"]);
+  assert.deepEqual(schemas.map(([name]) => name).sort(), ["factory_init", "factory_propose", "factory_step"]);
   for (const [name, brief] of schemas) {
     const communication = brief.properties.communication;
     assert.equal(brief.required.includes("communication"), false, name);
@@ -536,4 +543,52 @@ test("factory tools: the brief schema offers the same object, optional and close
     // The description promises no access.
     assert.match(communication.description, /grants no access/, name);
   }
+});
+
+test("factory_propose: communication reaches the Contract, an unusable one is named, a delegating one needs an enrolled capability", { timeout: 120000 }, async t => {
+  const fixture = async (slug, communication) => {
+    const f = await productFactoryFixture({ connectorId: "claude", model: "claude-sonnet-5-5", childProvider: "claude", childModel: "claude-haiku-4-5-20251001", httpOnly: true, rawResearch: true,
+      slug, name: `Communication ${slug}`, field: "text", route: "/run", portVariable: "COMMUNICATION_PORT", cliInput: "first", httpInput: "second", result: text => ({ answer: text }) },
+    () => {}, { automate: true, creationMode: "model-led" });
+    t.after(() => f.close());
+    const product = { http: [{ functions: [1], path: "/run", input_json: { text: "ship the crate" }, model_output: { answer: "YES" }, expected_json: { answer: "YES" } },
+      { functions: [1], path: "/run", input_json: { text: "  " }, expected_status: 400, expected_json: { error: "invalid_text" } }] };
+    return Object.assign(f, { propose: () => f.call("propose", { brief: { ...f.brief, ...(communication === undefined ? {} : { communication }) }, product, build_token_budget: 10000, build_iteration_budget: 6 }) });
+  };
+
+  // An unusable object is refused before anything is created, with its field.
+  const unusable = await fixture("communication-unusable", { mode: "client", consumes: ["SECRET_CANARY"] });
+  const refused = await unusable.propose();
+  assert.equal(refused.error, "factory_brief_incomplete", JSON.stringify(refused));
+  assert.deepEqual(refused.issues, ["Interview brief communication.consumes must list capability references of the form capability.id@major"]);
+  assert.equal(unusable.state()?.contract, undefined);
+
+  // A declaration that needs no generated code goes through the model-led route, and is recorded in the accepted Contract.
+  const discovery = await fixture("communication-discovery", { mode: "discovery-only", consumes: [SUMMARIZE] });
+  const proposed = await discovery.propose();
+  assert.equal(proposed.error, undefined, JSON.stringify(proposed));
+  assert.deepEqual(proposed.continued, ["approve_contract", "create_outcome", "prepare_product_trial", "approve_outcome", "research"]);
+  const contract = discovery.artifact("contract");
+  assert.equal(contract.frontmatter.status, "accepted");
+  assert.deepEqual(contractData(contract.file, { root: discovery.paths.root }).communication, { mode: "discovery-only", consumes: [SUMMARIZE], data_scope: "explicit-task-inputs", readiness: "pending-auth" });
+  assert.deepEqual(validateContract(contract.file, { root: discovery.paths.root, print: false }), []);
+  assert.equal(JSON.parse(readFileSync(path.join(discovery.paths.directory, "brief.json"), "utf8")).communication.mode, "discovery-only");
+  // Such an agent keeps the verifier of every agent (S12): the v2 pin, and no word about a peer responder.
+  const discoveryOutcome = discovery.artifact("outcome").text;
+  assert.match(discoveryOutcome, /^- Verifier input: verification\/product\.mjs :: sha256:[a-f0-9]{64} :: host-template:api-cli-product-v2$/m);
+  assert.doesNotMatch(discoveryOutcome, /api-cli-product-v3|local responder and calls no other agent/);
+
+  // A delegating agent is verified against the declared interface of the capability it consumes (S12).
+  // This instance has no enrollment for it, so the examples are refused with that reason and no document
+  // is approved; tests/agents-mother-peer-trial.test.mjs follows the route with an enrolled capability.
+  const client = await fixture("communication-client", CLIENT);
+  const stopped = await client.propose();
+  assert.equal(stopped.error, "factory_product_trial_peer_capability_unavailable", JSON.stringify(stopped));
+  assert.match(stopped.diagnostic, /No agent of this Pritha instance is enrolled for the capability text\.summarize-bullets@1/);
+  assert.equal(stopped.phase, "contract-draft");
+  assert.equal(client.state().contractApproval, undefined);
+  const draft = client.artifact("contract");
+  assert.equal(draft.frontmatter.status, "draft");
+  assert.equal(contractData(draft.file, { root: client.paths.root }).communication.mode, "client");
+  assert.equal(existsSync(client.paths.target), false);
 });

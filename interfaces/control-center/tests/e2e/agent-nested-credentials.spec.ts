@@ -1,3 +1,4 @@
+import { expandAgent } from "./agent-fixture";
 import { test, expect } from "@playwright/test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -16,18 +17,19 @@ for(const provider of ['neuraldeep','openrouter','anthropic'])test(`${provider}:
   writeFileSync(manifest, JSON.stringify({ local_upstream_url: "http://127.0.0.1:9", credentials: [{ name, label: label+" API key", provider, required: true, validation: "format", storage_target: "mvp/.env.local", browser_exposure: "server_only",provider_configuration:{base_url:baseUrl,model_id:modelId},note:'Selected model: '+modelId+'. API: '+baseUrl+'. Child-owned key only.' }] }));
   writeFileSync(env, "DATABASE_URL=synthetic-database-fixture\nASSISTANT_ENABLED=false\n", { mode: 0o600 });
   try {
-    const response = await page.request.get("/api/status");
-    const agent = (await response.json()).childAgents.find((item: { name: string }) => item.name === "Fixture Managed");
-    expect(agent).toBeTruthy();
-    // The test changes the manifest on disk. Reload its credential definitions before the first page render.
-    const refreshed = await page.request.get(`/api/agents/${agent.id}/credentials`);
-    expect(refreshed.ok()).toBe(true);
-    expect((await refreshed.json()).credentials.definitions).toEqual(expect.arrayContaining([expect.objectContaining({name})]));
+    // These fixture files are written outside the app's mutation API. Wait for
+    // its bounded status cache to observe them before rendering the first card.
+    await expect.poll(async()=>{
+      const status=await(await page.request.get('/api/status')).json();
+      return status.childAgents.find((agent:{name:string})=>agent.name==='Fixture Managed')?.credentials.definitions.some((definition:{name:string})=>definition.name===name);
+    },{timeout:10000,intervals:[100,250,500]}).toBe(true);
     for (const viewport of [{ width: 1440, height: 1080 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(viewport);
       await page.goto("/agents");
       const all = page.getByRole("button", { name: "All", exact: true }).filter({ visible: true });
       if (await all.count()) await all.first().click();
+      const card = await expandAgent(page, "Fixture Managed");
+      const agent = { id: await card.getAttribute("data-agent-id") };
       await page.locator(`[data-testid="agent-credentials-button"][data-agent-id="${agent.id}"]:visible`).click();
       const panel = page.getByTestId("credentials-panel");
       await expect(panel).toContainText("mvp/.env.local");

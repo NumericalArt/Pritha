@@ -51,9 +51,11 @@ test('native creation pins a real factory target and persists its dynamic tool a
     const first=await gateway.createThread(request),binding=first.detail.thread;
     assert.equal(binding.subject.slug,'native-counter');assert.equal(binding.workspace.factorySlug,'native-counter');assert.equal(binding.sandbox,'read-only');
     assert.equal(calls[0].params.approvalPolicy,'never');assert.equal(calls[0].params.dynamicTools[0].name,'factory_step');assert.match(calls[0].params.developerInstructions,/resume its saved phase/);
+    assert.equal(calls[0].params.config['features.sleep_tool'],false);
     assert.equal((await gateway.createThread(request)).detail.thread.chatId,binding.chatId);assert.equal(calls.length,1);
     const replaced=await gateway.replaceEmptyDirectThread(binding,request);assert.notEqual(replaced.nativeThreadId,binding.nativeThreadId);
     assert.deepEqual(calls[1].params.dynamicTools,calls[0].params.dynamicTools);assert.equal(calls[1].params.developerInstructions,calls[0].params.developerInstructions);
+    assert.deepEqual(calls[1].params.config,calls[0].params.config);
     assert.equal(replaced.workspace.factoryTarget,binding.workspace.factoryTarget);assert.equal(replaced.factoryEffortId,'low');
     await assert.rejects(gateway.startTurn(binding.chatId,{clientMessageId:'alter_factory_settings',input:[{type:'text',text:'Continue'}],settings:{effortId:'high'}}),{code:'runtime_identity_mismatch'});
     provider.view.capabilities.factoryTools=false;
@@ -365,6 +367,68 @@ async function coordinatedGateway(f, connection, native) {
   }});
   return gateway;
 }
+
+test('native factory stops before a tiny first request and interrupts the exact running turn at the shared boundary',async()=>{
+  const f=await fixtureModules(),paid=[],interrupts=[];
+  let gateway,chatId;
+  try{
+    const native={id:'native-budget-thread',cwd:f.root,status:'idle',turns:[]};
+    const connection={generation:'budget-test',isRunning:()=>true,markThreadLoaded(){},ensureThreadLoaded:async()=>'test',
+      async request(method,params){
+        if(method==='thread/start')return {thread:native,model:'test'};
+        if(method==='turn/start'){paid.push(params);return {turn:{id:'native-budget-'+paid.length,status:'inProgress',items:[]}};}
+        if(method==='turn/interrupt')interrupts.push(params);
+        return {};
+      }};
+    gateway=await coordinatedGateway(f,connection,native);
+    const provider=await gateway.runtime.effectiveProvider();
+    Object.assign(provider.view.capabilities,{factoryTools:true,interruptTurn:true});
+    const origin={stateIdentityHash:provider.view.stateIdentityHash,runtimeVersion:'native-fixture'};
+    gateway.runtime.liveRuntimeOrigin=()=>origin;
+    const created=await gateway.createThread({clientThreadId:randomUUID(),source:'chat',factoryIntent:{action:'create-new-agent',slug:'budget-probe',maxTokens:1000}});
+    chatId=created.detail.thread.chatId;
+    const send=()=>gateway.startTurn(chatId,{clientMessageId:randomUUID(),input:[{type:'text',text:'Continue.'}]});
+    const limit=(expectedMaxTokens,maxTokens,requestId=randomUUID())=>gateway.setFactoryTokenLimit(chatId,{requestId,expectedMaxTokens,maxTokens});
+    const usage=(turnId,total,last,source=origin)=>gateway.handleNotification(provider.providerId,{method:'thread/tokenUsage/updated',params:{
+      threadId:native.id,turnId,tokenUsage:{total:{totalTokens:total},last:{totalTokens:last}}}},source);
+    const finish=turnId=>gateway.handleNotification(provider.providerId,{method:'turn/completed',params:{threadId:native.id,turn:{id:turnId,status:'interrupted',items:[]}}},origin);
+    assert.equal(created.detail.factoryControl.workflowBudget.maxTokens,1000);
+    await assert.rejects(send(),{code:'factory_budget_input_headroom'});
+    assert.equal(paid.length,0);
+    assert.equal((await gateway.threadDetail(chatId)).factoryControl.workflowBudget.usageKnown,true);
+    const {HistoryError}=await f.load('history-reader');
+    gateway.historyOperation=async()=>{throw new HistoryError('native_thread_missing','No persisted rollout yet.',410);};
+    assert.deepEqual((await gateway.historyPage(chatId)).data,[]);
+    await assert.rejects(gateway.historyPage(chatId,'previous-page'),{code:'native_thread_missing'});
+    const changeId=randomUUID();
+    assert.equal((await limit(1000,40000,changeId)).remainingTokens,40000);
+    assert.equal((await limit(1000,40000,changeId)).maxTokens,40000);
+    await assert.rejects(limit(1000,41000,changeId),{code:'factory_budget_receipt_conflict'});
+    await assert.rejects(limit(1000,42000),{code:'factory_budget_limit_changed'});
+    await send();const turn='native-budget-1';
+    await assert.rejects(limit(40000,50000),{code:'factory_budget_turn_active'});
+    await usage(turn,40000,1000,{...origin,stateIdentityHash:'foreign'});
+    await usage(turn,30000,8000);assert.equal(interrupts.length,0);
+    await usage(turn,20000,1200);
+    assert.equal((await gateway.threadDetail(chatId)).factoryControl.workflowBudget.lastPreparationRequestTokens,8000);
+    await usage(turn,40000,10000);await usage(turn,40000,10000);
+    assert.deepEqual(interrupts,[{threadId:native.id,turnId:turn}]);
+    const refused=await gateway.activeTurns.get(chatId).factory.call({threadId:native.id,turnId:turn,callId:'late-call',tool:'factory_step',arguments:{action:'init'}});
+    assert.equal(refused.success,false);assert.equal(JSON.parse(refused.contentItems[0].text).error,'factory_token_budget_exhausted');
+    await finish(turn);
+    await usage(turn,40005,5); // late provider charge remains visible
+    const stopped=(await gateway.threadDetail(chatId)).factoryControl.workflowBudget;
+    assert.equal(stopped.observedTokens,40005);assert.equal(stopped.remainingTokens,0);
+    await assert.rejects(send(),{code:'factory_token_budget_exhausted'});assert.equal(paid.length,1);
+    await assert.rejects(limit(40000,39999),{code:'factory_budget_below_charges'});
+    const amended=await limit(40000,42005);assert.equal(amended.remainingTokens,2000);
+    await send();await usage(turn,40005,5);assert.equal(interrupts.length,1);
+    await usage('native-budget-2',41305,1300); // 700 left, next replay estimated at 1300
+    assert.deepEqual(interrupts.at(-1),{threadId:native.id,turnId:'native-budget-2'});
+    await finish('native-budget-2');
+    await assert.rejects(send(),{code:'factory_budget_input_headroom'});assert.equal(paid.length,2);
+  }finally{if(chatId)await gateway.releaseActiveTurn(chatId);gateway?.store.execution.close();f.cleanup();}
+});
 
 test('native model binding survives settings changes, worker reload and legacy resume', async () => {
   const f=await fixtureModules();let gateway;

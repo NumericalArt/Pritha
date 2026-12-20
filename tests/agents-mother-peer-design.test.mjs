@@ -14,8 +14,9 @@ import {
   DELEGATION_CHOICES, MAX_INTERFACE_BYTES, MAX_SHORTLIST, MAX_SHORTLIST_PROVIDERS, delegationDecision, enrolledCapabilities,
   factoryPeerStatus, handoffPeerAccess, peerAccessStatus, peerCapabilityShortlist, researchDecisionNote,
 } from "../scripts/agents-mother/factory-peer-design.mjs";
+import { readyHandoffNext } from "../scripts/agents-mother/voice-factory-worker.mjs";
 import { agentInstanceKey } from "../scripts/agents-mother/identity.mjs";
-import { PROVIDER_FACTORY_TOOL, PROVIDER_FACTORY_TOOLS } from "../scripts/lib/provider-factory-tools.mjs";
+import { PROVIDER_FACTORY_TOOL, PROVIDER_FACTORY_TOOLS, factoryBriefErrorDetail, normalizeFactoryToolCall } from "../scripts/lib/provider-factory-tools.mjs";
 import { CALLER, SPECIALIST, communicationFixture, readFixtureDocuments } from "./helpers/agent-communication-fixture.mjs";
 
 const SUMMARIZE = "text.summarize-bullets@1";
@@ -476,10 +477,42 @@ test("authority: the design module can read the directory and the grants, and ha
   assert.doesNotMatch(source, /\bfs\b|writeFile|createGrant|setHostSwitch|issuePeerToken|writeEnrollment|enrollCapability|child_process|spawn\(/);
 });
 
-test("the public factory brief exposes the capability declaration without a grant or enable tool", () => {
-  const declaration=PROVIDER_FACTORY_TOOL.inputSchema.properties.brief.properties.communication;
-  assert.deepEqual(declaration.required, ["mode"]);
-  assert.equal(PROVIDER_FACTORY_TOOL.inputSchema.properties.trial.properties.http.items.properties.expected_status.maximum,599);
-  assert.match(declaration.properties.consumes.description, /factory_status.peerCapabilities/);
-  assert.deepEqual(PROVIDER_FACTORY_TOOLS.filter(tool=>/grant|enroll|communication_enable/.test(tool.name)), []);
+test("factory tools: the choice is a field of the research decision only, and a refusal says what to do", () => {
+  const byName = Object.fromEntries(PROVIDER_FACTORY_TOOLS.map(tool => [tool.name, tool]));
+  const field = PROVIDER_FACTORY_TOOL.inputSchema.properties.delegation_choice;
+  assert.deepEqual([field.type, field.enum], ["string", [...DELEGATION_CHOICES]]);
+  assert.match(field.description, /^research_decide only: /);
+  assert.match(field.description, /It grants no access: only the user grants a delegating agent access to another agent\.$/);
+  const decide = byName.factory_research_decide.inputSchema;
+  assert.deepEqual([Object.keys(decide.properties), decide.required, decide.additionalProperties], [["operation_id", "answer", "delegation_choice"], ["answer"], false]);
+  assert.deepEqual(decide.properties.delegation_choice, field);
+  assert.deepEqual(PROVIDER_FACTORY_TOOLS.filter(tool => tool.name !== "factory_step" && Object.hasOwn(tool.inputSchema.properties, "delegation_choice")).map(tool => tool.name), ["factory_research_decide"]);
+  assert.match(byName.factory_research_decide.description, /When factory_status shows peerCapabilities, also set delegation_choice\./);
+  assert.match(byName.factory_status.description, /it also lists capabilities that other agents of this instance offer \(peerCapabilities\).*\(peerAccess\)\. Neither grants anything\.$/);
+  assert.match(PROVIDER_FACTORY_TOOL.inputSchema.properties.brief.properties.communication.properties.consumes.description, /Take them from factory_status\.peerCapabilities\.$/);
+  assert.deepEqual(normalizeFactoryToolCall("factory_research_decide", { operation_id: "operation_1", answer: "Because.", delegation_choice: "delegate" }),
+    { name: "factory_step", input: { operation_id: "operation_1", action: "research_decide", answer: "Because.", delegation_choice: "delegate" } });
+  // No tool of the factory names a grant, an enrollment or the switch.
+  assert.deepEqual(PROVIDER_FACTORY_TOOLS.map(tool => tool.name).filter(name => /grant|enroll|enable|communication/.test(name)), []);
+
+  const error = (code, detail) => Object.assign(new Error("x"), { code, detail });
+  const required = factoryBriefErrorDetail(error("factory_delegation_choice_required"));
+  assert.deepEqual([required.error, required.field, required.allowed], ["factory_delegation_choice_required", "delegation_choice", [...DELEGATION_CHOICES]]);
+  assert.match(required.hint, /Read factory_status\.peerCapabilities, then call factory_research_decide with answer and delegation_choice\. Nothing was recorded and nothing was built\.$/);
+  const delegates = factoryBriefErrorDetail(error("factory_delegation_choice_mismatch", "contract-delegates"));
+  assert.deepEqual([delegates.error, delegates.field], ["factory_delegation_choice_mismatch", "delegation_choice"]);
+  assert.match(delegates.hint, /^The accepted Contract declares delegation, so the recorded choice is delegate\. .*resend factory_propose without brief\.communication.* Nothing was recorded and nothing was built\.$/);
+  const local = factoryBriefErrorDetail(error("factory_delegation_choice_mismatch", "contract-does-not-delegate"));
+  assert.match(local.hint, /^The Contract declares no delegation, so delegate cannot be recorded\. .*otherwise choose implement-locally or shared-library\. Nothing was recorded and nothing was built\.$/);
+});
+
+test("handoff text: the model is told to report missing access, and only then", () => {
+  const firstUse = { liveModelVerified: false, livePeerVerified: false };
+  const plain = readyHandoffNext(firstUse);
+  assert.equal(readyHandoffNext(firstUse, null), plain);
+  assert.equal(readyHandoffNext(firstUse, { ready: true, missing: [] }), plain, "a caller whose access is complete needs no further sentence");
+  const pending = readyHandoffNext(firstUse, { ready: false, missing: [SUMMARIZE] });
+  assert.equal(pending, `${plain} Include in the report that the agent cannot ask another agent yet and what the user does about it: peerAccess.steps lists it, and peerAccess.missing names the capabilities without a grant. Only the user grants access; do not run those commands and do not report access as granted.`);
+  // Granted but switched off: there is no capability to name.
+  assert.equal(readyHandoffNext(firstUse, { ready: false, missing: [] }), `${plain} Include in the report that the agent cannot ask another agent yet and what the user does about it: peerAccess.steps lists it. Only the user grants access; do not run those commands and do not report access as granted.`);
 });

@@ -56,7 +56,9 @@ test("runtime, API, and App transport consume the shared catalog-backed contract
   const appSource = readFileSync("interfaces/control-center/src/lib/realtime/codex-task/codex-app-server-client.ts", "utf8");
 
   assert.match(runtimeSource, /"gpt-5\.6-sol"/);
-  assert.match(runtimeSource, /normalizeCodexReasoningEffortToken\(value, fallback\)/);
+  assert.match(runtimeSource, /from "\.\/codex-preferences"/);
+  const preferencesSource = readFileSync("interfaces/control-center/src/lib/realtime/codex-preferences.ts", "utf8");
+  assert.match(preferencesSource, /normalizeCodexReasoningEffortToken\(value, fallback\)/);
   assert.match(runtimeSource, /codexCliConfigEntries\(\{/);
   assert.match(routeSource, /validateCodexSelection/);
   assert.match(routeSource, /error: validation\.error/);

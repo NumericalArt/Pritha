@@ -20,6 +20,17 @@ test("lost dispatch and repeated settlement recover the same archived build with
   assert.deepEqual(f.calls, ["initialize", "thread/read", "thread/read"]);
 });
 
+test("factory recovery reconstructs gross usage with either one build turn or an empty Goal tail",async t=>{
+  for(const tail of [false,true])await t.test(tail?'empty continuation':'single build',async t=>{
+    const f=fixture(t);
+    if(!tail){f.thread.turns.pop();f.records.splice(f.records.findIndex(row=>row.payload.type==='task_complete')+1);f.persist();}
+    const saved={...f.saved,budget_enforcement:'native-thread-total',tokens_used:null,usage_status:'unknown',usage_source:'unavailable'};
+    const receipt=await f.executor.recover(f.input,saved);
+    assert.equal(receipt.tokens_used,250);assert.equal(receipt.usage_source,'thread-token-usage');
+    assert.deepEqual(f.calls,['initialize','thread/read']);
+  });
+});
+
 test("a previously measured thread counter retains its units on recovery", async t => {
   const f = fixture(t);
   const receipt = await f.executor.recover(f.input, { ...f.saved, usage_source: "thread-token-usage", tokens_used: 250 });

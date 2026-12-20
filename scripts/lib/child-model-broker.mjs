@@ -7,9 +7,8 @@ import { readChildModelPolicy } from './child-model-policy.mjs';
 import {atomicWriteFile,withFileLock} from './atomic-file.mjs';
 import {privateStateFile} from './private-state-path.mjs';
 import {readBoundedRegularFile} from './safe-file-read.mjs';
-import {childProviderConfiguration} from './child-provider-configuration.mjs';
-import {requestChildModel} from './child-model-client.mjs';
-import {canonicalChildModelId} from './child-model-aliases.mjs';
+import {childProviderConfiguration} from './managed-child-configuration.mjs';
+import { requestManagedChildModel, withLocalChildModel } from './managed-child-request.mjs';
 import {resolvePrithaStatePathFrom} from './paths.mjs';
 
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -19,8 +18,8 @@ const fileFor=(root,stateRoot,agentId)=>{
   if(!/^agent-[a-f0-9]{24}$/.test(agentId))throw fail('pritha_connection_identity');
   return privateStateFile(stateRoot,resolvePrithaStatePathFrom({root,stateRoot},'private','child-model',agentId+'.json'));
 };
-function withRequestHistory(stateRoot, callback) {
-  const file = privateStateFile(stateRoot, path.join(stateRoot, 'private', 'child-model', 'request-history.sqlite'));
+function withRequestHistory(root,stateRoot, callback) {
+  const file = privateStateFile(stateRoot, resolvePrithaStatePathFrom({root,stateRoot}, 'private', 'child-model', 'request-history.sqlite'));
   const db = new DatabaseSync(file);
   try {
     db.exec("PRAGMA busy_timeout=2000; CREATE TABLE IF NOT EXISTS dispatched(agent TEXT, generation TEXT, request TEXT, PRIMARY KEY(agent,generation,request)) WITHOUT ROWID");
@@ -56,7 +55,7 @@ export function issueChildModelConnection({root,stateRoot,agentId,projectPath,co
   const token=randomBytes(32).toString('hex'),file=fileFor(root,stateRoot,agentId);
   withFileLock(file,()=>{
     atomicWriteFile(file,JSON.stringify({version:1,agentId,projectPath:fs.realpathSync(projectPath),configuration,contractHash,tokenHash:hash(token),createdAt:new Date().toISOString(),requests:{},usage:{requests:0,tokens:0,unknown:0}}));
-    withRequestHistory(stateRoot, db => db.prepare("DELETE FROM dispatched WHERE agent=? AND generation<>?").run(agentId, hash(token)));
+    withRequestHistory(root,stateRoot, db => db.prepare("DELETE FROM dispatched WHERE agent=? AND generation<>?").run(agentId, hash(token)));
   });
   return {PRITHA_CHILD_MODEL_URL:'http://127.0.0.1:'+port+'/api/child-model',PRITHA_CHILD_MODEL_TOKEN:token};
 }
@@ -75,7 +74,7 @@ export function readChildModelUsage({root,stateRoot,agentId}){
 export function readChildModelLastRequest({root,stateRoot,agentId}){
   try {
     if(!/^agent-[a-f0-9]{24}$/.test(agentId))return null;
-    const file=privateStateFile(stateRoot,path.join(stateRoot,'private','child-model',agentId+'.json'),{createDirectory:false});
+    const file=privateStateFile(stateRoot,resolvePrithaStatePathFrom({root,stateRoot},'private','child-model',agentId+'.json'),{createDirectory:false});
     if(!file || !fs.existsSync(file))return null;
     const grant=read(file), last=grant.lastRequest;
     return last && ['completed','failed','not-dispatched','truncated'].includes(last.state) && Number.isFinite(Date.parse(last.at))
@@ -101,12 +100,12 @@ export async function serveChildModel({root,stateRoot,token,request,readCredenti
     grant=read(file);if(grant.revokedAt || grant.tokenHash!==tokenHash)throw fail('pritha_connection_revoked');
     if(JSON.stringify(readChildModelConfiguration(grant.projectPath))!==JSON.stringify(grant.configuration) || validateGrant(grant)!==true)throw fail('pritha_connection_changed');
     const now = Date.now();
-    policy = readChildModelPolicy({stateRoot, agentId:grant.agentId});
+    policy = readChildModelPolicy({root,stateRoot, agentId:grant.agentId});
     settleAbandoned(grant, now);
     const rows = Object.entries(grant.requests);
     if(Object.hasOwn(grant.requests,request.requestId))throw fail('pritha_request_already_dispatched');
     if(rows.filter(([,r])=>r.state==='started').length>=policy.maxConcurrent || rows.filter(([,r])=>now-r.at<60000).length>=30)throw fail('provider_rate_limited');
-    withRequestHistory(stateRoot, db => {
+    withRequestHistory(root,stateRoot, db => {
       if(db.prepare("SELECT 1 FROM dispatched WHERE agent=? AND generation=? AND request=?").get(grant.agentId,tokenHash,request.requestId))throw fail('pritha_request_already_dispatched');
       if(rows.length>=950){
         const archive=db.prepare("INSERT OR IGNORE INTO dispatched VALUES(?,?,?)");
@@ -126,18 +125,13 @@ export async function serveChildModel({root,stateRoot,token,request,readCredenti
   });
   let result,dispatchedAt;
   try{
-    const selected=grant.configuration,apiKey=await readCredential(selected.connectorId);
-    // A provider reports the dated ID of a documented alias. Ask for that exact
-    // ID so the unchanged strict identity check still applies to the response,
-    // then answer the child with the model its accepted Contract selected.
-    const modelId=canonicalChildModelId(selected.connectorId,selected.modelId);
-    const upstream=modelId===selected.modelId?selected:childProviderConfiguration({childModelProvider:selected.connectorId,childModelId:modelId,childModelConnection:selected.connection,childMaxOutputTokens:selected.maxOutputTokens});
-    result=await requestChildModel(upstream,request.input,{apiKey,fetchImpl,signal,direct:true,onDispatch:()=>withFileLock(file,()=>{
+    const selected=grant.configuration,apiKey=selected.connectorId==='local'?undefined:await readCredential(selected.connectorId);
+    result=await withLocalChildModel(selected,{root,stateRoot,signal,timeoutMs:policy.totalMs}, localBaseUrl=>requestManagedChildModel(selected,request.input,{apiKey,localBaseUrl,policy,fetchImpl,signal,onDispatch:()=>withFileLock(file,()=>{
       const current=read(file), row=current.requests[request.requestId];
       if(current.revokedAt || current.tokenHash!==tokenHash || row?.state!=='started' || expired(row,Date.now()))throw fail('pritha_connection_revoked');
       dispatchedAt=Date.now();row.dispatchedAt=dispatchedAt;atomicWriteFile(file,JSON.stringify(current));
-    })});
-    return upstream===selected?result:{...result,model:selected.modelId};
+    })}));
+    return result;
   }finally{
     withFileLock(file,()=>{
       const current=read(file);if(current.tokenHash!==tokenHash || current.requests[request.requestId]?.state!=='started')return;

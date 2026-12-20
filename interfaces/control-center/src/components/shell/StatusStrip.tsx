@@ -1,6 +1,6 @@
 import { Bot, Mic, Orbit } from "lucide-react";
 import type { ComponentType } from "react";
-import type { CapabilityStatus, ControlCenterStatus } from "@/lib/control-center/types";
+import type { CapabilityStatus, ControlCenterIndicators } from "@/lib/control-center/types";
 
 type Segment = {
   icon: ComponentType<{ size?: number }>;
@@ -25,12 +25,12 @@ function capabilitySegment(status: CapabilityStatus | undefined, labels: Partial
 export function StatusStrip({
   status,
 }: {
-  status?: ControlCenterStatus;
+  status?: ControlCenterIndicators;
 }) {
   const pritha = capabilitySegment(status?.pritha.status, { failed: "Needs setup" });
-  const codex = capabilitySegment(status?.voice.codexBridge ?? status?.capabilities.codex_bridge, { manual_only: "Manual", ready: "Installed" });
-  const voice = capabilitySegment(status?.voice.realtime ?? status?.capabilities.voice_realtime, { pending_auth: "Needs key", ready: "Ready" });
-  const proactivity = capabilitySegment(status?.proactivity.status ?? status?.capabilities.proactivity, {
+  const codex = capabilitySegment(status?.voice.codexBridge, { manual_only: "Manual" });
+  const voice = capabilitySegment(status?.voice.realtime, { pending_auth: "Needs key", ready: "Ready" });
+  const proactivity = capabilitySegment(status?.proactivity.status, {
     manual_only: "Manual",
     not_installed: "Off",
     planned: "Planned",

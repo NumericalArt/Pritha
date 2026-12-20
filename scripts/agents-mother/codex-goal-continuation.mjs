@@ -111,11 +111,54 @@ async function readEvidence(lines, thread, receipt) {
     && goal.tokensUsed === totals.total_tokens - totals.cached_input_tokens);
 
   // A prior measured thread counter includes cache hits. Keep its original units and ledger key.
-  const useThreadCounter = receipt.usage_status === "measured" && receipt.usage_source === "thread-token-usage";
+  const useThreadCounter = receipt.budget_enforcement === "native-thread-total" || receipt.usage_status === "measured" && receipt.usage_source === "thread-token-usage";
   const tokens = useThreadCounter ? totals.total_tokens : goal.tokensUsed;
   requireEvidence(receipt.usage_status === "unknown" || (receipt.usage_status === "measured" && receipt.tokens_used === tokens
     && (useThreadCounter || receipt.usage_source === "goal")));
   return { tokens, source: useThreadCounter ? "thread-token-usage" : "goal" };
+}
+
+async function readRollout(thread,receipt,codexHome,inspect){
+  requireEvidence(path.isAbsolute(codexHome) && path.isAbsolute(thread.path));
+  const file=privateStateFile(codexHome,thread.path,{createDirectory:false});
+  const [directory]=path.relative(await realpath(codexHome),file).split(path.sep);
+  const archived=directory==='archived_sessions';
+  requireEvidence((archived || directory==='sessions') && path.basename(file).endsWith('-'+thread.id+'.jsonl'));
+  const handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+  try{
+    const before=await handle.stat({bigint:true});
+    requireEvidence(before.isFile() && before.nlink===1n);
+    const evidence=await inspect(handle.readLines({autoClose:false}),thread,receipt);
+    const after=await lstat(file,{bigint:true});
+    requireEvidence(after.dev===before.dev && after.ino===before.ino && after.size===before.size && after.mtimeNs===before.mtimeNs && after.ctimeNs===before.ctimeNs);
+    return {...evidence,archived};
+  }finally{await handle.close();}
+}
+
+// Reconnect can lose the live notification. Read the one identified build
+// and check its per-response totals against the final cumulative counter.
+export async function inspectFactoryBuildCounter(thread,receipt,codexHome){
+  try{
+    const [turn]=thread.turns;
+    requireEvidence(thread.turns.length===1 && thread.id===receipt.thread_id && thread.ephemeral===false
+      && turn?.id===receipt.turn_id && ['completed','interrupted','failed'].includes(turn.status)
+      && hasDeliveryInput(turn,receipt) && (!receipt.provider_observed || receipt.provider_observed===thread.modelProvider));
+    return await readRollout(thread,receipt,codexHome,async lines=>{
+      const responses=new Set(),totals=Object.fromEntries(tokenFields.map(key=>[key,0]));
+      let header=false,final;
+      for await(const line of lines){
+        const {type,payload}=JSON.parse(line);
+        if(!header){requireEvidence(type==='session_meta' && payload.id===thread.id && payload.cwd===thread.cwd);header=true;continue;}
+        requireEvidence(type!=='session_meta');
+        if(type==='token_usage_record')verifyResponse(payload,thread.id,turn.id,responses,totals);
+        if(type==='event_msg' && payload.type==='task_started')requireEvidence(payload.turn_id===turn.id);
+        if(type==='event_msg' && payload.type==='token_count' && payload.info?.total_token_usage)final=payload.info.total_token_usage;
+      }
+      requireEvidence(responses.size>0 && tokenFields.every(key=>totals[key]===final?.[key]));
+      requireEvidence(receipt.usage_status!=='measured' || receipt.usage_source==='thread-token-usage' && receipt.tokens_used===totals.total_tokens);
+      return {tokens:totals.total_tokens};
+    });
+  }catch{throw mismatch();}
 }
 
 /** Verify the exact rollout named by the bound App Server. Never scan native history or copy its contents. */
@@ -137,22 +180,7 @@ export async function inspectGoalContinuation(thread, receipt, codexHome) {
       && tail?.id && tail.id !== primary.id && tail.status === "interrupted" && tail.error == null && tail.itemsView === "full"
       && Array.isArray(tail.items) && tail.items.length === 0 && isCount(primary.completedAt)
       && isCount(tail.startedAt) && tail.startedAt >= primary.completedAt && isCount(tail.completedAt) && tail.completedAt >= tail.startedAt);
-    requireEvidence(path.isAbsolute(codexHome) && path.isAbsolute(thread.path));
-    const file = privateStateFile(codexHome, thread.path, { createDirectory: false });
-    const parts = path.relative(await realpath(codexHome), file).split(path.sep);
-    const archived = parts[0] === "archived_sessions";
-    requireEvidence((archived || parts[0] === "sessions") && path.basename(file).endsWith("-" + thread.id + ".jsonl"));
-
-    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const before = await handle.stat({ bigint: true });
-      requireEvidence(before.isFile() && before.nlink === 1n);
-      const evidence = await readEvidence(handle.readLines({ autoClose: false }), thread, receipt);
-      const after = await lstat(file, { bigint: true });
-      requireEvidence(after.dev === before.dev && after.ino === before.ino && after.size === before.size
-        && after.mtimeNs === before.mtimeNs && after.ctimeNs === before.ctimeNs);
-      return { ...evidence, archived };
-    } finally { await handle.close(); }
+    return await readRollout(thread,receipt,codexHome,readEvidence);
   } catch {
     // Filesystem errors, incomplete records and unknown runtime formats all leave the receipt unresolved.
     throw mismatch();

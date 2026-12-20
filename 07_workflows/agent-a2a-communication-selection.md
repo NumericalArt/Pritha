@@ -18,6 +18,8 @@ sources:
   - 04_standards/agent-a2a-interoperability.md
   - 03_reviews/2026-07-02-a2a-protocol-child-agent-communication-review.md
   - 01_sources/notes/2026-07-02-a2a-protocol-source-note.md
+  - 07_workflows/2026-11-15-agent-family-communication-coding-plan.md
+  - 05_decisions/2026-11-15-host-gateway-peer-delegation.md
 related:
   standards:
     - 04_standards/agent-a2a-interoperability.md

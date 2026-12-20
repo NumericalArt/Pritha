@@ -10,7 +10,7 @@ async function fixture(page:Page,claudeAlias=false,nativeFactoryReady=false,neur
   const runtime=(url:URL)=>{
     const saved=rows.find(row=>row.chatId===url.searchParams.get('chatId')),connectorId=(saved?.runtime.connectorId || url.searchParams.get('connectorId') || defaultProvider) as keyof typeof presets,preset=presets[connectorId];
     const requestedModelId=saved?.runtime.modelId || url.searchParams.get('modelId') || preset.modelId,images=claudeAlias && connectorId==='claude',modelId=images && requestedModelId==='sonnet'?'claude-sonnet-5-5':requestedModelId,effortId=saved?.effortId || url.searchParams.get('effortId') || preset.reasoningEffort,providerId=connectorId==='codex'?'desktop_bundled':connectorId+'_runtime';
-    const models=(connectorId==='openrouter'?['vendor/alpha','vendor/beta']:[images?'claude-sonnet-5-5':preset.modelId]).map(id=>({id,label:id,effortIds:connectorId==='openrouter'?['default','high']:['medium','high'],defaultEffortId:preset.reasoningEffort,serviceTierIds:connectorId==='codex'?['standard','fast']:[],inputModalities:images?['text','image']:['text']}));
+    const models=(connectorId==='openrouter'?['vendor/alpha','vendor/beta']:connectorId==='neuraldeep'?[preset.modelId,'gpt-oss-120b']:[images?'claude-sonnet-5-5':preset.modelId]).map(id=>({id,label:id,effortIds:connectorId==='openrouter'?['default','high']:['medium','high'],defaultEffortId:preset.reasoningEffort,serviceTierIds:connectorId==='codex'?['standard','fast']:[],inputModalities:images?['text','image']:['text']}));
     return {connectorId,availability:'ready',preferredProvider:providerId,effectiveProvider:providerId,effectiveProtocol:connectorId==='codex'?'app_server':'exec_resume',fallbackEnabled:false,probedAt:now,models,selected:{modelId,effortId,serviceTierId:connectorId==='codex'?url.searchParams.get('serviceTierId') || 'standard':null,sandboxMode:'read_only',approvalMode:'on_request'},providers:[{providerId,label:connectorId,locationLabel:connectorId,protocol:'app_server',availability:'ready',capabilities:{fullChat:true,factoryTools:connectorId==='codex' && nativeFactoryReady,commandApprovals:approvalReady,fileMetadata:connectorId==='codex' || images,imageInput:images,steerTurn:false,interruptTurn:true}}]};
   };
   const envelope=(data:any)=>({apiVersion:'1',requestId:'fixture',data});
@@ -30,7 +30,7 @@ async function fixture(page:Page,claudeAlias=false,nativeFactoryReady=false,neur
     const turn={turnId:'turn_'+index,clientMessageId:input.clientMessageId,status:'completed',userMessage:{id:'message_'+index,role:'user',markdown:input.input[0].text,status:'completed',createdAt:now},items:[],pendingRequestIds:[],startedAt:now,error:null},accepted={turn,streamUrl:`/api/codex-chat/v1/threads/${chatId}/events`};
     await pending.route.fulfill({status:202,json:envelope(pending.body.initialTurn?{detail:detail(chatId),accepted}:accepted)});
   }
-  return {requests,previews,finish,setApprovalReady(value:boolean){approvalReady=value;},hold(){holdPreview=true;},async release(index:number){const entry=previews[index];await entry.route.fulfill({json:envelope(runtime(entry.url))});},changeDefault(id:string){defaultProvider=id;},writes:()=>settingsWrites};
+  return {requests,previews,finish,detail,setApprovalReady(value:boolean){approvalReady=value;},hold(){holdPreview=true;},async release(index:number){const entry=previews[index];await entry.route.fulfill({json:envelope(runtime(entry.url))});},changeDefault(id:string){defaultProvider=id;},writes:()=>settingsWrites};
 }
 async function newDraft(page:Page,width=1440){
   await expect(page.locator('.codex-composer textarea')).toBeEnabled();
@@ -155,7 +155,7 @@ for(const width of [1440,390])test(`factory subject and phase are visible, valid
   await page.getByLabel('Chat subject',{exact:true}).selectOption('child');await composer.fill('Original request, no special prompt headers.');await expect(send).toBeDisabled();
   const slug=page.getByLabel('Child agent slug');await slug.fill('../neighbor');await expect(slug).toHaveAttribute('aria-invalid','true');await composer.press('Enter');expect(f.requests).toHaveLength(0);
   await slug.fill('paper-radar');await page.getByLabel('Factory phase').selectOption('scaffold');await expect(send).toBeEnabled();
-  await expect(page.getByRole('note').filter({hasText:'Artifact approvals are separate'})).toContainText('separate approvals and a passing gate');
+  await expect(page.getByRole('note').filter({hasText:'Artifact approvals are separate'})).toContainText('recorded document and research policy');
   await page.locator('.factory-chat-selector').screenshot({path:`test-results/factory-selection-${width}.png`});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await send.click();await expect.poll(()=>f.requests.length).toBe(1);expect(f.requests[0].body.subject).toEqual({kind:'child',slug:'paper-radar',phase:'scaffold'});expect(f.requests[0].body.initialTurn.input[0].text).toBe('Original request, no special prompt headers.');
   await expect(slug).toBeDisabled();await f.finish(0,'chat_openrouter_child');await expect(page.getByLabel('Factory task context')).toContainText('paper-radar · Scaffold');await expect(page.getByLabel('Chat subject',{exact:true})).toHaveCount(0);
@@ -166,6 +166,30 @@ test('parallel new drafts keep independent factory subjects while a late first c
   await newDraft(page);await expect(page.getByLabel('Chat subject',{exact:true})).toHaveValue('self');await page.getByLabel('Chat subject',{exact:true}).selectOption('child');await page.getByLabel('Child agent slug').fill('second-child');await page.getByLabel('Factory phase').selectOption('interview');await composer.fill('Second child interview');await page.getByRole('button',{name:'Send',exact:true}).click();await expect.poll(()=>f.requests.length).toBe(2);
   expect(f.requests.map(entry=>entry.body.subject)).toEqual([{kind:'child',slug:'first-child',phase:'contract'},{kind:'child',slug:'second-child',phase:'interview'}]);
   await f.finish(1,'chat_codex_second_child');await f.finish(0,'chat_codex_first_child');await expect(page).toHaveURL(/chat_codex_second_child/);await expect(page.getByLabel('Factory task context')).toContainText('second-child · Interview');
+});
+
+test('a refused first factory turn opens its bound chat and preserves the draft without a second model request',async({page})=>{
+  const f=await fixture(page,false,true);
+  await page.goto('/task-chat?group=my_chats&chat=chat_native_saved');
+  await newDraft(page);
+  await page.getByLabel('Create new agent',{exact:true}).check();
+  await page.getByLabel('New agent slug').fill('small-budget-agent');
+  await page.getByLabel('Preparation and build token limit').fill('1000');
+  const composer=page.locator('.codex-composer textarea'),prompt='Create a local line counter.';
+  await composer.fill(prompt);await page.getByRole('button',{name:'Send',exact:true}).click();
+  await expect.poll(()=>f.requests.length).toBe(1);
+  const first=f.requests[0],chatId='chat_factory_small_budget';
+  expect(first.body.factoryIntent.maxTokens).toBe(1000);
+  await first.route.fulfill({status:409,json:{apiVersion:'1',error:{requestId:'limit-refused',code:'factory_budget_input_headroom',message:'Review the shared factory limit.',retryable:false}}});
+  await expect.poll(()=>f.requests.length).toBe(2);
+  const binding=f.requests[1],{initialTurn,...settings}=first.body;
+  expect(initialTurn.input[0].text).toBe(prompt);
+  expect(binding.body).toEqual({...settings,settings:initialTurn.settings});
+  expect(binding.route.request().headers()['idempotency-key']).toBe(first.route.request().headers()['idempotency-key']);
+  await binding.route.fulfill({json:{apiVersion:'1',requestId:'chat-replayed',data:f.detail(chatId)}});
+  await expect(page).toHaveURL(new RegExp(chatId));
+  await expect(composer).toHaveValue(prompt);
+  expect(f.requests).toHaveLength(2);
 });
 
 for(const width of [1440,390])test(`explicit Create new agent sends only its intent and replays unchanged at ${width}px`,async({page})=>{
@@ -193,9 +217,18 @@ test('factory mode can be disabled after capabilities change and an unsupported 
 for(const connectorId of ['codex','neuraldeep'])test(`new agent intent survives provider selection for ${connectorId}`,async({page})=>{
   const f=await fixture(page,false,true,true);await page.goto('/task-chat');await newDraft(page);
   await page.getByLabel('New chat provider',{exact:true}).selectOption(connectorId);
+  // The NeuralDeep preset says xhigh; this model offers medium and high, so the draft uses high.
+  await expect(page.getByLabel('New chat reasoning',{exact:true})).toHaveValue(connectorId==='neuraldeep'?'high':'medium');
   await page.getByLabel('Create new agent',{exact:true}).check();await page.getByLabel('New agent slug').fill('provider-counter');
+  // A model that could not call the factory tools is named before the chat exists (2026-11-15).
+  if(connectorId==='neuraldeep'){
+    const advice=page.getByTestId('factory-model-advice');await expect(advice).toHaveCount(0);
+    await page.getByLabel('New chat model',{exact:true}).selectOption('gpt-oss-120b');await expect(advice).toContainText('gpt-oss-120b has not reliably called Pritha\'s factory tools');
+    await page.getByLabel('New chat model',{exact:true}).selectOption('nd-fixture');await expect(advice).toHaveCount(0);
+  }
   await page.locator('.codex-composer textarea').fill('Create a separate local counter agent.');await page.getByRole('button',{name:'Send',exact:true}).click();
   await expect.poll(()=>f.requests.length).toBe(1);const body=f.requests[0].body;
   expect(body.connectorId).toBe(connectorId);expect(body.factoryIntent).toEqual({action:'create-new-agent',slug:'provider-counter'});expect(body.workspace).toEqual({mode:'read-only'});
+  expect(body.initialTurn.settings.effortId).toBe(connectorId==='neuraldeep'?'high':'medium');
   expect(body.subject).toBeUndefined();await f.finish(0,'chat_'+connectorId+'_factory');
 });

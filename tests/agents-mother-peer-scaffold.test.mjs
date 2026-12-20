@@ -11,7 +11,7 @@ import path from "node:path";
 import { communicationContractSection, delegatesToPeers } from "../scripts/agents-mother/communication.mjs";
 import { contractData, validateContract } from "../scripts/agents-mother/contract.mjs";
 import { validateProductTrial } from "../scripts/agents-mother/factory-product-trial.mjs";
-import { PEER_DELEGATION_PROTOCOL } from "../scripts/agents-mother/scaffold/peer-client.mjs";
+import { PEER_DELEGATION_PROTOCOL, hostTrialGuidance } from "../scripts/agents-mother/host-trial-guidance.mjs";
 import { assertScaffoldCapability, scaffoldCapability } from "../scripts/agents-mother/scaffold/capabilities.mjs";
 import { generatedAgentFiles } from "../scripts/agents-mother/scaffold/index.mjs";
 import {
@@ -39,7 +39,7 @@ function temporary(t) {
  * for a communication choice, read back the way scaffold reads it. */
 function llmContract(t, communication) {
   const directory = temporary(t), file = path.join(directory, "contract.md");
-  const legacy = readFileSync("tests/fixtures/contracts/legacy-llm-app-contract.txt", "utf8").replaceAll("<DATE>", "2026-11-30").replace("<AGENT_ID>", `agent-${"a".repeat(24)}`);
+  const legacy = readFileSync("tests/fixtures/contracts/pritha-connected-llm-app-contract.txt", "utf8").replaceAll("<DATE>", "2026-11-30").replace("<AGENT_ID>", `agent-${"a".repeat(24)}`);
   const text = legacy.replace("## Harness inventory", `${communicationContractSection(communication)}## Harness inventory`);
   assert.equal(text === legacy, communication === undefined || communication.mode === "disabled");
   writeFileSync(file, text);
@@ -145,16 +145,18 @@ test("files: a client gets the peer client, its record, a manifest marker and th
   assert.equal(CHILD_COMMUNICATION_SCHEMA, recorded.schema);
   assert.doesNotMatch(got.get(CHILD_COMMUNICATION_PATH), /agent-|agent_id|https?:|127\.0\.0\.1|token|PRITHA_/i);
 
-  // The manifest gains only the peer connection.
+  // The manifest gains one key and keeps the model connection the provider step wrote.
   const manifest = jsonOf(files, "operations/manifest.json"), { peer_connection: peerConnection, ...rest } = manifest;
   assert.deepEqual(peerConnection, { mode: "pritha" });
   assert.deepEqual(rest, jsonOf(without, "operations/manifest.json"));
-  assert.equal(Object.keys(manifest).at(-1), "peer_connection");
+  assert.deepEqual(Object.keys(manifest).slice(-2), ["model_connection", "peer_connection"]);
+  assert.equal(manifest.model_connection.mode, "pritha");
   assert.equal(got.get("operations/manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 
   // AGENTS.md keeps every earlier byte and ends with the one section.
   const agents = got.get("AGENTS.md");
   assert.equal(agents, `${base.get("AGENTS.md")}${SECTION}${PEER_DELEGATION_PROTOCOL} Capabilities this agent may ask for: \`${SUMMARIZE}\`.\n`);
+  assert.match(base.get("AGENTS.md"), /## Pritha model connection/);
   assert.doesNotMatch(base.get("AGENTS.md"), /peer/i);
 
   // The child's own structure test now requires the new files.
@@ -303,7 +305,10 @@ test("protocol: the builder's text names each rule and agrees with the client it
   assert.notEqual(keys[0], keys[2]);
 
   // The text is repair feedback for the verifier that exercises delegation (v3), not for the v2 one.
-
+  const plan = provenance => ({ trials: [{ id: "product", verifierInputs: [{ path: "verification/product.mjs", provenance }] }] });
+  assert.deepEqual(hostTrialGuidance(plan("host-template:api-cli-product-v2"), [{ id: "product", status: "failed" }]), []);
+  assert.deepEqual(hostTrialGuidance(plan("host-template:api-cli-product-v3"), [{ id: "product", status: "failed" }]), [{ id: "product-host-protocol", status: "feedback", message: text }]);
+  assert.deepEqual(hostTrialGuidance(plan("host-template:api-cli-product-v3"), [{ id: "another", status: "failed" }]), []);
 });
 
 test("project: the generated client project is complete, and the copied client runs there without a connection", t => {

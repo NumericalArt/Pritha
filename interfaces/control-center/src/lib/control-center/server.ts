@@ -1,9 +1,9 @@
-import {childProviderConfiguration} from "../../../../../scripts/lib/child-provider-configuration.mjs";
 import { acquireChildRuntimeLock } from "../../../../../scripts/lib/child-runtime-lock.mjs";
-import { issueChildModelConnection, revokeChildModelConnection, serveChildModel, type ChildModelGrant } from "../../../../../scripts/lib/child-model-broker.mjs";
-import { readPrithaChildCredential } from "../../../../../scripts/lib/pritha-child-credentials.mjs";
+import { declaredHealthPorts, sharedHealthPorts } from "./fleet-health";
+import {verifyCreationAuthority} from '../../../../../scripts/agents-mother/factory-creation-authority.mjs';
+import { webUrl, type BrowserAgent } from "../agent-browser";
+import { scheduleControl } from "../proactivity/scheduler-state";
 import { resolvePrithaMemoryDatabase } from "../pritha-paths";
-import { approvedFamilyContract, hasFamilyGrant, issueFamilyConnection, revokeFamilyConnection } from "../../../../../scripts/family-memory/access.mjs";
 import { installedPrithaVersion } from "./version";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
@@ -25,6 +25,8 @@ import type {
   ControlCenterAgentControl,
   ControlCenterCommandReadiness,
   ControlCenterAgent,
+  ControlCenterAgentSummary,
+  ControlCenterOverview,
   ControlCenterCapabilities,
   ControlCenterDiagnostics,
   ControlCenterFleetManualAuditResult,
@@ -60,18 +62,22 @@ import type {
 import { getPrithaRealtimeStatus } from "../realtime/pritha-runtime";
 import { runAsyncProbe, createProbeCache, sharedProbeCache } from "../../../../../scripts/lib/async-probe.mjs";
 import { credentialFilePath, normalizeCredentialTarget, readCredentialFile, updateCredentialFile } from "../../../../../scripts/lib/credential-store.mjs";
-import {childCredentialConfiguration, type ChildCredentialConfiguration} from '../../../../../scripts/lib/child-provider-configuration.mjs';
+import {childCredentialConfiguration,childProviderConfiguration, type ChildCredentialConfiguration} from '../../../../../scripts/lib/managed-child-configuration.mjs';
+import {issueChildModelConnection,readChildModelLastRequest,revokeChildModelConnection,serveChildModel,type ChildModelGrant} from '../../../../../scripts/lib/child-model-broker.mjs';
+import { approvedFamilyContract, hasFamilyGrant, issueFamilyConnection, revokeFamilyConnection } from '../../../../../scripts/family-memory/access.mjs';
 import {interactionTaskContext,peerStartEnvironment,revokePeerAccess,serveA2aHttpRequest,servePeerHttpRequest,trackInteraction} from '../../../../../scripts/agent-communication/host.mjs';
 import {withAgentCommunication} from '../../../../../scripts/agent-communication/agent-view.mjs';
+import {readPrithaChildCredential,prithaChildConnections} from '../../../../../scripts/lib/pritha-child-credentials.mjs';
 import {childInteractionDefinition,requestChildProduct} from '../../../../../scripts/lib/child-interaction.mjs';
 import { projectAgentCardIdentity } from "../../../../../scripts/agents-mother/card-projection.mjs";
 import { resolveToolServerManifest, toolServerLaunchEnvironment, toolServerRuntimeBinding } from "../../../../../scripts/agents-mother/tool-server-runtime.mjs";
 import { deliveryStateView } from "./delivery-state";
+import { readDeveloperConsole } from "./dev-console";
 import { readAgentCatalog, findCatalogAgent, currentAgentMission, readCatalogArtifact, readIdentityEvidence, agentOperationsApplicability, type CatalogAgent } from "../../../../../scripts/agents-mother/identity.mjs";
 
 import { outcomeDocumentLock as currentOutcomeDocumentLock } from "../../../../../scripts/agents-mother/outcome-lock.mjs";
 import { readAgentResultReadinessAsync } from "../../../../../scripts/agents-mother/result-readiness-async.mjs";
-import { readProjectMetadataAsync, unavailableProjectMetadata, type ProjectMetadata, type ProjectMetadataFile } from "../../../../../scripts/agents-mother/project-metadata-async.mjs";
+import { readProjectManifestAsync, readProjectMetadataAsync, unavailableProjectMetadata, type ProjectMetadata, type ProjectMetadataFile } from "../../../../../scripts/agents-mother/project-metadata-async.mjs";
 
 type RegistryRecord = CatalogAgent & { routeAliases: string[] };
 
@@ -108,6 +114,7 @@ type OperationsCredentialDefinition = {
 };
 
 type OperationsManifest = {
+  scaffold_adapter?: string;
   agent_kind?: string;
   agent_id?: string;
   ui_port?: number;
@@ -146,6 +153,7 @@ type OperationsManifest = {
   health_url?: string;
   healthcheck_command?: string;
   external_url?: string;
+  browser_ui?: { embed_origins?: string[]; embed_paths?: string[] };
   tool_server?: boolean;
   adapter_type?: string;
   job_runner_command?: string;
@@ -617,7 +625,7 @@ function currentContractFingerprint(text: string) {
 
 function outcomeApprovalIntegrity(root: string, outcomePath: string, fallbackContractPath: string | null, outcomeText: string): { valid: boolean; reason?: string; approvalId?: string } {
   const outcomeFront = frontmatter(outcomeText);
-  if (scalarValue(outcomeFront, "outcome_spec_status") !== "approved" || scalarValue(outcomeFront, "approved_by") !== "user") {
+  if (scalarValue(outcomeFront, "outcome_spec_status") !== "approved" || !["user","pritha"].includes(scalarValue(outcomeFront, "approved_by") || "")) {
     return { valid: false, reason: "Outcome Spec is not independently approved" };
   }
   const semanticLock = scalarValue(outcomeFront, "outcome_semantic_lock");
@@ -662,7 +670,8 @@ function outcomeApprovalIntegrity(root: string, outcomePath: string, fallbackCon
     && event.contract_fingerprint === contractFingerprint
     && event.semantic_lock === semanticLock
     && event.document_lock === documentLock
-    && event.approved_by === "user"
+    && event.approved_by === scalarValue(outcomeFront,"approved_by")
+    && (event.approved_by === "user" || event.approved_by === "pritha" && verifyCreationAuthority(event.creation_authority,{fullPath:boundContractPath,technicalSlug:bodyFieldValue(contractText,"Technical slug"),targetFolder:bodyFieldValue(contractText,"Target folder")},outcomePath,{root,stateRoot:resolvePrithaStateRoot(root)}))
     && typeof event.approval_id === "string" && event.approval_id.length > 0
   ));
   return matched
@@ -712,14 +721,14 @@ function findProfile(_root: string, agent: RegistryRecord) {
 }
 
 function findContract(_root: string, agent: RegistryRecord) {
-  return agent.artifacts.find((artifact) => artifact.type === "agent-contract")?.path || null;
+  return agent.contractSource || null;
 }
 
 function approvedChildModel(root:string,agentId:string){
   return acceptedCardModel(root,findCatalogAgent(readAgentCatalog({root,fresh:true}),agentId));
 }
 function acceptedCardModel(root:string, record:CatalogAgent|null){
-  const artifact=record?.artifacts.find(a=>a.type==='agent-contract' && a.fm.status==='accepted');
+  const artifact=record?.artifacts.find(a=>a.path===record.contractSource && a.type==='agent-contract' && a.fm.status==='accepted');
   if(!record || !artifact || record.identityStatus==='conflict')return null;
   const text=readCatalogArtifact(record,artifact.path,{root});
   const configuration=childProviderConfiguration({childModelProvider:bodyFieldValue(text,'Child model provider') || 'none',childModelId:bodyFieldValue(text,'Child model ID'),childModelConnection:bodyFieldValue(text,'Child model connection'),childMaxOutputTokens:bodyFieldValue(text,'Child maximum output tokens')});
@@ -738,8 +747,7 @@ export async function runChildModelRequest(token:string,request:unknown,signal?:
 
 async function childInteractionContext(agentId:string){
   const {status,agent}=await getControlCenterAgent(agentId);if(!agent)return null;
-  const record=findCatalogAgent(readAgentCatalog({root:status.root,fresh:true}),agent.id);
-  if(record?.identityStatus==='conflict')return null;
+  const record=findCatalogAgent(readAgentCatalog({root:status.root}),agent.id);
   // While a revision is being built, two Outcomes are approved. The form belongs to the one whose
   // protected verifier is the file in the project, i.e. the applied version, never to the pending one.
   const outcomes=record?.artifacts.filter(a=>a.type==='agent-outcome-spec' && a.fm.status==='approved') || [];
@@ -751,11 +759,14 @@ async function childInteractionContext(agentId:string){
     if(definition)break;
   }
   if(!definition)return null;
-  return {agent,definition,projectPath:record.projectPath,root:status.root,authoredId:record.agentId};
+  const model=approvedChildModel(status.root,agent.id);
+  return {agent,definition,projectPath:record.projectPath,root:status.root,authoredId:record.agentId,model:model?{provider:model.configuration.connectorId,model:model.configuration.modelId,connection:model.configuration.connection || 'child-owned'}:null};
 }
 export async function getAgentInteraction(agentId:string){
   const context=await childInteractionContext(agentId);if(!context)return null;
-  return {examples:context.definition.examples,running:context.agent.ui.activity==='active',verified:context.agent.resultReadiness?.verification.status==='verified'};
+  const root=resolvePrithaRoot();
+  const connection=context.model?.connection==='pritha'?prithaChildConnections({root,stateRoot:resolvePrithaStateRoot(root)}).find(row=>row.provider===context.model?.provider):null;
+  return {examples:context.definition.examples,model:context.model,connection,running:context.agent.ui.activity==='active',verified:context.agent.resultReadiness?.verification.status==='verified'};
 }
 export async function runAgentInteraction(agentId:string,input:unknown,signal?:AbortSignal){
   const context=await childInteractionContext(agentId);
@@ -779,8 +790,14 @@ export async function runA2aRequest(request:Request,agent:string){
   return serveA2aHttpRequest(request,{root:resolvePrithaRoot(),agent});
 }
 
-function findOutcomeSpec(_root: string, agent: RegistryRecord) {
-  return agent.artifacts.find((artifact) => artifact.type === "agent-outcome-spec")?.path || null;
+function findOutcomeSpec(root: string, agent: RegistryRecord) {
+  // A revised agent has several Outcomes, and they can carry the same date. The card
+  // describes the one in force: an approved Outcome that no other approved one replaces.
+  const outcomes = agent.artifacts.filter((artifact) => artifact.type === "agent-outcome-spec");
+  const approved = outcomes.filter((artifact) => artifact.fm?.status === "approved");
+  const replaced = new Set(approved.flatMap((artifact) => Array.isArray(artifact.fm?.supersedes)
+    ? artifact.fm.supersedes.filter((entry): entry is string => typeof entry === "string" && Boolean(entry)).map((entry) => path.resolve(root, entry)) : []));
+  return (approved.find((artifact) => !replaced.has(artifact.path)) || approved[0] || outcomes[0])?.path || null;
 }
 
 function findDeliveryReport(_root: string, agent: RegistryRecord) {
@@ -1591,6 +1608,34 @@ function liveRegistryRecords(_root: string, records: RegistryRecord[]) {
   return records;
 }
 
+function isChildAgent(agent: { name: string }) {
+  return agent.name !== "Techscope" && agent.name !== "Pritha";
+}
+
+function selectedAuditRecords(root: string, ids: string[], records = parseRegistry(root, true).records) {
+  const selected = new Set(ids);
+  return liveRegistryRecords(root, records)
+    .filter(record => selected.has(record.id) && isChildAgent(record) && record.identityStatus !== "conflict");
+}
+
+export function resolveManualAuditTargets(ids: string[]) {
+  return selectedAuditRecords(resolvePrithaRoot(), ids).map(({ id, name }) => ({ id, name }));
+}
+
+export async function readManualAuditEvidence(ids: string[]) {
+  const root = resolvePrithaRoot();
+  const catalog = parseRegistry(root, true).records;
+  const records = selectedAuditRecords(root, ids, catalog);
+  const agents = new Map<string, ControlCenterAgent | null>();
+  if (records.length) {
+    const access = accessLinks();
+    const fleet = fleetProjectMetadata(root, catalog, records);
+    const evidence = await Promise.allSettled(records.map(record => buildAgent(root, record, access, fleet)));
+    evidence.forEach((item, index) => agents.set(records[index].id, item.status === "fulfilled" ? item.value : null));
+  }
+  return { root, agents, generatedAt: new Date().toISOString() };
+}
+
 function findSiblingFolder(root: string, agentId: string) {
   const agent = findCatalogAgent(readAgentCatalog({ root, fresh: true }), agentId);
   return agent?.projectPath && agent.identityStatus !== "conflict"
@@ -1610,10 +1655,13 @@ function localHealthUrls(manifest: OperationsManifest | null) {
     urls.add(`${base}/health`);
     urls.add(base);
   }
-  return [...urls].filter((url) => /^http:\/\/(127\.0\.0\.1|localhost):\d+/.test(url));
+  return [...urls].filter(value=>{
+    try{const u=new URL(value);return u.protocol==="http:" && ["localhost","127.0.0.1","[::1]"].includes(u.hostname) && !u.username && !u.password;}
+    catch{return false;}
+  });
 }
 
-async function probeHealth(manifest: OperationsManifest | null) {
+async function probeHealth(manifest: OperationsManifest | null, expected?: {project:string;siblings:Set<string>}) {
   const urls = localHealthUrls(manifest);
   if (urls.length === 0) return { status: "unknown" as const, detail: "No local health URL available" };
 
@@ -1623,21 +1671,27 @@ async function probeHealth(manifest: OperationsManifest | null) {
         method: "GET",
         cache: "no-store",
         signal: AbortSignal.timeout(650),
-        ...(manifest?.agent_kind === "tool-server" ? { redirect: "error" as const } : {}),
+        redirect: "error",
       });
-      if (response.ok && manifest?.agent_kind === "tool-server") {
-        const reader = response.body?.getReader();
-        if (!reader || !manifest.agent_id) { await reader?.cancel(); continue; }
-        const chunks: Uint8Array[] = []; let size = 0, tooLarge = false;
-        while (true) {
-          const item = await reader.read(); if (item.done) break;
-          size += item.value.byteLength;
-          if (size > 16_384) { tooLarge = true; await reader.cancel(); break; }
+      const tool=manifest?.agent_kind==="tool-server";
+      const jsonHealth=expected && /^application\/json\b/i.test(response.headers.get("content-type") || "") && /\/health\/?$/.test(new URL(url).pathname);
+      if (response.ok && (tool || jsonHealth)) {
+        const reader=response.body?.getReader();
+        if (!reader) continue;
+        const chunks:Uint8Array[]=[];let size=0;
+        for(;;){
+          const item=await reader.read();if(item.done)break;
+          size+=item.value.length;
+          if(size>16384){await reader.cancel();break;}
           chunks.push(item.value);
         }
-        if (tooLarge) continue;
-        const identity = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-        if (identity.agent_id !== manifest.agent_id) continue;
+        if(size>16384)continue;
+        const body=JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const otherId=typeof body?.agent_id==="string" && manifest?.agent_id && body.agent_id!==manifest.agent_id;
+        const otherService=expected && typeof body?.service==="string" && expected.siblings.has(body.service) && body.service!==expected.project;
+        if(otherId || otherService || (tool && (!manifest?.agent_id || body?.agent_id!==manifest.agent_id))){
+          return {status:"failed" as const,issue:"identity_mismatch" as const,checkedUrl:url,detail:"The health endpoint responded with a different agent identity."};
+        }
       }
       if (response.ok) return { status: "ok" as const, checkedUrl: url, detail: `HTTP ${response.status}` };
     } catch {
@@ -2124,9 +2178,28 @@ async function operationalReadiness(params: {
     };
   }
 
+  // A service this Control Center can start itself is simply not running
+  // between Stop and the next Start. That is its ordinary resting state, so it
+  // is not reported as a defect; only a runtime nobody here can start is blocked.
+  const implemented = manifest.outcome_status !== "implementation-required" && manifest.control_center_contract?.status !== "implementation-required";
+  if (implemented && health.status === "failed" && Boolean(manifest.control_center_managed)
+    && classifyCommandReadiness(manifest.start_command) === "structured_executable") {
+    return {
+      status: "stopped",
+      summary: "The agent is not running. Start it from its card or send a request from Try this agent.",
+      runtime,
+      access: accessReady,
+      checks,
+      blockers,
+      nextActions,
+    };
+  }
+
   return {
     status: "blocked",
-    summary: health.checkedUrl || health.detail || "Local runtime is not ready.",
+    summary: !implemented ? "The project still contains a scaffold; the verified build is not applied yet."
+      : health.status === "failed" ? `The local endpoint did not respond${health.checkedUrl ? `: ${health.checkedUrl}` : "."}`
+      : health.detail || "Local runtime is not ready.",
     runtime,
     access: accessReady,
     checks,
@@ -2149,15 +2222,19 @@ function hasScheduledWork(record: RegistryRecord, manifest: OperationsManifest |
   return Boolean(manifest?.schedule_command || manifest?.job_runner_command || /\b(cron|schedule|scheduled|queue-watcher|heartbeat)\b/.test(text));
 }
 
+function isScaffold(record: RegistryRecord, manifest: OperationsManifest | null, definitionWithoutProject: boolean) {
+  if (manifest?.outcome_status === "implementation-required" || manifest?.control_center_contract?.status === "implementation-required") return true;
+  return definitionWithoutProject && !isExternalDeployment(record, manifest);
+}
+
 function classifyRuntime(
   record: RegistryRecord,
   folder: { absolutePath: string } | null,
   manifest: OperationsManifest | null,
   lifecycle: LifecycleMetadata,
 ): ControlCenterAgentControl["runtimeKind"] {
-  if (manifest?.outcome_status === "implementation-required" || manifest?.control_center_contract?.status === "implementation-required") return "scaffold";
+  if (isScaffold(record, manifest, !folder && (lifecycle.profile.status === "ready" || lifecycle.contract.status === "ready"))) return "scaffold";
   if (isExternalDeployment(record, manifest)) return "external_service";
-  if (!folder && (lifecycle.profile.status === "ready" || lifecycle.contract.status === "ready")) return "scaffold";
   if (manifest?.local_upstream_url) return "web_service";
   if (manifest?.tool_server || /\bmcp\b|\btool\b/.test(record.interface.toLowerCase())) return "tool_server";
   if (manifest?.adapter_type || /\btelegram\b|\bvoice adapter\b|\bemail\b/.test(record.interface.toLowerCase())) return "interface_adapter";
@@ -2315,30 +2392,109 @@ function readinessIssueText(readiness: ControlCenterAgent["readiness"]) {
   return undefined;
 }
 
-async function buildAgent(root: string, record: RegistryRecord, access: AccessLinkState): Promise<ControlCenterAgent> {
+// Keep filesystem stalls and credential stores off the directory read path. Bound
+// each batch so one large catalog cannot fill the diagnostic worker queue.
+async function readCatalogManifests(root: string, records: RegistryRecord[]) {
+  const rows: { record: RegistryRecord; read: ProjectMetadata["manifest"] }[] = [];
+  const batchSize = 16;
+  for (let offset = 0; offset < records.length; offset += batchSize) {
+    rows.push(...await Promise.all(records.slice(offset, offset + batchSize).map(async record => ({
+      record,
+      read: record.projectPath && record.identityStatus !== "conflict"
+        ? await readProjectManifestAsync(record.projectPath, { codeRoot: root })
+        : { manifest: null, present: false, issue: null },
+    }))));
+  }
+  return rows;
+}
+
+async function fleetProjectMetadata(root: string, catalog: RegistryRecord[], targets: RegistryRecord[]) {
+  const selected = new Set(targets.map(record => record.id));
+  const metadata = new Map<string, ProjectMetadata>();
+  const projects = catalog.filter((record): record is RegistryRecord & { projectPath: string } => Boolean(record.projectPath));
+  const detailed = Promise.all(projects.filter(record => selected.has(record.id)).map(async record => {
+    const value = record.identityStatus === "conflict" ? unavailableProjectMetadata() : await readProjectMetadataAsync(record.projectPath, { codeRoot: root });
+    metadata.set(record.id, value);
+    return { record, read: value.manifest };
+  }));
+  const siblings = readCatalogManifests(root, projects.filter(record => !selected.has(record.id)));
+  const [detailRows, siblingRows] = await Promise.all([detailed, siblings]);
+  const rows = [...detailRows, ...siblingRows].map(({ record, read }) => {
+    let manifest = read.manifest as OperationsManifest | null;
+    try { manifest = resolveToolServerManifest(manifest); }
+    catch { manifest = null; }
+    return { project: record.projectPath!, manifest };
+  });
+  return { metadata, shared: sharedHealthPorts(rows), siblings: new Set(rows.map(row => path.basename(row.project))) };
+}
+
+function normalizedManifest(read: { manifest: unknown; issue: string | null }) {
+  try {
+    const manifest = resolveToolServerManifest(read.manifest as OperationsManifest | null);
+    toolServerRuntimeBinding(manifest);
+    return { manifest, issue: read.issue };
+  } catch {
+    return { manifest: null, issue: "tool-server-runtime-invalid" };
+  }
+}
+
+async function observeAgent(root: string, record: RegistryRecord, manifest: OperationsManifest | null, manifestIssue: string | null,
+  fleet: { shared: Set<number>; siblings: Set<string> }) {
   const folder = record.projectPath ? { name: path.basename(record.projectPath), absolutePath: record.projectPath } : null;
-  const [projectMetadata, resultReadiness] = await Promise.all([
-    folder && record.identityStatus !== "conflict"
-      ? readProjectMetadataAsync(folder.absolutePath, { codeRoot: root }) : unavailableProjectMetadata(),
+  const applicability = agentOperationsApplicability(record, manifest, { root });
+  const noRuntimeRequired = Boolean(folder && !manifest && applicability.manifestRequired === false && !manifestIssue);
+  const portConflict = declaredHealthPorts(manifest).some(port => fleet.shared.has(port));
+  const health: ControlCenterAgent["health"] = portConflict
+    ? { status: "failed", issue: "port_conflict", detail: "Multiple agent projects declare this local port." }
+    : folder ? await probeHealth(manifest, { project: folder.name, siblings: fleet.siblings }) : { status: "not_checked" as const, detail: "Missing folder" };
+  const uiState = noRuntimeRequired ? { state: "alive" as const, activity: "unknown" as const } : agentUiState(Boolean(folder), manifest, health.status);
+  return { folder, applicability, noRuntimeRequired, portConflict, health, uiState };
+}
+
+function neighboringProject(record: RegistryRecord) {
+  return Boolean(record.projectPath && !record.artifacts.length && !record.agentId && record.diagnostics.includes("legacy-folder-attribution"));
+}
+
+function agentBrowserManifest(manifest: OperationsManifest | null, access: AccessLinkState, folder: boolean): Pick<BrowserAgent, "browser" | "url"> {
+  const localUrl = manifest?.local_upstream_url;
+  const tailscaleUrl = agentTailscaleUrl(manifest, localUrl, access);
+  const external = webUrl(manifest?.external_url);
+  const externalUrl = external?.protocol === "https:" && !external.search && !external.hash ? external.href : undefined;
+  const origins = manifest?.browser_ui?.embed_origins;
+  const browserOrigins = Array.isArray(origins) ? origins.filter(value => typeof value === "string" && webUrl(value)?.origin === value) : [];
+  const paths = manifest?.browser_ui?.embed_paths;
+  const browserPaths = Array.isArray(paths) ? paths.filter(value => typeof value === "string" && value.startsWith("/") && !value.startsWith("//")) : undefined;
+  return {
+    url: localUrl || tailscaleUrl || externalUrl
+      ? { status: "available", local: localUrl, tailscale: tailscaleUrl, external: externalUrl }
+      : { status: "unavailable", reason: folder ? "No local URL in operations manifest" : "Missing folder" },
+    browser: {
+      embedOrigins: browserOrigins,
+      embedPaths: browserPaths,
+      apiOnly: manifest?.scaffold_adapter === "api-process-v1",
+    },
+  };
+}
+
+async function buildAgent(root: string, record: RegistryRecord, accessPromise: Promise<AccessLinkState>, fleetPromise: ReturnType<typeof fleetProjectMetadata>): Promise<ControlCenterAgent> {
+  const [fleet, resultReadiness, access] = await Promise.all([
+    fleetPromise,
     readAgentResultReadinessAsync(record.id, {
       root, codeRoot: root, stateRoot: resolvePrithaStateRoot(root), agentParent: resolvePrithaAgentParent(root),
     }),
+    accessPromise,
   ]);
+  const projectMetadata = fleet.metadata.get(record.id) ?? unavailableProjectMetadata();
   const manifestRead = projectMetadata.manifest;
-  let manifest = manifestRead.manifest as OperationsManifest | null;
-  try { manifest = resolveToolServerManifest(manifest); toolServerRuntimeBinding(manifest); }
-  catch { manifest = null; manifestRead.issue = "tool-server-runtime-invalid"; }
-  const applicability = agentOperationsApplicability(record, manifest, { root });
-  const noRuntimeRequired = Boolean(folder && !manifest && applicability.manifestRequired === false && !manifestRead.issue);
-  const health = folder ? await probeHealth(manifest) : { status: "not_checked" as const, detail: "Missing folder" };
-  const uiState = noRuntimeRequired ? { state: "alive" as const, activity: "unknown" as const } : agentUiState(Boolean(folder), manifest, health.status);
+  const { manifest, issue: manifestIssue } = normalizedManifest(manifestRead);
+  const { folder, applicability, noRuntimeRequired, portConflict, health, uiState } = await observeAgent(root, record, manifest, manifestIssue, fleet);
   const operations = operationsStatus(manifest);
-  const localUrl = manifest?.local_upstream_url;
-  const tailscaleUrl = agentTailscaleUrl(manifest, localUrl, access);
+  const { url, browser } = agentBrowserManifest(manifest, access, Boolean(folder));
+  const { local: localUrl, tailscale: tailscaleUrl } = url;
   const lifecycle = lifecycleForAgent(root, record, manifest, Boolean(folder));
   const readiness = await operationalReadiness({
     folderPresent: Boolean(folder),
-    applicability, manifestIssue: manifestRead.issue,
+    applicability, manifestIssue,
     manifest,
     operations,
     health,
@@ -2347,11 +2503,22 @@ async function buildAgent(root: string, record: RegistryRecord, access: AccessLi
     access,
   });
   const control = buildAgentControl(record, folder, manifest, lifecycle, uiState.state, uiState.activity, readiness);
+  if (health.issue) Object.assign(control, { executionMode: "plan_only", primaryCardAction: "run_check", planAction: "check", label: health.issue === "port_conflict" ? "Review shared port" : "Review service identity", reason: health.detail });
   const credentials = credentialsForAgent(root, folder, manifest, projectMetadata);
+  let childModel: ControlCenterAgent["childModel"];
+  try {
+    const selected = acceptedCardModel(root, record)?.configuration;
+    if (selected) childModel = { provider: selected.connectorId, id: selected.modelId, maxOutputTokens: selected.maxOutputTokens,
+      lastRequest: selected.connection === "pritha" ? readChildModelLastRequest({root,stateRoot:resolvePrithaStateRoot(root),agentId:record.id}) : null };
+  } catch { /* Invalid selections are never displayed as a working model. */ }
 
   return {
     ...projectAgentCardIdentity(record, currentAgentMission(record, { root }).text),
     resultReadiness,
+    childModel,
+    projectStage: !folder && record.artifacts.some(a => a.type === "agent-contract" && a.fm.status === "draft") && !record.artifacts.some(a => a.type === "agent-contract" && a.fm.status === "accepted") ? "contract_draft"
+      : !folder ? "missing" : control.runtimeKind === "scaffold" ? "scaffold" : "project",
+    neighboringProject: neighboringProject(record),
     runtime: record.runtime,
     interface: record.interface,
     deployment: record.deployment,
@@ -2375,20 +2542,19 @@ async function buildAgent(root: string, record: RegistryRecord, access: AccessLi
       startAvailable: Boolean(manifest?.start_command),
       stopAvailable: Boolean(manifest?.stop_command),
       localUrl,
+      ...(manifest?.scaffold_adapter==='api-process-v1' && resultReadiness.verification.status==='verified'?{interactionUrl:'/agents/'+encodeURIComponent(record.id)+'#try-agent'}:{}),
       healthcheckCommand: manifest?.healthcheck_command,
       issue: operations === "failed" ? "Manifest is missing required operation fields" : undefined,
     },
     readiness,
     health,
-    url: localUrl || tailscaleUrl
-      ? { status: "available", local: localUrl, tailscale: tailscaleUrl }
-      : { status: "unavailable", reason: folder ? "No local URL in operations manifest" : "Missing folder" },
+    url, browser,
     ui: {
       ...uiState,
       primaryAction: legacyPlanAction(control),
       actionEnabled: control.executionMode === "executable",
       actionDisabledReason: control.reason,
-      issueText: record.identityStatus === "conflict" ? "Contract and project identity need review" : control.runtimeKind === "scaffold" && folder ? control.reason : noRuntimeRequired ? undefined : readinessIssueText(readiness) || issueText(Boolean(folder), manifest, health.status),
+      issueText: portConflict ? health.detail : record.identityStatus === "conflict" ? "Contract and project identity need review" : control.runtimeKind === "scaffold" && folder ? control.reason : noRuntimeRequired || readiness.status === "stopped" ? undefined : readinessIssueText(readiness) || issueText(Boolean(folder), manifest, health.status),
       updateStatus: "none",
     },
     control,
@@ -2466,10 +2632,124 @@ function latestReports(root: string) {
     .slice(0, 8);
 }
 
+function browserAccess(access: AccessLinkState): ControlCenterStatus["access"] {
+  return {
+    localhost: access.localhost,
+    lan: access.lanReady ? "ready" : "unavailable",
+    lanUrl: access.lanUrl,
+    lanReason: access.lanReason,
+    lanBindHost: access.lanBindHost,
+    tailscale: access.tailscaleServeConfigured ? "ready" : access.tailscaleUrl ? "pending_auth" : "unavailable",
+    tailscaleUrl: access.tailscaleUrl,
+    tailscaleVoiceUrl: access.tailscaleVoiceUrl,
+    tailscaleServeConfigured: access.tailscaleServeConfigured,
+    qr: access.tailscaleServeConfigured && access.tailscaleVoiceUrl ? "ready" : "unavailable",
+  };
+}
+
+function voiceIndicators(voiceRuntime: VoiceRuntimeStatus): ControlCenterStatus["voice"] {
+  return {
+    realtime: voiceRealtimeCapability(voiceRuntime),
+    tools: voiceRuntime.memory.sqlite || voiceRuntime.memory.sqlite_cli ? "ready" : "failed",
+    codexBridge: voiceRuntime.codex.available ? "ready" : "manual_only",
+  };
+}
+
+function scheduleIndicators(): ControlCenterStatus["proactivity"] {
+  let status: CapabilityStatus = "manual_only";
+  try {
+    const schedule = scheduleControl();
+    if (schedule.available && schedule.enabled) status = "ready";
+  } catch { status = "failed"; }
+  return {
+    status,
+    mode: status === "ready" ? "scheduled" : "manual",
+    cronAdapter: "not_installed",
+    manualChecks: "manual_only",
+  };
+}
+
 const statusReadCache = sharedProbeCache("control-center-status-v1", { ttlMs: 1_000, maxEntries: 8 });
 
 function controlCenterStatusCacheKey(root: string) {
   return JSON.stringify([root, resolvePrithaStateRoot(root), resolvePrithaAgentParent(root), process.env.PRITHA_INSTANCE_ID, process.env.PRITHA_CONTROL_CENTER_PORT]);
+}
+
+const overviewCache = sharedProbeCache("control-center-overview-v1", { ttlMs: 1_000, maxEntries: 8 });
+
+export function getControlCenterOverview(fresh = false): Promise<ControlCenterOverview> {
+  const root = resolvePrithaRoot();
+  return overviewCache.get(controlCenterStatusCacheKey(root), () => readControlCenterOverview(root, fresh), { fresh });
+}
+
+async function browserCatalog(root: string, records: RegistryRecord[]) {
+  const source = await readCatalogManifests(root, records);
+  const rows = source.map(({ record, read }) => ({ record, project: record.projectPath, ...normalizedManifest(read) }));
+  const projects = rows.filter((row): row is typeof row & { project: string } => Boolean(row.project));
+  const fleet = { shared: sharedHealthPorts(projects), siblings: new Set(projects.map(row => path.basename(row.project))) };
+  return { rows: rows.filter(({ record }) => isChildAgent(record)), fleet };
+}
+
+// Read the routing index on demand. Only the selected detail route reads build and trial evidence.
+export async function getAgentBrowserRoutes() {
+  const root = resolvePrithaRoot();
+  const records = parseRegistry(root, true).records;
+  const [{ rows, fleet }, access] = await Promise.all([browserCatalog(root, records), accessLinks()]);
+  const agents = await Promise.all(rows.map(async ({ record, manifest, issue }): Promise<BrowserAgent> => {
+    const { folder, applicability, uiState, health } = await observeAgent(root, record, manifest, issue, fleet);
+    const { url, browser } = agentBrowserManifest(manifest, access, Boolean(folder));
+    const readiness = await operationalReadiness({
+      folderPresent: Boolean(folder), applicability, manifestIssue: issue, manifest,
+      operations: operationsStatus(manifest), health, access, localUrl: url.local, tailscaleUrl: url.tailscale,
+    });
+    return { id: record.id, name: record.name, identity: { status: record.identityStatus,
+      agentId: record.agentId, routeAliases: record.routeAliases }, url, browser, ui: uiState,
+      readiness: { status: readiness.status }, operations: {} };
+  }));
+  return { agents, access: browserAccess(access) };
+}
+
+async function readAgentSummaries(root: string, records: RegistryRecord[]) {
+  const { rows, fleet } = await browserCatalog(root, records);
+  return Promise.all(rows.map(async ({ record, manifest, issue }): Promise<ControlCenterAgentSummary> => {
+    const { uiState, health, noRuntimeRequired } = await observeAgent(root, record, manifest, issue, fleet);
+    let childModel: ControlCenterAgentSummary["childModel"];
+    try {
+      const model = acceptedCardModel(root, record)?.configuration;
+      if (model) childModel = { provider: model.connectorId, id: model.modelId };
+    } catch { /* An invalid selection cannot identify a working model. */ }
+    const draft = isScaffold(record, manifest, !record.projectPath && Boolean(findProfile(root, record) || findContract(root, record)));
+    return {
+      id: record.id, name: record.name, identityStatus: record.identityStatus, draft, onDemand: noRuntimeRequired,
+      neighboringProject: neighboringProject(record), ...uiState, healthStatus: health.status, childModel,
+      issue: record.identityStatus === "conflict" ? "Identity needs review" : issue ? "Operations manifest unavailable" : health.issue === "port_conflict" ? "Shared port"
+        : health.issue ? "Runtime identity needs review" : undefined,
+    };
+  }));
+}
+
+async function readControlCenterOverview(root: string, fresh: boolean): Promise<ControlCenterOverview> {
+  const records = parseRegistry(root, fresh).records;
+  const [childAgents, access, voiceRuntime, selfTest] = await Promise.all([
+    readAgentSummaries(root, records), accessLinks(), getPrithaRealtimeStatus(), selfTestStatus(root),
+  ]);
+  return {
+    ok: true, generatedAt: new Date().toISOString(), app: appStatus(), selfTest,
+    access: browserAccess(access), voice: voiceIndicators(voiceRuntime), proactivity: scheduleIndicators(),
+    pritha: records.length ? { status: "ready", summary: "Registry and read-only diagnostics available" }
+      : { status: "failed", summary: "Registry unavailable" },
+    counts: {
+      registryAgents: records.length, childAgents: childAgents.length,
+      alive: childAgents.filter(agent => agent.state === "alive").length,
+      missing: childAgents.filter(agent => agent.state === "missing").length,
+      needsCheck: childAgents.filter(agent => agent.state === "needs-check").length,
+      active: childAgents.filter(agent => agent.activity === "active").length,
+    },
+    childAgents,
+    latestReports: latestReports(root).slice(0, 3).map(({ title }) => ({ title })),
+    operatorActivity: readOperatorActionAuditEntries(root, 4).entries.map(({ id, timestamp, agentId, agentName, action, result, checks }) =>
+      ({ id, timestamp, agentId, agentName, action, result, checks })),
+  };
 }
 
 export async function getControlCenterStatus(options: { freshIdentity?: boolean } = {}): Promise<ControlCenterStatus> {
@@ -2478,24 +2758,33 @@ export async function getControlCenterStatus(options: { freshIdentity?: boolean 
   return statusReadCache.get(key, () => readControlCenterStatus(options), { fresh: options.freshIdentity });
 }
 
+function attachAgentCommunication(root: string, cards: ControlCenterAgent[]) {
+  const scope = { root, stateRoot: resolvePrithaStateRoot(root), agentParent: resolvePrithaAgentParent(root) };
+  return withAgentCommunication(cards, { ...scope,
+    readiness: peer => readAgentResultReadinessAsync(peer.agentId, { ...scope, codeRoot: root }),
+  });
+}
+
 async function readControlCenterStatus(options: { freshIdentity?: boolean } = {}): Promise<ControlCenterStatus> {
   const root = resolvePrithaRoot();
   const registry = parseRegistry(root, options.freshIdentity);
   const records = liveRegistryRecords(root, registry.records);
   const accessPromise = accessLinks(options.freshIdentity);
+  const fleet = fleetProjectMetadata(root, records, records);
   const [access, selfTest, launchdWarnings, builtAgents] = await Promise.all([
     accessPromise, selfTestStatus(root), launchdRootWarnings(root),
-    accessPromise.then(access => Promise.all(records.map(record => buildAgent(root, record, access)))),
+    Promise.all(records.map(record => buildAgent(root, record, accessPromise, fleet))),
   ]);
   // Communication between agents is read once for the instance, after the cards: each card's
   // result readiness is the evidence its capability is judged by, so nothing is verified twice.
-  const communicationScope = { root, stateRoot: resolvePrithaStateRoot(root), agentParent: resolvePrithaAgentParent(root) };
-  const communication = await withAgentCommunication(builtAgents, { ...communicationScope, readiness: agent => readAgentResultReadinessAsync(agent.agentId, { ...communicationScope, codeRoot: root }) });
+  const communication = await attachAgentCommunication(root, builtAgents);
   const allAgents: ControlCenterAgent[] = communication.cards;
-  const childAgents = allAgents.filter((agent) => agent.name !== "Techscope" && agent.name !== "Pritha");
+  const childAgents = allAgents.filter(isChildAgent);
   const voiceRuntime = await getPrithaRealtimeStatus();
   const caps = capabilities(root, records.length > 0, childAgents, voiceRuntime);
-  const libraryReady = selfTest.memoryStats.documents > 0 && selfTest.memoryStats.chunks > 0;
+  const libraryReady = (selfTest.memoryStats?.documents ?? 0) > 0 && (selfTest.memoryStats?.chunks ?? 0) > 0;
+  const schedule = scheduleIndicators();
+  caps.proactivity = schedule.status;
   const warnings = [
     ...childAgents.flatMap((agent) => (agent.ui.issueText ? [`${agent.name}: ${agent.ui.issueText}`] : [])),
     ...(selfTest.warnings || []).map((warning) => `Self-test: ${warning.message}`),
@@ -2523,29 +2812,9 @@ async function readControlCenterStatus(options: { freshIdentity?: boolean } = {}
       needsCheck: childAgents.filter((agent) => agent.ui.state === "needs-check").length,
       active: childAgents.filter((agent) => agent.ui.activity === "active").length,
     },
-    access: {
-      localhost: access.localhost,
-      lan: access.lanReady ? "ready" : "unavailable",
-      lanUrl: access.lanUrl,
-      lanReason: access.lanReason,
-      lanBindHost: access.lanBindHost,
-      tailscale: access.tailscaleServeConfigured ? "ready" : access.tailscaleUrl ? "pending_auth" : "unavailable",
-      tailscaleUrl: access.tailscaleUrl,
-      tailscaleVoiceUrl: access.tailscaleVoiceUrl,
-      tailscaleServeConfigured: access.tailscaleServeConfigured,
-      qr: access.tailscaleServeConfigured && access.tailscaleVoiceUrl ? "ready" : "unavailable",
-    },
-    proactivity: {
-      status: "manual_only",
-      mode: "manual",
-      cronAdapter: "not_installed",
-      manualChecks: "manual_only",
-    },
-    voice: {
-      realtime: voiceRealtimeCapability(voiceRuntime),
-      tools: voiceRuntime.memory.sqlite || voiceRuntime.memory.sqlite_cli ? "ready" : "failed",
-      codexBridge: voiceRuntime.codex.available ? "ready" : "manual_only",
-    },
+    access: browserAccess(access),
+    proactivity: schedule,
+    voice: voiceIndicators(voiceRuntime),
     childAgents,
     allRegistryAgents: allAgents,
     latestReports: latestReports(root),
@@ -2561,7 +2830,7 @@ export function controlCenterStatusForClient(status: ControlCenterStatus): Contr
   };
 }
 
-function selectAgent(agents: ControlCenterAgent[], id: string) {
+function selectAgent<T extends Pick<ControlCenterAgent, "id" | "identity">>(agents: T[], id: string) {
   const exact = agents.find((agent) => agent.id === id);
   if (exact) return exact;
   // Factory results, reports and contracts name an agent by its authored ID,
@@ -2572,6 +2841,23 @@ function selectAgent(agents: ControlCenterAgent[], id: string) {
   if (authored.length > 1) return null;
   const legacy = agents.filter((agent) => agent.identity?.routeAliases.includes(id));
   return legacy.length === 1 ? legacy[0] : null;
+}
+
+// Opening one agent needs fleet-wide port ownership, but only that agent's evidence.
+export async function getAgentDetail(agentId: string, options: { exactChild?: boolean; includeCommunication?: boolean } = {}) {
+  const root = resolvePrithaRoot();
+  const records = parseRegistry(root, true).records;
+  let record = records.find(item => item.id === agentId && isChildAgent(item));
+  if (!record && !options.exactChild) {
+    const identities = records.map(item => ({ ...projectAgentCardIdentity(item, item.mission), record: item }));
+    record = (selectAgent(identities.filter(isChildAgent), agentId) ?? selectAgent(identities, agentId))?.record;
+  }
+  if (!record) return null;
+  const fleet = fleetProjectMetadata(root, records, [record]);
+  const agent = await buildAgent(root, record, accessLinks(), fleet);
+  if (options.includeCommunication === false || agent.identity?.status !== "identified") return agent;
+  const communication = await attachAgentCommunication(root, [agent]);
+  return communication.cards[0] as ControlCenterAgent;
 }
 
 export async function getControlCenterAgent(agentId: string) {
@@ -2889,7 +3175,7 @@ function controlForAction(agent: ControlCenterAgent, action: ControlCenterOperat
   };
 }
 
-function buildOperatorActionPlan(status: ControlCenterStatus, agent: ControlCenterAgent, action: ControlCenterOperatorAction): ControlCenterOperatorActionPlan {
+function buildOperatorActionPlan(status: Pick<ControlCenterStatus, "generatedAt">, agent: ControlCenterAgent, action: ControlCenterOperatorAction): ControlCenterOperatorActionPlan {
   const planControl = controlForAction(agent, action);
   const checks =
     action === "restore"
@@ -2943,6 +3229,7 @@ function buildOperatorActionPlan(status: ControlCenterStatus, agent: ControlCent
     startStopAction
       ? [
           action === "start" && agent.ui.activity === "active" ? "The agent is already running." : "",
+          agent.health.issue === "identity_mismatch" ? "The health endpoint belongs to a different agent." : agent.health.issue === "port_conflict" ? "Resolve the shared local port before controlling either agent." : "",
           agent.control.runtimeKind === "external_service" ? "External services cannot be started or stopped by Control Center." : "",
           agent.control.runtimeKind === "scaffold" || agent.folder.status !== "present" ? "Agent folder is missing or scaffold-only." : "",
         ].filter(Boolean)
@@ -3030,7 +3317,7 @@ function buildOperatorActionPlan(status: ControlCenterStatus, agent: ControlCent
         : [
             "Review plan, preflight checks and blockers",
             startStopEnabled && requiresConfirmation
-              ? `Enter the required confirmation phrase to ${action} the managed agent runtime`
+              ? `Confirm the ${action} action for the managed agent runtime; this page sends the plan's confirmation phrase for you`
               : startStopEnabled
                 ? `Run the ${action} action for the managed agent runtime`
                 : "Resolve blockers before execution is enabled",
@@ -3063,7 +3350,7 @@ export async function getAgentOperatorActionPlan(agentId: string, action: Contro
   return buildOperatorActionPlan(status, agent, action);
 }
 
-function buildManualCheckResult(status: ControlCenterStatus, agent: ControlCenterAgent, generatedAt: string): ControlCenterOperatorActionResult {
+export function buildManualCheckResult(status: Pick<ControlCenterStatus, "root" | "generatedAt">, agent: ControlCenterAgent, generatedAt: string): ControlCenterOperatorActionResult & { status: "passed" | "warnings" | "failed" } {
   const plan = buildOperatorActionPlan(status, agent, "check");
   const passed = plan.checks.filter((check) => check.status === "pass").length;
   const warnings = plan.checks.filter((check) => check.status === "warn").length;
@@ -3222,9 +3509,9 @@ async function executeStructuredAgentCommand(params: {
 }) {
   const argv = params.command.argv || [];
   const output = (value: unknown) => safeExecutionText(value, 1500, [
+    params.env.PRITHA_CHILD_MODEL_TOKEN,
     params.env.PRITHA_FAMILY_MEMORY_TOKEN,
     params.peerEnvironment?.PRITHA_PEER_TOKEN || "",
-    params.env.PRITHA_CHILD_MODEL_TOKEN || "",
   ]);
   // Only a scoped Start can pass a host-issued dictionary connection.
   const inheritHost = !params.restrictedEnvironment && params.manifest?.agent_kind !== "tool-server";
@@ -3330,7 +3617,7 @@ export async function runAgentRuntimeAction(
 ): Promise<ControlCenterOperatorActionResult | null> {
   const { status, agent } = await getControlCenterAgent(agentId);
   if (!agent) return null;
-  const lock = acquireChildRuntimeLock(resolvePrithaStateRoot(status.root), agent.id);
+  const lock = acquireChildRuntimeLock(resolvePrithaStateRoot(status.root), agent.id, status.root);
   if (!lock) {
     const plan = buildOperatorActionPlan(status, agent, action);
     const result = blockedOperatorActionResult({ status, agent, action, plan, generatedAt: new Date().toISOString(), errors: ["Another operator action for this agent is in progress."] });
@@ -3403,64 +3690,67 @@ async function runLockedRuntimeAction(agentId: string, action: "start" | "stop",
     return result;
   }
 
-  const context = { root: status.root, stateRoot: resolvePrithaStateRoot(status.root) };
-  const familyId = agent.identity?.agentId;
-  const usesDictionary = Boolean(familyId && ((action === "stop" && hasFamilyGrant(context, familyId)) || approvedFamilyContract(context, familyId)));
-  const authoredId = familyId || findCatalogAgent(readAgentCatalog({root:status.root}), agent.id)?.agentId || null;
-  const selectedModel = approvedChildModel(status.root, agent.id);
-  const usesModel = selectedModel?.configuration.connection === "pritha";
-  let modelEnv: Record<string,string> = {};
-  let peerEnvironment: Record<string, string> = {};
-  let connection: Record<string, string> = {};
   let execution: Awaited<ReturnType<typeof executeStructuredAgentCommand>>;
+  const model=approvedChildModel(status.root,agent.id);
+  const scoped=model?.configuration.connection==='pritha';
+  const context = {root:status.root, stateRoot:resolvePrithaStateRoot(status.root)};
+  const familyId = agent.identity?.agentId;
+  const familyScoped = Boolean(familyId && ((action === 'stop' && hasFamilyGrant(context, familyId))
+    || approvedFamilyContract(context, familyId)));
+  const restricted = Boolean(scoped || familyScoped);
+  let modelEnvironment:Record<string,string>={};
+  let familyEnvironment:Record<string,string>={};
+  const authoredId = familyId || findCatalogAgent(readAgentCatalog({root:status.root}),agent.id)?.agentId || null;
+  let peerEnvironment: Record<string, string> = {};
+  const revokeConnections = (failedStart = false) => {
+    if (!failedStart || peerEnvironment.PRITHA_PEER_TOKEN) revokePeerAccess(authoredId, {root:status.root}, failedStart ? peerEnvironment.PRITHA_PEER_TOKEN : undefined);
+    try { if(scoped && (!failedStart || modelEnvironment.PRITHA_CHILD_MODEL_TOKEN))revokeChildModelConnection({...context,agentId:agent.id,expectedToken:failedStart ? modelEnvironment.PRITHA_CHILD_MODEL_TOKEN : undefined}); }
+    finally {
+      const token = familyEnvironment.PRITHA_FAMILY_MEMORY_TOKEN;
+      if(familyScoped && familyId && (!failedStart || token))revokeFamilyConnection(context,familyId,false,failedStart ? token : undefined);
+    }
+  };
   try {
-    if (action === "stop") revokePeerAccess(authoredId, context);
+    if(action==='stop')revokeConnections();
     else {
-      try { peerEnvironment = peerStartEnvironment({agentId:authoredId, port:APP_PORT}, context); }
-      catch { revokePeerAccess(authoredId, context); }
+      if(familyScoped && familyId)familyEnvironment=issueFamilyConnection(context,familyId,folder.absolutePath,APP_PORT);
+      if(scoped && model)modelEnvironment=issueChildModelConnection({...context,agentId:agent.id,projectPath:folder.absolutePath,configuration:model.configuration,contractHash:model.contractHash,port:APP_PORT});
+      try {
+        peerEnvironment = peerStartEnvironment({agentId:authoredId, port:APP_PORT}, {root:status.root});
+      } catch (error) {
+        revokePeerAccess(authoredId, {root:status.root});
+        console.error('[agent-communication] peer token was not issued:', (error as {code?:string})?.code || 'error');
+      }
     }
-    if (usesModel && selectedModel) {
-      if (action === "stop") revokeChildModelConnection({...context,agentId:agent.id});
-      else modelEnv = issueChildModelConnection({...context,agentId:agent.id,projectPath:folder.absolutePath,contractHash:selectedModel.contractHash,configuration:selectedModel.configuration,port:APP_PORT});
-    }
-    const scopedPeer=Boolean(peerEnvironment.PRITHA_PEER_TOKEN);
-    let environment = validation.env;
-    if (usesDictionary && familyId) {
-      if (action === "stop") revokeFamilyConnection(context, familyId);
-      else connection = issueFamilyConnection(context, familyId, folder.absolutePath, APP_PORT);
-    }
-    if (usesDictionary || usesModel || scopedPeer) {
-      const base = manifest?.agent_kind === "tool-server" ? validation.env : {
-        ...Object.fromEntries(["PATH", "HOME", "LANG", "TMPDIR", "SystemRoot", "USERPROFILE", "TEMP"].filter(key => process.env[key]).map(key => [key, process.env[key]!])),
-        ...(usesDictionary || usesModel ? Object.fromEntries(Object.entries(validation.env).filter(([key]) => key.endsWith("_PORT"))) : validation.env),
-      };
-      environment = { ...base, ...connection, ...modelEnv };
-    }
+    const scopedBase = manifest?.agent_kind === 'tool-server' ? validation.env : {
+      ...Object.fromEntries(['PATH','HOME','LANG','TMPDIR'].filter(k=>process.env[k]).map(k=>[k,process.env[k]!])),
+      ...Object.fromEntries(Object.entries(validation.env).filter(([k])=>k.endsWith('_PORT'))),
+    };
     execution = await executeStructuredAgentCommand({
-      action, manifest, command: validation.command, cwd: validation.cwd,
-      env: environment, timeoutMs: validation.timeoutMs, restrictedEnvironment: usesDictionary || usesModel || scopedPeer, peerEnvironment,
+      action,
+      manifest,
+      command: validation.command,
+      cwd: validation.cwd,
+      env: restricted ? { ...scopedBase, ...modelEnvironment, ...familyEnvironment } : validation.env,
+      timeoutMs: validation.timeoutMs,
+      restrictedEnvironment:restricted,
+      peerEnvironment,
     });
-    if (execution.status === "failed" && modelEnv.PRITHA_CHILD_MODEL_TOKEN) revokeChildModelConnection({...context,agentId:agent.id,expectedToken:modelEnv.PRITHA_CHILD_MODEL_TOKEN});
-    if (execution.status === "failed" && peerEnvironment.PRITHA_PEER_TOKEN) revokePeerAccess(authoredId, context);
-    if (execution.status === "failed" && familyId && connection.PRITHA_FAMILY_MEMORY_TOKEN) {
-      revokeFamilyConnection(context, familyId, false, connection.PRITHA_FAMILY_MEMORY_TOKEN);
-    }
-  } catch (error) {
-    if (modelEnv.PRITHA_CHILD_MODEL_TOKEN) revokeChildModelConnection({...context,agentId:agent.id,expectedToken:modelEnv.PRITHA_CHILD_MODEL_TOKEN});
-    if (peerEnvironment.PRITHA_PEER_TOKEN) revokePeerAccess(authoredId, context);
-    if (familyId && connection.PRITHA_FAMILY_MEMORY_TOKEN) revokeFamilyConnection(context, familyId, false, connection.PRITHA_FAMILY_MEMORY_TOKEN);
-    const code = (error as {code?: string})?.code;
-    if ((code === "family_grant_required" || code === "family_connection_limit") && familyId) {
-      const result = blockedOperatorActionResult({ status, agent, action, plan, generatedAt,
-        errors: [code === "family_connection_limit" ? "Stop the agent to clear its previous dictionary connections, then Start it again."
-          : "Review the shared dictionary grant for this Contract with node scripts/pritha.mjs family-memory grant --agent " + familyId] });
-      appendManualCheckAudit(status, result);
+  } catch(error) {
+    if(action==='start')revokeConnections(true);
+    const code = (error as {code?:string})?.code;
+    if ((code === 'family_grant_required' || code === 'family_connection_limit') && familyId) {
+      const result = blockedOperatorActionResult({status,agent,action,plan,generatedAt,
+        errors: [code === 'family_connection_limit' ? 'Stop the agent to clear its previous dictionary connections, then Start it again.'
+          : 'Review the shared dictionary grant for this Contract with node scripts/pritha.mjs family-memory grant --agent ' + familyId]});
+      appendManualCheckAudit(status,result);
       return result;
     }
     throw error;
   } finally {
     statusReadCache.invalidate(controlCenterStatusCacheKey(status.root));
   }
+  if(action==='start' && execution.status==='failed')revokeConnections(true);
   const checks = plan.checks;
   const summary = countChecks(checks);
   const result: ControlCenterOperatorActionResult = {
@@ -4464,8 +4754,10 @@ export async function getControlCenterDiagnostics(): Promise<ControlCenterDiagno
     type: report.type as "self_test" | "evolution" | "audit" | "recovery" | "registry",
   }));
 
+  const developerConsole = readDeveloperConsole(status, stateRoot);
   return {
     status: controlCenterStatusForClient(status),
+    console: developerConsole,
     modules: moduleList(status),
     registry: status.allRegistryAgents.map(agentToRegistryRow),
     folders: status.childAgents.map(agentToFolderRow),
@@ -4480,8 +4772,9 @@ export async function getControlCenterDiagnostics(): Promise<ControlCenterDiagno
       node: process.version,
       appPort: APP_PORT,
       dataPath: stateRoot,
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      git: "unavailable",
+      // Times shown to the user are Central European (machine clocks differ).
+      timezone: "Europe/Berlin",
+      git: developerConsole.release?.commit || "unavailable",
     },
     voiceDiagnostics: {
       connection: status.voice.realtime === "ready" ? "good" : "unknown",

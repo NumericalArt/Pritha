@@ -3,7 +3,7 @@ id: memory-structure
 type: standard
 status: active
 created: 2026-05-15
-updated: 2026-06-01
+updated: 2026-12-18
 last_reviewed: 2026-06-01
 owner: Techscope/user
 topics: [memory, markdown, frontmatter, indexing]
@@ -16,8 +16,10 @@ related:
   decisions:
     - 05_decisions/2026-05-15-memory-architecture.md
     - 05_decisions/2026-05-29-pritha-portable-memory-snapshot.md
+    - 05_decisions/2026-12-18-shared-decision-handoffs.md
   workflows:
     - 07_workflows/memory-indexing.md
+    - 07_workflows/agents-mother.md
 supersedes: []
 ---
 
@@ -53,6 +55,12 @@ Last reviewed: 2026-05-29
 - `related` должен связывать артефакт с briefs, reviews, decisions, standards и workflows.
 - Для новых файлов использовать шаблоны из `08_templates/`.
 - После серии изменений запускать `node scripts/privacy-audit.mjs --strict`, `node scripts/validate-memory.mjs`, `node scripts/rebuild-memory.mjs` и перед push `node scripts/golden-checks.mjs --with-embeddings`.
+
+## Shared decisions between agents
+
+For a confirmed Pritha-wide change that affects another agent's next step, record the decision in `05_decisions/`. Include the change, rationale, deciding role and date, shareable evidence and any earlier decision it replaces. A fresh reader can search for the situation, follow the decision history and open the supporting document before reporting what currently applies. [Adopted practice](../05_decisions/2026-12-18-shared-decision-handoffs.md) · [Decision template](../08_templates/decision.md)
+
+When a child's Contract includes a family dictionary, publish the decision in that dictionary. A reader can cite its dictionary, key and revision, and check its source using its own document access. A lesson intended for all of Pritha follows the existing review and promotion workflow. [Family dictionary workflow](../07_workflows/agents-mother.md#shared-metric-dictionaries) · [Decision handoff trial](../07_workflows/agent-failure-to-trial.md#shared-decision-handoff)
 
 ## Identifier policy
 

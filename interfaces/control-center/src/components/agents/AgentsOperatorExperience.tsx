@@ -19,7 +19,7 @@ import {
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import type { AgentCardModel } from "@/data/mockAgents";
-import { getCardActionLabel, getPrimaryAction } from "@/data/mockAgents";
+import { getPrimaryAction } from "@/data/mockAgents";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { ACCESS_MODE_CHANGED_EVENT, type AccessMode, preferredAccessMode, readStoredAccessMode } from "@/lib/access-mode";
 import type {
@@ -32,9 +32,9 @@ import type {
   ControlCenterSecretDefinition,
   ControlCenterSecretMutationResult,
   ControlCenterSecretValidationResult,
-  ControlCenterStatus,
+  ControlCenterOverview,
+  ControlCenterAgentSummary,
 } from "@/lib/control-center/types";
-import { MobileAgents } from "./MobileAgents";
 import { AgentsGrid } from "./AgentsGrid";
 import { AgentsRightRail } from "./RightRail";
 import { PageHeader } from "../shell/PageHeader";
@@ -48,6 +48,33 @@ type PanelState = {
   running: boolean;
   error?: string;
 };
+
+type RemovalPlanView = {
+  removable: boolean;
+  planHash: string;
+  confirmationPhrase: string;
+  blockers: Array<{ code: string; message: string }>;
+  moves: Array<{ kind: string; label: string }>;
+  communication?: { grants: Array<{ grantId: string }> };
+};
+
+type RemovalState = {
+  open: boolean;
+  loading: boolean;
+  running: boolean;
+  phrase: string;
+  plan?: RemovalPlanView;
+  error?: string;
+  done?: { moved: number; archive: string; registryRebuilt?: boolean; grantsRevoked?: number; grantsNotRevoked?: number };
+};
+
+const REMOVAL_KIND_LABELS: Record<string, string> = { project: "project folder", memory: "documents", factory: "factory session", build: "build records", proposal: "proposal", enrollment: "capability enrollment" };
+
+function removalSummary(moves: RemovalPlanView["moves"]) {
+  const counts = new Map<string, number>();
+  for (const move of moves) counts.set(move.kind, (counts.get(move.kind) || 0) + 1);
+  return [...counts].map(([kind, count]) => `${count} ${REMOVAL_KIND_LABELS[kind] || kind}`).join(", ");
+}
 
 type CredentialMessage = {
   tone: "ok" | "warn" | "error";
@@ -166,15 +193,18 @@ function credentialsSummaryLabel(response?: ControlCenterAgentCredentialsRespons
   return String(credentials.status);
 }
 
-export function AgentsOperatorExperience({ status, agents }: { status: ControlCenterStatus; agents: AgentCardModel[] }) {
+export function AgentsOperatorExperience({ status, agents }: { status: ControlCenterOverview; agents: ControlCenterAgentSummary[] }) {
   const router = useRouter();
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const selectedAgent = agents.find(agent => agent.id === selectedAgentId);
   const [selectedAction, setSelectedAction] = useState<ControlCenterOperatorAction>("check");
   const [panel, setPanel] = useState<PanelState>({ loading: false, running: false });
-  const [agentView, setAgentView] = useState<AgentView>("active");
+  const [removal, setRemoval] = useState<RemovalState>({ open: false, loading: false, running: false, phrase: "" });
+  const [agentView, setAgentView] = useState<AgentView>("all");
   const [createPlanOpen, setCreatePlanOpen] = useState(false);
   const [createPlanCopyStatus, setCreatePlanCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
   const [credentialsAgentId, setCredentialsAgentId] = useState<string | null>(null);
+  const credentialsAgent = agents.find(agent => agent.id === credentialsAgentId);
   const [credentialsPanel, setCredentialsPanel] = useState<CredentialPanelState>({
     loading: false,
     inputs: {},
@@ -184,21 +214,60 @@ export function AgentsOperatorExperience({ status, agents }: { status: ControlCe
   const [manualAuditResult, setManualAuditResult] = useState<ControlCenterFleetManualAuditResult | undefined>();
   const [manualAuditError, setManualAuditError] = useState<string | undefined>();
   const [accessMode, setAccessMode] = useState<AccessMode>(() => preferredAccessMode(status.access));
-  const selectedAgent = useMemo(() => agents.find((agent) => agent.id === selectedAgentId) || null, [agents, selectedAgentId]);
-  const credentialsAgent = useMemo(() => agents.find((agent) => agent.id === credentialsAgentId) || null, [agents, credentialsAgentId]);
-  const activeAgents = useMemo(() => agents.filter((agent) => agent.control?.runtimeKind !== "scaffold"), [agents]);
-  const draftAgents = useMemo(() => agents.filter((agent) => agent.control?.runtimeKind === "scaffold"), [agents]);
-  const visibleAgents = agentView === "drafts" ? draftAgents : agentView === "all" ? agents : activeAgents;
+  const activeAgents = useMemo(() => agents.filter((agent) => !agent.draft), [agents]);
+  const draftAgents = useMemo(() => agents.filter((agent) => agent.draft), [agents]);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
+  const scope = agentView === "drafts" ? draftAgents : agentView === "all" ? agents : activeAgents;
+  const search = query.trim().toLowerCase();
+  const visibleAgents = scope.filter(agent => {
+    const matchesText = [agent.name, agent.childModel?.provider, agent.childModel?.id].some(value => value?.toLowerCase().includes(search));
+    const matchesState = filter === "all" || (filter === "neighbor" ? agent.neighboringProject :
+      filter === "owned" ? !agent.neighboringProject : filter === "failed" ? agent.healthStatus === "failed" : agent.activity === filter);
+    return matchesText && matchesState;
+  });
 
   function openAction(agent: AgentCardModel) {
     setSelectedAgentId(agent.id);
     setSelectedAction(getPrimaryAction(agent));
     setPanel({ loading: true, running: false });
+    setRemoval({ open: false, loading: false, running: false, phrase: "" });
   }
 
   function closeAction() {
     setSelectedAgentId(null);
     setPanel({ loading: false, running: false });
+    setRemoval({ open: false, loading: false, running: false, phrase: "" });
+  }
+
+  async function loadRemovalPlan(agentId: string) {
+    setRemoval({ open: true, loading: true, running: false, phrase: "" });
+    try {
+      const response = await fetch(`/api/agents/${agentId}/remove`, { cache: "no-store" });
+      const json = await response.json();
+      if (!response.ok) throw new Error(json?.message || json?.error || `HTTP ${response.status}`);
+      setRemoval({ open: true, loading: false, running: false, phrase: "", plan: json as RemovalPlanView });
+    } catch (error) {
+      setRemoval({ open: true, loading: false, running: false, phrase: "", error: error instanceof Error ? error.message : "Removal plan unavailable" });
+    }
+  }
+
+  async function runRemoval() {
+    if (!selectedAgent || !removal.plan?.removable || removal.phrase.trim() !== removal.plan.confirmationPhrase) return;
+    setRemoval((current) => ({ ...current, running: true, error: undefined }));
+    try {
+      const response = await fetch(`/api/agents/${selectedAgent.id}/remove`, {
+        method: "POST", cache: "no-store", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ planHash: removal.plan.planHash, confirmation: removal.phrase.trim() }),
+      });
+      const json = await response.json();
+      if (!response.ok) throw new Error(json?.message || json?.error || `HTTP ${response.status}`);
+      setRemoval((current) => ({ ...current, running: false, done: { moved: json.moved, archive: json.archive, registryRebuilt: json.registryRebuilt, grantsRevoked: json.grantsRevoked, grantsNotRevoked: json.grantsNotRevoked } }));
+      window.dispatchEvent(new Event("pritha:status-refresh"));
+      router.refresh();
+    } catch (error) {
+      setRemoval((current) => ({ ...current, running: false, error: error instanceof Error ? error.message : "Removal failed" }));
+    }
   }
 
   function openCredentials(agent: AgentCardModel) {
@@ -238,14 +307,10 @@ export function AgentsOperatorExperience({ status, agents }: { status: ControlCe
   async function runRuntimeAction() {
     if (!selectedAgent || (selectedAction !== "start" && selectedAction !== "stop")) return;
     const plan = panel.plan;
-    if (!plan?.actionEnabled) return;
+    if (!plan?.actionEnabled || plan.agent.id !== selectedAgent.id || plan.action !== selectedAction) return;
     const needsConfirmation = plan.requiresConfirmation === true;
     const requiredPhrase = panel.plan?.confirmation?.requiredPhrase || "";
     if (needsConfirmation && !requiredPhrase) return;
-    if (needsConfirmation) {
-      const confirmed = window.confirm(`${actionLabel(selectedAction)} ${selectedAgent.name}? This will execute the managed runtime command.`);
-      if (!confirmed) return;
-    }
     setPanel((current) => ({ ...current, running: true, error: undefined }));
     try {
       const result = await fetchJson<ControlCenterOperatorActionResult>(`/api/agents/${selectedAgent.id}/actions/${selectedAction}`, {
@@ -413,14 +478,14 @@ export function AgentsOperatorExperience({ status, agents }: { status: ControlCe
     };
   }, [status.access]);
 
-  const selectedActionLabel = panel.plan?.control.label || (selectedAgent ? getCardActionLabel(selectedAgent) : actionLabel(selectedAction));
+  const selectedActionLabel = panel.plan?.control.label || actionLabel(selectedAction);
   const runtimeAction = selectedAction === "start" || selectedAction === "stop";
   const requiredPhrase = runtimeAction ? panel.plan?.confirmation?.requiredPhrase || "" : "";
   const runtimeActionEnabled = Boolean(runtimeAction && panel.plan?.actionEnabled && !panel.running && (!panel.plan.requiresConfirmation || requiredPhrase));
 
   return (
     <>
-      <div className="agents-desktop-content">
+      <div className="agents-catalog">
         <PageHeader
           title="Child Agents"
           subtitle="Pritha remembers. You control."
@@ -477,8 +542,17 @@ export function AgentsOperatorExperience({ status, agents }: { status: ControlCe
                   </button>
                 </div>
               </div>
+              <div className="catalog-filters">
+                <a href="/agents/connections">Agent connections</a>
+                <label>Search agents <input type="search" value={query} placeholder="Name, provider or model" onChange={event => setQuery(event.target.value)} /></label>
+                <label>Show <select value={filter} onChange={event => setFilter(event.target.value)}>
+                  <option value="all">All states and projects</option><option value="active">Running</option><option value="inactive">Inactive</option>
+                  <option value="failed">Failed health check</option><option value="owned">Catalog agents</option><option value="neighbor">Neighboring projects</option>
+                </select></label>
+              </div>
               <AgentsGrid
                 agents={visibleAgents}
+                observedAt={status.generatedAt}
                 access={status.access}
                 accessMode={accessMode}
                 onAgentAction={openAction}
@@ -496,21 +570,6 @@ export function AgentsOperatorExperience({ status, agents }: { status: ControlCe
           </div>
         </div>
       </div>
-      <MobileAgents
-        agents={visibleAgents}
-        agentView={agentView}
-        agentCounts={{ active: activeAgents.length, drafts: draftAgents.length, all: agents.length }}
-        access={status.access}
-        accessMode={accessMode}
-        onAgentViewChange={setAgentView}
-        onAgentAction={openAction}
-        onAgentCredentials={openCredentials}
-        onCreatePlan={() => setCreatePlanOpen(true)}
-        onManualAudit={() => void runFleetManualAudit()}
-        manualAuditRunning={manualAuditRunning}
-        manualAuditResult={manualAuditResult}
-      />
-
       {selectedAgent ? (
         <div className="operator-action-overlay" role="presentation" onMouseDown={(event) => (event.target === event.currentTarget ? closeAction() : undefined)}>
           <aside className="operator-action-panel" aria-label={`${selectedActionLabel} for ${selectedAgent.name}`}>
@@ -542,15 +601,15 @@ export function AgentsOperatorExperience({ status, agents }: { status: ControlCe
               </div>
               <div>
                 <span>Runtime</span>
-                <strong>{panel.plan?.control.runtimeKind || selectedAgent.control?.runtimeKind || "unknown"}</strong>
+                <strong>{panel.plan?.control.runtimeKind || "unknown"}</strong>
               </div>
               <div>
                 <span>Start command</span>
-                <strong>{commandReadinessLabel(panel.plan?.control.commandReadiness.start || selectedAgent.control?.commandReadiness.start)}</strong>
+                <strong>{commandReadinessLabel(panel.plan?.control.commandReadiness.start)}</strong>
               </div>
               <div>
                 <span>Stop command</span>
-                <strong>{commandReadinessLabel(panel.plan?.control.commandReadiness.stop || selectedAgent.control?.commandReadiness.stop)}</strong>
+                <strong>{commandReadinessLabel(panel.plan?.control.commandReadiness.stop)}</strong>
               </div>
             </div>
 
@@ -601,6 +660,58 @@ export function AgentsOperatorExperience({ status, agents }: { status: ControlCe
                 <div className="operator-safety-note muted">
                   <Activity size={17} />
                   <span>{panel.plan.risks[0]}</span>
+                </div>
+              ) : null}
+            </section>
+
+            <section className="operator-action-section agent-removal" data-testid="agent-removal">
+              <h3>Remove agent</h3>
+              {removal.done ? (
+                <div className="operator-action-message ok">
+                  Removed. {removal.done.moved} items moved to {removal.done.archive}; they can be restored from there.
+                  {removal.done.registryRebuilt === false ? " The registry could not be rebuilt now; it updates on the next rebuild." : ""}
+                  {removal.done.grantsRevoked ? ` Grants revoked: ${removal.done.grantsRevoked}; a restore does not bring them back.` : ""}
+                  {removal.done.grantsNotRevoked ? ` Grants that could not be revoked: ${removal.done.grantsNotRevoked}; they are revoked before any restore.` : ""}
+                </div>
+              ) : !removal.open ? (
+                <button className="outline-button compact danger" type="button" onClick={() => void loadRemovalPlan(selectedAgent.id)}>
+                  <Trash2 size={16} />
+                  Remove agent…
+                </button>
+              ) : removal.loading ? (
+                <div className="operator-empty">Checking what belongs to this agent…</div>
+              ) : removal.error && !removal.plan ? (
+                <div className="operator-action-message error">{removal.error}</div>
+              ) : removal.plan && !removal.plan.removable ? (
+                <div className="operator-plan-list warn">
+                  {removal.plan.blockers.map((blocker) => <div key={blocker.code}>{blocker.message}</div>)}
+                </div>
+              ) : removal.plan ? (
+                <div className="agent-removal-confirm">
+                  <p>
+                    Moves {removalSummary(removal.plan.moves)} into Pritha&apos;s archive. Nothing is deleted, and the agent can be restored from the archive.
+                    {removal.plan.communication?.grants.length ? ` Grants between this agent and other agents are revoked for good (${removal.plan.communication.grants.length}): a restore does not bring them back.` : ""}
+                  </p>
+                  <label>
+                    <span>Type <code>{removal.plan.confirmationPhrase}</code> to confirm</span>
+                    <input
+                      type="text"
+                      value={removal.phrase}
+                      autoComplete="off"
+                      spellCheck={false}
+                      onChange={(event) => setRemoval((current) => ({ ...current, phrase: event.target.value }))}
+                    />
+                  </label>
+                  {removal.error ? <div className="operator-action-message error">{removal.error}</div> : null}
+                  <button
+                    className="primary-action-button compact danger"
+                    type="button"
+                    disabled={removal.running || removal.phrase.trim() !== removal.plan.confirmationPhrase}
+                    onClick={() => void runRemoval()}
+                  >
+                    <Trash2 size={16} />
+                    {removal.running ? "Removing…" : "Remove"}
+                  </button>
                 </div>
               ) : null}
             </section>

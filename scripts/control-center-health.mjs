@@ -4,7 +4,7 @@ import { parseLongArgsWithEquals as parseArgs } from "./lib/cli-args.mjs";
 import process from "node:process";
 import { timeoutPolicy } from "./lib/timeout-policy.mjs";
 
-const DEFAULT_PAGES = ["/voice", "/agents", "/task-chat", "/codex", "/settings"];
+const DEFAULT_PAGES = ["/", "/voice", "/agents", "/task-chat", "/codex", "/settings", "/dev"];
 
 
 
@@ -182,6 +182,19 @@ async function runHealthcheck(options) {
     checks.push(check(ready ? "pass" : "fail", "execution-runtime", ready
       ? "Compiled execution runtime can open and query native SQLite"
       : "Compiled execution runtime cannot use native SQLite"));
+  }
+
+  if (strict && instanceMatch) {
+    const diagnostics = await fetchText(new URL("/api/diagnostics", base).href, timeoutMs, retries);
+    let valid = false;
+    if (diagnostics.ok && /^application\/json\b/i.test(diagnostics.contentType)) {
+      try {
+        const payload = JSON.parse(diagnostics.text);
+        valid = Array.isArray(payload?.modules) && Array.isArray(payload?.registry);
+      } catch { /* Invalid JSON fails the release check. */ }
+    }
+    checks.push(check(valid ? "pass" : "fail", "diagnostics-api",
+      "The packaged diagnostics route must return its JSON data", { httpStatus: diagnostics.status }));
   }
 
   const scripts = new Map();

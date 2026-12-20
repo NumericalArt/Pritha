@@ -49,6 +49,10 @@ export function scaffoldCapability(data = {}) {
   if (delegatesToPeers(data.communication) && !(runtime === "api" && data.serviceMode === "process")) {
     return unsupported("peer-client-adapter-missing", "An agent that delegates to another agent requires the managed API process adapter. Choose runtime api with process service mode and a web or API primary interface before Contract approval, or use communication mode disabled or discovery-only.");
   }
+  if(data.childModelConnection==='pritha' && data.childModelProvider && data.childModelProvider!=='none'
+      && !(runtime==='api' && data.serviceMode==='process')) {
+    return unsupported('pritha-child-connection-adapter-missing', 'A child using the Pritha API connection requires the managed API process adapter. Choose web/API with process service mode before Contract approval.');
+  }
   if (data.cliEntrypoint && (runtime !== 'api' || data.serviceMode !== 'process' || !interfaces.includes('cli'))) {
     return unsupported('cli-entrypoint-adapter-missing', 'A selected CLI entrypoint currently requires API process runtime and a declared secondary CLI interface.');
   }

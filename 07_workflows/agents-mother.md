@@ -3,7 +3,7 @@ id: agents-mother
 type: workflow
 status: experimental
 created: 2026-05-18
-updated: 2026-12-17
+updated: 2026-12-18
 topics:
   - agent-engineering
   - agent-factory
@@ -43,9 +43,12 @@ sources:
   - 07_workflows/agent-sensor-and-eval-design.md
   - 05_decisions/2026-10-21-curated-retrieval-promotion.md
   - 03_reviews/2026-10-21-pritha-retrieval-and-runtime-verification.md
+  - 05_decisions/2026-11-15-host-gateway-peer-delegation.md
+  - 07_workflows/2026-11-15-agent-family-communication-coding-plan.md
 related:
   decisions:
     - 05_decisions/2026-10-21-curated-retrieval-promotion.md
+    - 05_decisions/2026-11-15-host-gateway-peer-delegation.md
   standards:
     - 04_standards/agent-creation-harness.md
     - 04_standards/agent-environment-compatibility.md
@@ -68,11 +71,13 @@ related:
     - 08_templates/github-source-registry-entry.md
   workflows:
     - 07_workflows/agents-mother-roadmap.md
+    - 07_workflows/2026-12-17-delivery-prompt-ablation.md
     - 07_workflows/2026-08-16-outcome-driven-agent-delivery-roadmap.md
     - 07_workflows/agent-skill-pack-selection.md
     - 07_workflows/agent-mcp-connector-selection.md
     - 07_workflows/agent-a2a-communication-selection.md
     - 07_workflows/agent-sensor-and-eval-design.md
+    - 07_workflows/2026-11-15-agent-family-communication-coding-plan.md
 supersedes: []
 superseded_by: []
 ---
@@ -105,6 +110,45 @@ new project, select patterns from the shared standards and use evidence from
 the current instance’s own private records. [Brief Desk](../examples/brief-desk-nd/project/README.md)
 
 ## Core rule
+
+For a new supported local API child in Task Chat, use the model-led route:
+
+1. Read factory status, then `propose` the behavior, examples and bounded build
+   limits. The host records the creation request and its own document decisions;
+   the standard route asks no Contract or Outcome confirmation questions.
+2. Read the saved memory research. Consult primary sources for concrete
+   uncertainties when useful, then `research_decide` with the implementation
+   rationale and remaining unknowns. A fixed external-topic checklist is not a
+   prerequisite to local construction.
+3. Let the factory scaffold, build, test and repair. Repeated failing assertions
+   go to the builder with an instruction to reconsider its approach. They do not
+   create an operator question merely because a counter reached a threshold.
+4. Present the checked local agent with its first-use instructions, observed
+   output and any unverified requirements. Explain whether model testing used a
+   local responder or the real selected provider. Invite use and improvements.
+
+The creation request survives a repairable draft. Correcting a Contract keeps
+its product examples and lets the host resume preparation; it does not silently
+switch the session to the reviewed workflow. A profile outside the local scope
+still requires its actual user reviews. Proposals explicitly choose the child
+API provider and model, independently of the builder, or choose deterministic
+behavior. Missing model fields must not silently become a model-free agent.
+
+New research reports pin their topic derivation. Use selected runtime and
+interface choices; a local application does not imply local inference, and
+retrieved patterns cannot add an unselected Telegram interface or service.
+Existing reports retain their original topic derivation and evidence locks.
+
+This route is host-bound, local, without repository adoption or autostart. Model
+connections use existing Pritha credentials. It retains budgets, process
+ownership, protected verifiers and unrelated-work protection. Requests to change
+those boundaries require a real decision. The host never records a user vote
+that did not happen. See
+[the model-led creation decision](../05_decisions/2026-11-13-model-led-local-agent-creation.md).
+
+The following detailed reviewed workflow remains applicable to older sessions
+and profiles outside that scope.
+
 
 Do not scaffold a new agent directly from a vague idea. First turn the idea into
 a concrete proposal, then create two separately approved and locked artifacts:
@@ -165,6 +209,18 @@ the instance’s private registry or the Control Center Agents model.
    and includes the verifier's complete content and hash in the Outcome approval
    card. Preparation executes no command. Scaffold includes only the approved
    bytes in its Git baseline. Structural smoke alone cannot approve an API product.
+   Bind lifecycle requirements using `trial.host_checks`, whose `model_connection`,
+   `managed_start` and `managed_stop` arrays name the relevant `requiredCoverage`
+   IDs. These bind protected host checks; ordinary HTTP/CLI `covers` cannot claim
+   lifecycle evidence. For a Pritha-connected model the verifier also starts the
+   server without a connection, requires working health and an explicit product
+   service error, and checks Managed Start connection forwarding. The independent
+   Stop verifier proves ownership and repeated Stop without model credentials.
+   The host checks do not add product example cases or change the Contract.
+   Draft approval verifies both the original verifier bytes and their coverage
+   binding. Previously approved Outcomes keep their original evidence locks.
+   Local responder Trials prove model integration, not live provider quality;
+   their receipt explicitly retains `liveModelVerified: false`.
 4. Create a reusable `agent-pattern-pack` in instance-local
    `<PRITHA_STATE_ROOT>/agents/research/`, or gitignored
    `.private/agents/research/` when no external state root is configured.
@@ -580,6 +636,38 @@ reader. Optional `reviewBy` is a UTC date. Expired and withdrawn definitions
 leave ordinary search. Earlier citations report supersession or withdrawal.
 Personal notes, transcripts and user-model data stay in their owner's storage.
 
+For a confirmed decision that changes the next step, propose the new rule
+against its current revision. Include a short `reason` and, when the evidence
+is readable, `sourceSha256` computed with `familySourceSha256(originalBytes)`
+from the generated client. These optional fields work with existing journals.
+The host records the proposing agent in `author`, the publishing curator in
+`recordedBy` and the UTC publication time in `recordedAt`. The decision's
+`previousRevision` points to the replaced revision and is null for the first
+publication. Reading a decision requires no proposal.
+
+A reader who knows only the situation can search using distinctive terms and
+`"match":"any"`. This returns ranked candidates within the granted dictionary.
+The default search still requires every term. The generated helper
+`findFamilyDecisions(question, { query, clue })` can narrow these results
+with a word or prefix from the operator's question. Check that the candidate
+addresses the question and ask which record the operator means if several fit.
+After selecting a key, call
+`readFamilyDecision(key, readAllowedSource)` from the generated client.
+
+`readAllowedSource(id)` returns the document's own `{ id, bytes }` or `null`.
+Keep those bytes available to compare the claim with the text the reader opened.
+The client sends `observedSource` and `observedSha256` to a second `get`
+pinned to the cited revision. Check the publication `status` first. A concurrent replacement
+returns `superseded` and the current revision. For a publication, `sourceCheck`
+reports `matches` for identical bytes, `changed` after an edit, `different-source`
+for a different evidence ID, `unchecked` for a source the reader could not
+open, or `unversioned` for a record without a fingerprint. When bytes change,
+compare the relevant passage and say whether the edit changes the decision. If
+evidence is unavailable, cite the publication and identify what remains unverified.
+Use `formatFamilyDecision(record)` to display the citation, proposing agent,
+publishing curator, timestamp and source check directly from the read result.
+Preserve these fields when presenting the answer in the operator's language.
+
 The selected private state directory holds `family-memory/dictionaries/`
 and the grants. Each dictionary has an ordered Markdown journal and a
 rebuildable SQLite FTS5 index. Search checks the journal before serving
@@ -725,6 +813,9 @@ harness instead of the Codex-native default, apply:
 The research step should define a small project-relevant eval pack before
 choosing the harness. Exact public benchmark rankings are treated as temporal
 evidence, not as a standing rule.
+
+When investigating repeated task context in the native Codex build executor,
+use the [paired delivery-prompt pilot](2026-12-17-delivery-prompt-ablation.md).
 
 ## Sensor and Feedback Design Decision Point
 
@@ -946,12 +1037,88 @@ health, a constant response, and scaffold creation do not demonstrate delivery.
 Changing the Outcome or its protected verifier invalidates that review.
 Previously approved documents keep their original locks and limitations.
 
+For a new local API/process child, prefer `factory_propose` (or native
+`factory_step` with `action: propose`). The model supplies a complete brief,
+product input/output examples and proposed build limits in one request. Examples
+refer to one-based `brief.coreFunctions` indexes. Pritha supplies entrypoints,
+port variables, coverage IDs, protected verifiers and exact document hashes.
+It validates interface support, product examples and coverage before presenting
+the Contract. A malformed example leaves the same private draft available for
+correction; it does not allocate another child or ask the operator to repair JSON.
+
+With automatic continuation enabled, the controller presents the Contract card,
+then prepares and presents the separate Outcome card. It never accepts either
+decision itself. The model then reads the collected source passages and submits
+its applicability synthesis through `research_apply`; this is model work, not
+another operator confirmation. The existing controller proceeds through
+scaffold, product Trials, builder repair and verified local application.
+`factory_continue` resumes the saved phase and exact decisions after an
+interrupted preparation turn. Accepted documents, measured usage, Stop and
+decline retain their ordinary boundaries. It cannot turn an unknown execution
+into a safe retry or extend an approved budget.
+
+Stop, a timeout or a host restart can end a build step before its worker writes
+a receipt. The next message in that chat lets `factory_continue` release the
+step once the earlier process has provably exited, and the same delivery run
+resumes from its ledger; no second build starts. If the stopped request never
+reported its usage, it is charged at the amount the host reserved for it. A
+build that Pritha leads herself does this without a separate answer (user
+decision of 2026-11-15); a reviewed or custom build pauses and offers it as
+`count-reserved`, which needs the user's approval. Document, research and scaffold steps are
+not released this way.
+
+A NeuralDeep builder never inherits an effort it does not document. The chat's
+level becomes the strongest documented level that does not exceed it, so a
+preset saved for another model never stops the build for an approval.
+
+Sometimes the latest builder turns ended before finishing and the same checks
+failed again. At the next budget pause, factory status and the budget card both
+say so. Pritha then tells the user before suggesting more budget. On NeuralDeep
+she offers `configure_build_model`, which runs the same build with a stronger
+builder model. All options, including more budget, remain the user's decision.
+
+At a budget pause, factory status also lists the fields an extension must
+carry. For example, `add_elapsed_ms` is required once the run's time window
+has ended. A refused extension returns the same list. Nothing is requested
+until every required field is present, and Pritha does not report an
+extension before the tool confirms it.
+
+When a Trial whose verifier comes from a host template fails, the builder's
+failure list carries Pritha's description of what that verifier expects. For
+managed Stop, the description is in `scripts/agents-mother/host-trial-guidance.mjs`,
+and new API children get the same text in AGENTS.md.
+
+After the build, `factory_improve` changes how the agent behaves until the user
+accepts it. It takes the complete revised product examples and a short note;
+the accepted Contract, and with it the name, interfaces, port, model connection
+and limits, stays as it is. The host prepares a successor Outcome and its
+verifier, builds in a separate worktree on top of the applied version and
+fast-forwards the project only when the revised Trials pass. Until then the
+card shows and serves the applied version and names the pending build. A
+running agent is stopped by the user before the revision is applied; `finish`
+then applies it without a rebuild. A revision has to show its change: a revised
+check must fail on the applied version before the build, or the request must
+set `require_code_change` with a note, in which case the build has to change
+the project and the report says the change was not demonstrated by a check.
+A revision that shows neither stops with `improvement_not_demonstrated` and
+builds nothing. See the 2026-11-14 and 2026-11-15 sections of
+`05_decisions/2026-11-13-model-led-local-agent-creation.md`.
+
+This route supports deterministic API children and Pritha-connected LLM children
+with no repository adoption or autostart. Existing factories and custom runtimes
+retain the lower-level tools. An explicit `write_draft` or `patch_draft` transfers
+the unapproved proposal back to that custom workflow, so the controller cannot
+overwrite the edited document. Changing a proposal's brief or limits requires
+that normal revision path; correcting product examples before Outcome approval
+keeps the original Contract and its decision.
+
 The planner normally only reports its next step. When the operator enables
 `PRITHA_FACTORY_CONTINUATION=execute` on the selected instance, the Contract
 card identifies eligible local API children and explains the automatic build.
 The host checks the reviewed Contract, including any draft corrections.
-Approval records the profile for a supported API process with no child model,
-repository adoption, or autostart. Existing approvals retain their recorded
+Approval records the profile for a supported API process with either no child
+model or an explicitly selected Pritha model connection, no repository adoption,
+and no autostart. Existing approvals retain their recorded
 scope. Contract and Outcome are two separate operator decisions. Inside the
 same execution owner, the host can collect approved primary sources, request
 source-based synthesis, scaffold, run the approved Trials, commission the
@@ -960,10 +1127,75 @@ One foreground session owns the work. Reading progress never resumes it.
 Stop, decline, uncertain execution or usage, and exhausted budgets stay
 effective after reload. A budget change is a separate exact decision.
 
-The result identifies the tested worktree and commit and shows a command and
-observed output when the protected evidence still matches it. Acceptance,
-application in the target checkout, and service startup are separate. A
+The result identifies the tested worktree and commit and shows the first-use
+form and observed output when the protected evidence still matches it. The
+approved local-application profile can apply that verified commit to the new
+child checkout; the agent card then offers **Try this agent**. The form uses the
+approved product endpoint and checks the running process identity before sending
+input. **Start agent and send** is one explicit operator action; merely opening
+the card starts no process or inference. Final acceptance and service startup
+remain separate from verification. A
 blocked management card must be identified even when product Trials pass.
+
+Contract and Outcome cards persist across a provider timeout or runtime restart.
+An exact document decision is stored on the host and can resume the same factory
+conversation without a second approval. Changed document bytes require a new
+decision. This persistence applies only to those two document actions, never to
+arbitrary command approvals or credential provisioning.
+
+### Child model connection
+
+The builder and the child's model are separate Contract selections. Codex,
+Claude Code, and NeuralDeep builders can generate a child using any supported
+configured API connection. Builder subscriptions do not supply child API keys.
+Before Contract review the host verifies the managed API/process adapter and
+reports whether the selected connection is configured in this Pritha instance.
+This metadata check makes no inference and does not establish paid access.
+
+For `childModelConnection: pritha`, provider credentials stay on the host. A card
+Start issues a random, agent-scoped local token bound to the accepted Contract,
+project, provider, model and output limit. The child receives only that connection
+and a restricted process environment. Stop and a failed Start revoke it. The
+new connection profile proposes 8,192 output tokens and allows up to three
+minutes per model request during stabilization; a smaller explicit Contract
+limit remains binding. These are ceilings, not requested answer lengths.
+The local broker checks the current binding before each request; redirects, silent
+model substitutions and ambiguous automatic retries are not allowed. Input,
+output and provider keys are not recorded in its usage receipt. Other instances
+and legacy child-owned credentials retain their existing scope.
+
+The protected LLM product Trial pins the generated client and configuration. For
+each input it supplies a fresh response through a local model responder and
+requires the product output to contain that fresh value. A constant offline
+answer cannot pass. The verifier checks the input sent to the model, call count,
+configured limits and selected error cases; starting the server must not call
+the model. Because the responder replies with the example's `model_output`, a
+successful example's fixed answer value (one without `__PRITHA_MODEL_TEXT__`)
+must be named in the model request, apart from the product input, or the product
+must also accept that field in the model's own wording: the verifier replies
+once more with the value reworded and requires success. Cork Label (2026-11-16)
+passed the earlier verifier yet refused every live answer, because its parser
+required a lowercase `cellar` slug that its prompt never asked for. The real Start command also runs up to an intercepted spawn boundary:
+it must launch its own Node server and forward the scoped model connection and
+port. This check creates no detached server; the independent product and Stop
+Trials exercise the server with owned process handles. The UI labels these as
+local connection/behavior verification, not a
+live model result. The operator's first submitted request exercises the actual
+selected API and exposes provider errors without repeating the request.
+
+The worker and the production Control Center must use identical original client
+source bytes for this proof. Keep their shared asset URLs literal so the
+production bundler preserves each file. The isolated production E2E suite loads
+the compiled approval host and checks worker-prepared Outcomes for all three
+builders, including the five distinct client hashes and scaffold contents.
+Source-only tests do not establish this compatibility.
+
+The child configuration supports OpenAI, Anthropic, NeuralDeep and OpenRouter.
+The OpenAI text client uses Chat Completions with `store: false` and
+`max_completion_tokens`; the documented `gpt-4.1-mini` snapshot is the only
+OpenAI alias accepted by this profile. Sources checked 2026-11-11:
+[API reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+and [model reference](https://developers.openai.com/api/docs/models/gpt-4.1-mini).
 
 A possible future delegated profile needs separate policy adoption. Record
 its ID, version, signer, expiry and revocation, allowed new-child directory
@@ -983,7 +1215,24 @@ iterations within two hours. This applies to creation and subsequent work in
 the same factory conversation. Smaller limits explicitly accepted by the
 operator remain binding; new defaults do not amend existing Contracts.
 
+In Task Chat, **Create new agent** has an optional **Preparation and build
+token limit**. An idle factory exposes **New shared token limit** inside
+**Preparation and build usage**. The operator can raise or lower the total to
+any positive whole number that covers recorded usage and reservations. Setting
+the total takes no model turn. It uses the saved chat and target, checks the
+previous limit and deduplicates retries. Continuation is a separate action.
+The build suggestion is capped by the available shared balance. During a
+native factory turn, the host leaves room for one more preparation request
+using its last measured size. The accepted build contract can impose a smaller
+per-run limit.
+
 `workflow-budget.json` is private, bound to the original child and conversation.
+If an attempt ends before a Contract/session, target directory or builder exists,
+a new chat may take over the same child budget only after the coordinator proves
+the old turn finished and its process exited. The host records the handoff,
+preserves every observation and limit, and prevents the old chat from taking it
+back. Active, claimed or uncertain attempts cannot be transferred. This is
+recovery of a failed preparation, not a fresh allowance.
 Request-based transports reserve against the shared balance before dispatch;
 completed receipts replace the reservation with measured usage. A resumed
 turn or builder never starts a fresh shared allowance. Codex and native Claude
@@ -991,11 +1240,66 @@ preparation use their observed counters, with a stop at an observed boundary;
 they cannot promise an exact per-request upper bound. Builder-specific
 accounting and protected verifier checks still apply.
 
+For Codex preparation the host estimates the first request from the visible
+factory context. Subsequent admissions use the last native request size,
+including cached input, plus the new input. At a usage boundary the host
+interrupts the owning turn if the balance is exhausted or too small for a
+similar request. It also checks before admitting a factory tool. Progress and
+operator decisions are available in the task panel. New factory threads await
+long host calls and disable the native sleep tool to reduce metered polling.
+
+A factory Codex builder reserves its allocation atomically before activating
+its Goal. New attempts use the gross thread counter for both the delivery and
+shared budget. The native Goal can exclude cached input. The host watches the
+thread during the build, pauses the Goal and interrupts the turn at its
+observed boundary. A request already in flight can cross the limit. Its full
+usage stays recorded. Legacy Goal receipts retain their original units.
+Verified per-response archive totals can supplement the shared ledger once
+per attempt, with the original reading and archive digest preserved.
+
+A Responses request reserves its input, a margin of 8192 tokens and its
+output cap. When it repeats the previous measured request exactly (same
+instructions, tools and leading items) and only appends items, the measured
+input tokens stand for that prefix and only the appended items count at one
+token per UTF-8 byte. Otherwise the whole request counts by its bytes. Bytes
+alone overstated kimi requests about 4.5 times, so builds paused for a budget
+extension with half their tokens unspent (2026-11-16). Usage above a
+reservation still stops the run as `provider_budget_overshoot`.
+
 Count cached input as usage. Show observed tokens, outstanding reservations,
 preparation/build subtotals and active provider time separately. Approval
 waiting is excluded. Preserve pre-upgrade observations and identify their
 incomplete coverage; never relabel an unknown old charge as zero or measured.
 No request is repeated merely to recover a missing receipt.
+
+For NeuralDeep factory preparation, a completed, measured empty response may
+trigger at most two automatic continuations in the same native session and host
+turn. The host first confirms process exit, retains the workspace claim and
+history, and checks that no operator decision is pending. Every continuation
+uses the remaining shared budget and original turn deadline; its usage, process
+proof and notice are retained. A refusal, unknown output shape, missing usage,
+output limit, uncertain exit or cancelled turn does not qualify. Successful
+responses and other transports keep their ordinary execution path. If recovery
+is exhausted, the chat explains the cause and preserves the saved creation for
+explicit continuation. This does not approve documents or bypass evidence gates.
+
+An undeclared partial tool call is withheld, never renamed or executed. The
+protected NeuralDeep stream continues reading within the existing time and size
+bounds, suppresses subsequent output, and records terminal usage before reporting
+the original tool refusal. A completed response with measured usage and the exact
+selected model may use the same two-continuation allowance to ask the model to
+use declared tools. The shared counter, deadline, lease and pending-approval
+checks remain unchanged. Truncated streams, unconfirmed usage, output limits,
+wrong model identity and failed durable accounting do not authorize a repeat.
+An old unknown receipt remains unknown; this fix does not invent its usage.
+
+When a brief explicitly selects API process, web/API and no secondary interface,
+`scripts/server.mjs` is the HTTP entrypoint, not a separate CLI. The host removes
+only this redundant CLI field before rendering a new draft. For an existing
+unapproved draft, `status`, `read_artifact` and `scaffold_plan` offer a hash-bound
+`draftRepair` patch. Applying it changes only that line; normal Contract review
+still follows. Custom entrypoints, selected CLI interfaces and accepted documents
+are never silently changed.
 
 A large context or several useful iterations is not itself a failure. After
 substantial work without a changed artifact or phase, present a progress
@@ -1021,6 +1325,157 @@ capability and enables delegation for the instance. Open a verified caller's
 task context for that request and tracks the task through completion.
 The workflow includes the grant, status, revocation and removal commands.
 [Agent communication workflow](agent-a2a-communication-selection.md)
+## Agent card contract at handoff
+
+The factory hands an agent over only when its card works. After `finish`
+applies the verified version, the host reads the agent's card from the Control
+Center that serves this instance. That is the same card the operator sees, so
+the check and the card cannot disagree. The card must show:
+
+- a confirmed agent identity;
+- a documented mission;
+- an assigned version;
+- a verified result;
+- "Try this agent" for an HTTP agent built from the API process scaffold;
+- a Start that can be executed.
+
+Any gap keeps the factory in `card-blocked`. The step names the gaps, and
+`finish` can run again once they are fixed. Services stay stopped during the
+check.
+
+A Control Center of another instance is never used. Its health must report
+this instance's id and port. A headless run without a Control Center keeps the
+static card checks and records `cardContract: not-checked`.
+
+### After the handoff
+
+A working handoff completes the creation, also when the request asked for a
+running agent. Nothing in the creation chat starts, stops or calls the agent:
+the operator starts it with Start on its card and tries it there. With a Pritha
+model connection the checks use a protected local responder, so
+`liveModelVerified: false` is expected; the first live model call happens when
+the operator tries the agent. The `finish` result and `factory_status` say
+this, and the model ends its turn with a short report: what was built, where
+its project is, what was verified, and that the agent starts from its card. It
+does not search the code for a start command or request commands for it.
+
+Observed 2026-11-16: without this guidance a builder asked for a "running"
+agent spent the second half of its turn on that search and on three command
+requests that expired, until the turn reached its time limit. Task Chat now
+reports a turn that used up its time as a time limit with the saved work kept,
+not as a provider error.
+
+## Delegation between agents of one instance
+
+An agent may ask another agent of the same instance for help with a narrow,
+read-only task. This is optional and selected by the Contract; an agent
+without the selection is proposed, built, verified and run exactly as before.
+The standard is `04_standards/agent-a2a-interoperability.md` (section "Pritha
+v1"), and the procedure with the user's commands is
+`07_workflows/agent-a2a-communication-selection.md` (section "One instance").
+This section says what the factory does.
+
+**What the factory may and may not do.** It designs and builds a caller. It
+never enrolls a capability, issues a grant, turns the host switch on or
+starts an agent: the factory tools have no action for any of these, and the
+commands that give authority are bound to the user. A caller that was built
+is therefore not yet able to delegate, and the handoff says what is missing.
+
+**The brief.** `brief.communication` in `factory_propose` is optional: `mode`
+(`disabled`, `discovery-only`, `client`, `provider`, `both`), `consumes` (one
+to three references `capability.id@major`), `provides` (one capability ID),
+`fallback` (`report-unavailable`) and `data_scope` (`explicit-task-inputs`).
+The Contract gets the section `## A2A inter-agent communication` only for a
+mode other than `disabled`; without the object, or with `disabled`, the
+Contract has the bytes it had before. A problem is reported under its field,
+and no message repeats a given value.
+
+**The design step.** While the design is open, `factory_status` carries
+`peerCapabilities`: at most three enrolled capabilities, the ones the Contract
+consumes first, each with its declared interface and, for each provider,
+whether it is verified and available. The order is a hint and judges no
+fitness. When the instance has an enrolled capability or the Contract
+delegates, `research_decide` needs `delegation_choice` (`implement-locally`,
+`shared-library` or `delegate`). A choice that contradicts the Contract is
+refused before anything is built (`factory_delegation_choice_required`,
+`factory_delegation_choice_mismatch`); the refusal says what to do. The
+choice is recorded with the research decision and in the scaffold report. An
+instance without an enrolled capability sees none of this.
+
+**The scaffold.** A delegating agent (`client` or `both`) needs the
+`api-process-v1` scaffold; any other selection is refused with
+`peer-client-adapter-missing`, and no runtime is put in its place. The
+scaffold adds `scripts/lib/peer-client.mjs`, byte for byte the host's file,
+and `runtime/communication.json` with the consumed references; it marks the
+operations manifest and appends "Pritha peer delegation" to the project's
+AGENTS.md. `discovery-only` and `provider` need no generated code.
+
+**The examples and the Trial.** An http example of a delegating agent may
+carry `peer_output` (the other agent's result), `peer_error` (one `peer_*`
+code) and `peer_capability`. At least one successful example carries
+`peer_output`; an example in which the other agent fails is the fallback and
+expects a status 500–599 with a JSON `error` code. The consumed capability
+has to be enrolled in the instance: its declared schemas are read from the
+enrollment and become part of the caller's protected verifier, without the
+provider's identity. The verifier is `host-template:api-cli-product-v3`; for
+every other agent it stays v2, byte for byte. v3 runs the agent against a
+local responder that speaks the host route, and adds runs of its own: the
+other agent unavailable, an instruction inside the result, and no connection
+at all. The demo line and the handoff say
+`peerVerification: protected-local-responder` and `livePeerVerified: false`.
+
+**After the build.** For an applied delegating agent, `factory_status` and
+the `finish` result carry `peerAccess`: the state of the host switch, for
+every consumed reference whether an active grant with a current pin exists,
+what is missing, and the command that prints each grant's plan, without the
+flags that approve it. The model reports this block to the user and does
+nothing else with it.
+
+**On the agent card.** The Control Center status carries `communication` for
+an agent whose Contract declares a role, that is enrolled, or that a grant
+names: the role, the provider side (capability, declared, verified,
+available, callers), the caller side (the switch, the consumed capabilities,
+the grants with state and pin), the last tasks and refused tasks, and `ready`
+with the `blockers` that explain a false. A running provider that is not
+verified is not ready. The pages render none of it yet.
+
+**Limits of the first version.** Read-only capabilities, one inline JSON
+input, depth 1, one subtask at a time for a caller, and no queue: a busy or
+stopped provider is a refused task, and the caller answers with its fallback.
+A `both` agent whose delegating route and provided route differ cannot be
+enrolled as a provider. No live pair has run yet; the checks so far use
+fixture agents and a local responder.
+
+## Removing an agent
+
+The agent's action panel offers "Remove agent…". Only children built by the
+factory qualify; their project carries `delivery/outcome-lineage.json` with
+schema `pritha-child-outcome-lineage-v1`. A folder without it is the user's
+own project, and Pritha refuses to remove it. A running service, a running
+factory step or an executing build blocks removal until it is stopped.
+
+The plan lists what moves: the project folder, the agent's memory documents,
+its factory session, build runs and their target claims, and its proposal.
+Removal needs the unchanged plan hash and the typed phrase `REMOVE <name>`.
+Everything moves into `archive/agents/<name>-<time>/` under the state root
+with a `manifest.json`, and the registry is rebuilt without the agent. Nothing
+is deleted. `node scripts/agents-mother/agent-removal.mjs restore <archive> --yes`
+moves it back if none of its places is taken again. Task Chat histories stay.
+
+For an agent that takes part in delegation the plan also lists its capability
+enrollment, which moves with the agent, and what the confirmation ends for
+good: every grant that names the agent and is not yet revoked, an expired one
+included, and the agent's connection. The dialog says so before the phrase is
+typed. These are part of the plan hash, so a grant issued while the plan is
+on screen makes the confirmation fail with `plan_changed`, and grants that
+cannot be read block the plan. The files move first and only then the grants
+and the connection are revoked, because a move can be undone and a revocation
+cannot. A revocation that fails does not undo the removal: it is reported and
+kept in the manifest. A restore brings the enrollment back and no grant.
+Before it moves anything, it revokes every grant that still names the agent,
+and it stops if one cannot be read or revoked. After a restore the user
+grants again. An agent that never took part in delegation has the plan, the
+hash, the manifest and the results it always had.
 
 ## Completion criteria
 

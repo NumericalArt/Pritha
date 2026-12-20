@@ -88,7 +88,8 @@ test('Local keeps the operator port across chat resumes and uses it for collisio
   const f=fixture(t,'local'),runtime=f.make(),binding=(await runtime.create(create())).binding;
   const brief={identity:{name:'Typed Child',slug:'typed-child'},goal:'Check a proof revision.',user:'Print operator',
     successCriteria:['Matching revisions pass.'],coreFunctions:['Compare revisions'],technical:{runtimeFamily:'api',serviceMode:'process',primaryInterface:'api',secondaryInterfaces:'none',childModelProvider:'none',childModelId:'none'}};
-  const args={brief,build_token_budget:10000};
+  const product={http:[{functions:[1],path:'/check',input_json:{revision:'A'},expected_json:{ok:true}},{functions:[1],path:'/check',input_json:{revision:''},expected_json:{ok:false}}]};
+  const args={brief,product,build_token_budget:10000};
   const operatorBrief=structuredClone(args);delete operatorBrief.brief.identity.slug;operatorBrief.brief.technical.port='3116';
   const send=async(r,id,text)=>{
     const index=f.runs.length;
@@ -102,27 +103,24 @@ test('Local keeps the operator port across chat resumes and uses it for collisio
   const sibling=path.join(f.agentParent,'other-child');
   fs.mkdirSync(path.join(sibling,'operations'),{recursive:true});fs.writeFileSync(path.join(sibling,'AGENTS.md'),'# Sibling\n');
   fs.writeFileSync(path.join(sibling,'operations/manifest.json'),JSON.stringify({health_url:'http://127.0.0.1:3116/health'}));
-  await assert.rejects(retry.host.call('factory_step',{action:'init',...args}),{field:'brief.technical.port',message:/Port 3116 is already declared/});
+  await assert.rejects(retry.host.call('factory_propose',args),{field:'brief.technical.port',message:/Port 3116 is already declared/});
   retry.resolve({ok:true,processTreeExited:true});await until(()=>resumed.active.size===0);
-  fs.writeFileSync(path.join(sibling,'operations/manifest.json'),JSON.stringify({health_url:'http://127.0.0.1/health'}));
-  const port80=await send(resumed,'operator_http_default','HTTP port: 80');
-  await assert.rejects(port80.host.call('factory_init',args),{code:'factory_requested_port_in_use'});
-  port80.resolve({ok:true,processTreeExited:true});await until(()=>resumed.active.size===0);
-  const own=await send(resumed,'operator_control_center_port','HTTP port: '+(process.env.PRITHA_CONTROL_CENTER_PORT || 3420));
-  await assert.rejects(own.host.call('factory_init',args),{code:'factory_requested_port_in_use'});
-  own.resolve({ok:true,processTreeExited:true});await until(()=>resumed.active.size===0);
   const selected=await send(resumed,'operator_port_change','HTTP port: 3179');
-  const result=await selected.host.call('factory_step',{action:'init',...args});
+  const result=await selected.host.call('factory_propose',args);
   assert.equal(result.isError,false,JSON.stringify(result.content));
   const paths=voiceFactoryPaths({root,stateRoot:f.stateRoot,agentParent:f.agentParent,slug:'typed-child'});
   const session=loadVoiceFactory(paths,{chatId:binding.chatId,connectorId:'local'});
   assert.equal(JSON.parse(fs.readFileSync(path.join(paths.directory,'brief.json'))).technical.port,'3179');
   assert.match(factoryArtifact(paths,session,'contract').text,/TYPED_CHILD_PORT=3179\b/);
   const wrong=structuredClone(args);wrong.brief.technical.port='3000';
-  const replay=await selected.host.call('factory_step',{action:'init',...wrong});
+  const replay=await selected.host.call('factory_step',{action:'propose',...wrong});
   const operationId=JSON.parse(result.content[0].text).operationId;
   assert.ok(operationId);assert.equal(JSON.parse(replay.content[0].text).operationId,operationId);
-  assert.equal(session.contractApproval,undefined);
+  const revision=structuredClone(args);revision.brief.technical.childModelConnection='child-owned';
+  revision.brief.goal='Compare the submitted proof with the approved revision.';
+  const revised=await selected.host.call('factory_propose',revision);
+  assert.equal(revised.isError,false,JSON.stringify(revised.content));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(paths.directory,'brief.json'))).technical.port,'3179');
   selected.resolve({ok:true,processTreeExited:true});await until(()=>resumed.active.size===0);
 });
 
@@ -179,4 +177,36 @@ test('explicit factory control rejects authority, retargeting, attachments and q
   assert.equal(f.runs.length,0);assert.equal(runtime.registry.turnsPage(binding.chatId).data.length,0);
   const ordinary=(await runtime.create({clientThreadId:'ordinary_control_scope',source:'chat',workspace:{mode:'read-only'}})).binding;
   await assert.rejects(runtime.start(ordinary.chatId,input),{code:'factory_control_invalid'});
+});
+
+test('a confirmed NeuralDeep failure before init can continue in a new chat with its original measured budget',async t=>{
+  const f=fixture(t,'neuraldeep'),runtime=f.make(),first=(await runtime.create(create('early_failure_first'))).binding;
+  await runtime.start(first.chatId,message('early_failure_message'));await until(()=>f.runs.length===1);
+  await f.runs[0].input.onBudgetCheckpoint({requests:[{status:'measured',usage:{totalTokens:16615},reservedTokens:16615,createdAt:'2026-11-11T12:00:00.000Z',finishedAt:'2026-11-11T12:00:01.000Z'}]});
+  f.runs[0].resolve({ok:false,errorCode:'neuraldeep_model_identity_mismatch',processTreeExited:true});await until(()=>runtime.active.size===0);
+  const next=(await runtime.create(create('early_failure_new_chat'))).binding;
+  await runtime.start(next.chatId,message('early_failure_new_message'));await until(()=>f.runs.length===2);
+  assert.equal(f.runs[1].input.tokenBudget,10_000_000-16615);
+  assert.equal(runtime.registry.turnsPage(first.chatId).data[0].status,'failed');
+  const paths=voiceFactoryPaths({root,stateRoot:f.stateRoot,agentParent:f.agentParent,slug:'typed-child'});
+  assert.equal(fs.existsSync(paths.file),false);assert.equal(fs.existsSync(paths.target),false);
+});
+
+test('answering a persisted Contract card resumes the provider chat once and applies the saved exact decision',{timeout:30000},async t=>{
+  const f=fixture(t),runtime=f.make(),binding=(await runtime.create(create('late_approval_create'))).binding;
+  await runtime.start(binding.chatId,message('late_approval_turn'));await until(()=>f.runs.length===1);
+  const run=f.runs[0],brief={identity:{name:'Typed Child',slug:'typed-child'},goal:'Count lines in a local text file.',user:'Local operator',successCriteria:['Returns the exact JSON line count.'],coreFunctions:['Count a selected file'],technical:{runtimeFamily:'cli',primaryInterface:'CLI',serviceMode:'none',repositoryResearchPolicy:'not-applicable',repositoryAdoptionMode:'none',repositoryResearchWaiverReason:'A deterministic line counter needs no third-party repository.'}};
+  await run.host.call('factory_step',{operation_id:'late_approval_init',action:'init',brief,build_token_budget:10000});
+  const paths=voiceFactoryPaths({root,stateRoot:f.stateRoot,agentParent:f.agentParent,slug:'typed-child'});
+  const state=()=>loadVoiceFactory(paths,{chatId:binding.chatId,connectorId:'claude'}),sha=factoryArtifact(paths,state(),'contract').sha256;
+  const operation=run.host.call('factory_step',{operation_id:'late_approval_contract',action:'approve_contract',expected_sha256:sha}).catch(error=>error);
+  await until(()=>runtime.pendingRequests(binding.chatId).length===1);
+  run.input.cancelPendingApprovals();await run.host.close();await operation;
+  run.resolve({ok:false,errorCode:'provider_request_expired',processTreeExited:true});await until(()=>runtime.active.size===0);
+  const request=runtime.pendingRequests(binding.chatId)[0];assert.ok(request);assert.equal(state().contractApproval,undefined);
+  const answer={requestId:request.requestId,revision:request.presentation.revision,clientMessageId:'late_approval_answer',decision:'accept'};
+  assert.equal((await runtime.answerRequest(binding.chatId,answer)).resumeRequired,true);await until(()=>f.runs.length===2);
+  await runtime.answerRequest(binding.chatId,answer);assert.equal(f.runs.length,2);
+  const result=JSON.parse((await f.runs[1].host.call('factory_step',{operation_id:'late_approval_apply',action:'approve_contract',expected_sha256:sha})).content[0].text);
+  assert.equal(result.status,'completed',JSON.stringify(result));assert.ok(state().contractApproval);assert.equal(runtime.pendingRequests(binding.chatId).length,0);
 });

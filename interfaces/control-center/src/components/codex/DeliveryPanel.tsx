@@ -2,33 +2,64 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { OperationDecisions } from "./OperationDecisions";
+import { BrowserLink } from "@/components/browser/BrowserLinks";
 import { controlCenterRequest, ControlCenterRequestError } from "@/lib/control-center-request";
+import type { FactoryBudgetView, FactoryTokenLimit } from "../../../../../scripts/agents-mother/factory-budget.mjs";
 import type { DeliveryBudgetChange, TaskDeliveryRequest, TaskDeliveryView } from "@/lib/codex-chat/delivery-types";
 
 const statusLabel: Record<string, string> = { created: "Created", preparing: "Preparation", building: "Building agent", correcting: "Ready to continue", paused: "Paused", blocked: "Needs attention", verifying: "Verifying", verified: "Verified", awaiting_acceptance: "Awaiting acceptance", accepted: "Accepted", failed: "Needs review", abandoned: "Ended without a result", cancelled: "Cancelled" };
 type Explanation = NonNullable<TaskDeliveryView["explanation"]>;
-function RunExplanation({run,showAcceptance=true}:{run:Explanation;showAcceptance?:boolean}) {
+// A choice is the user's words to Pritha, not a host shortcut: it fills the
+// message box, the user adds details such as amounts, and Pritha acts on it.
+function RunExplanation({run,showAcceptance=true,onChoose}:{run:Explanation;showAcceptance?:boolean;onChoose?:(text:string)=>void}) {
   return <div aria-label="Build status">
     {run.blockers.map(b=><div key={b.code}><strong>{b.title}</strong><p>{b.explanation}</p><p>{b.nextStep}</p><p>{b.question}</p>
-      <ul>{b.options.map(o=><li key={o.id}>{o.label}: {o.effect}</li>)}</ul></div>)}
+      {onChoose?<div className="codex-factory-choices">{b.options.map(o=><button key={o.id} type="button" className="outline-button compact" title={o.effect} onClick={()=>onChoose(`${o.label}: `)}>{o.label}</button>)}</div>
+        :<ul>{b.options.map(o=><li key={o.id}>{o.label}: {o.effect}</li>)}</ul>}</div>)}
     {showAcceptance && ["verified","awaiting_acceptance","accepted"].includes(run.status)?<p>{run.acceptance==="accepted"?"The user accepted the result.":"Automated checks passed. Awaiting your acceptance."}</p>:null}
-    <p>Build: {run.budget.tokensUsed} / {run.budget.maxTokens} tokens · {run.iteration} / {run.budget.maxIterations} attempts.</p>
+    <p>Build: {run.budget.tokensUsed.toLocaleString("en-US")} / {run.budget.maxTokens.toLocaleString("en-US")} tokens · {run.iteration} / {run.budget.maxIterations} attempts.</p>
     {run.budget.usageStatus!=="complete"?<p>Some usage is still unknown. Pritha must confirm usage from the previous call before another build.</p>:null}
+    {run.budget.reservedUsage?<p>This total includes a request that was stopped before the provider reported its usage. It is counted at the amount reserved for it, so the real charge may be lower.</p>:null}
     {run.budget.overrun>0?<p>The builder exceeded the agreed limit by {run.budget.overrun} tokens. Pritha retains the actual usage. Another build requires a separate budget decision.</p>:null}
   </div>;
 }
-export function FactoryProgress({view}:{view:NonNullable<import("@/lib/codex-chat/types").ThreadDetail["factoryControl"]>}) {
+function FactoryLimitEditor({chatId,budget,onSaved}:{chatId:string;budget:FactoryBudgetView;onSaved:(value:FactoryBudgetView)=>void}) {
+  const [amount,setAmount]=useState(""),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
+  const pending=useRef<FactoryTokenLimit|null>(null);
+  const total=Number(amount);
+  async function save(){
+    const change=pending.current || {requestId:crypto.randomUUID(),expectedMaxTokens:budget.maxTokens,maxTokens:total};
+    pending.current=change;setBusy(true);setMessage("");
+    try{
+      const {data}=await controlCenterRequest<FactoryBudgetView>(`/api/codex-chat/v1/threads/${encodeURIComponent(chatId)}/factory-budget`,{
+        method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":change.requestId},body:JSON.stringify(change)});
+      onSaved(data);setAmount("");pending.current=null;setMessage("Shared limit saved.");
+    }catch(error){
+      if(error instanceof ControlCenterRequestError && error.kind==="api")pending.current=null;
+      setMessage(error instanceof Error?error.message:"Could not confirm the shared limit.");
+    }finally{setBusy(false);}
+  }
+  return <div><label>New shared token limit<input inputMode="numeric" maxLength={16} value={amount} placeholder={String(budget.maxTokens)} disabled={busy}
+    onChange={event=>{pending.current=null;setAmount(event.currentTarget.value);setMessage("");}}/></label>
+    <button className="codex-text-action" type="button" disabled={busy || !/^[1-9]\d*$/.test(amount) || !Number.isSafeInteger(total) || total<budget.chargedTokens || total===budget.maxTokens} onClick={()=>void save()}>Set shared limit</button>
+    {message && <p role="status">{message}</p>}</div>;
+}
+export function FactoryProgress({view,onChoose,budgetControl}:{view:NonNullable<import("@/lib/codex-chat/types").ThreadDetail["factoryControl"]>;onChoose?:(text:string)=>void;budgetControl?:{chatId:string;onSaved:(value:FactoryBudgetView)=>void}}) {
   if(!view.available)return <aside role="status">Build status could not be read. The existing task is preserved. Restore access to its state before continuing.</aside>;
   const d=view.delivery,b=view.workflowBudget;
   return <aside className="codex-factory-context" aria-label="Building agent"><strong>{view.milestone.label} · {view.slug}</strong><span>Builder: {view.builder.provider} / {view.builder.modelId}</span>
-    {d?.blockers.length?null:<p role="status">{view.milestone.summary}</p>}{d?<RunExplanation run={d} showAcceptance={false}/>:null}
+    {d?.blockers.length?null:<p role="status">{view.milestone.summary}</p>}{d?<RunExplanation run={d} showAcceptance={false} onChoose={onChoose}/>:null}
     {b?<details><summary>Preparation and build usage</summary><p>{b.observedTokens.toLocaleString('en-US')} of {b.maxTokens.toLocaleString('en-US')} tokens · active work {Math.ceil(b.activeMs/60000)} min.</p>
       <p>Preparation: {b.preparationTokens.toLocaleString('en-US')} · build: {b.buildTokens.toLocaleString('en-US')}. Waiting for approvals does not count as active time.</p>
       {!b.usageKnown?<p>Some usage is not yet confirmed. Additional reservation: {b.reservationTokens.toLocaleString('en-US')} tokens; earlier unknown usage is retained separately.</p>:null}
+      <p>{b.remainingTokens.toLocaleString('en-US')} tokens available.{b.lastPreparationRequestTokens ? ` Last preparation request: ${b.lastPreparationRequestTokens.toLocaleString('en-US')} tokens including cached input.` : ''}</p>
+      {budgetControl && <FactoryLimitEditor {...budgetControl} budget={b}/>}
       {b.progressReview?<p>No progress has been confirmed for some time. Pritha needs to review the result and adjust the approach.</p>:null}</details>:null}
-    {view.firstUse?<div><strong>Try the verified version</strong><p>{view.firstUse.disposition==='applied-local-project'?'Agent project folder: ':'Build directory: '}<code>{view.firstUse.directory}</code> · version <code>{view.firstUse.commit.slice(0,12)}</code>. {view.firstUse.disposition==='applied-local-project'?<a href="/agents">Launch from the agent card</a>:'The main project is updated separately.'}</p>
+    {view.firstUse?<div><strong>Try the verified version</strong><p>{view.firstUse.interactionHref?<BrowserLink href={view.firstUse.interactionHref}>Open the agent and send input</BrowserLink>:view.firstUse.disposition==='applied-local-project'?<a href="/agents">Launch from the agent card</a>:'The main project is updated separately.'}</p>
+      {view.firstUse.modelVerification?<p>The protected local model-connection checks passed. Try the selected live model in the agent form to assess its answers.</p>:null}
+      <details><summary>Verified files and commands</summary>{view.firstUse.unverifiedRequirements?.length?<div><p>These requirements are not covered by the automated checks:</p><ul>{view.firstUse.unverifiedRequirements.map((text,index)=><li key={index}>{text}</li>)}</ul></div>:null}<p>Folder: <code>{view.firstUse.directory}</code> · version <code>{view.firstUse.commit.slice(0,12)}</code>.</p>
       {view.firstUse.commands.cli?<><pre>{view.firstUse.commands.cli}</pre><p>Observed: <code>{JSON.stringify(view.firstUse.observed.cli)}</code></p></>:null}
-      <details><summary>Try over HTTP</summary><p>Start the server in the build directory. Run the request in a second terminal. Press Ctrl+C to stop.</p><pre>{view.firstUse.commands.server}</pre><pre>{view.firstUse.commands.http}</pre><p>Observed: <code>{JSON.stringify(view.firstUse.observed.http)}</code></p></details></div>:null}
+      <pre>{view.firstUse.commands.server}</pre><pre>{view.firstUse.commands.http}</pre><p>Observed in the protected trial: <code>{JSON.stringify(view.firstUse.observed.http)}</code></p></details></div>:null}
     </aside>;
 }
 export function DeliveryPanel({ chatId, active, editable, refreshKey = 0, onSelectedRun, budgetResult }: { chatId: string; active: boolean; editable: boolean; refreshKey?: number; onSelectedRun?: (chatId: string, runId: string | null) => void; budgetResult?: TaskDeliveryView | null }) {

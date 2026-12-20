@@ -155,13 +155,18 @@ if (command.includes("run start")) {
   let warmed = false;
   let transientVoice = false;
   http.createServer((request, response) => {
+    if (request.url === "/api/diagnostics") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ modules: [], registry: [] }));
+      return;
+    }
     if (request.url === "/api/status") {
       warmed = true;
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ ok: true }));
       return;
     }
-    if (["/voice", "/agents", "/task-chat", "/codex", "/settings"].includes(request.url)) {
+    if (["/", "/voice", "/agents", "/task-chat", "/codex", "/settings", "/dev"].includes(request.url)) {
       if (!warmed) { response.writeHead(503); response.end("cold dynamic status"); return; }
       if (request.url === "/voice" && !transientVoice) { transientVoice = true; response.writeHead(503); response.end("cold page"); return; }
       if (fault === "timeout" && request.url === "/codex") return;
@@ -335,7 +340,7 @@ test("instance update pins the target and preserves agent fingerprints through a
     assert.equal(payload.health.warmup.ok, true);
     assert.equal(payload.health.strict.ok, true);
     assert.equal(payload.health.strict.releaseMatch, true);
-    assert.equal(payload.health.strict.payload.pages.length, 5);
+    assert.equal(payload.health.strict.payload.pages.length, 7);
     assert.equal(payload.health.strict.payload.pages.find(page => page.path === "/voice").attempts, 2);
     assert.equal(payload.health.strict.payload.chunks.length, 1);
     assert.equal(payload.health.strict.payload.checks.find((item) => item.id === "health-contract").release.buildId, "candidate-build");
@@ -378,7 +383,7 @@ for (const fault of ["chunk", "chunk-html", "page", "no-chunks", "build", "commi
       assert.equal(payload.health.ok, false);
       assert.equal(payload.rollbackHealth.ok, true);
       assert.equal(payload.rollbackHealth.strict.releaseMatch, true);
-      assert.equal(payload.rollbackHealth.strict.payload.pages.length, 5);
+      assert.equal(payload.rollbackHealth.strict.payload.pages.length, 7);
       assert.equal(readFileSync(path.join(fixture.checkout, "interfaces/control-center/.next/BUILD_ID"), "utf8").trim(), "previous-build");
       const receipt = JSON.parse(readFileSync(payload.manifest, "utf8"));
       assert.equal(receipt.failed_stop.ok, true);

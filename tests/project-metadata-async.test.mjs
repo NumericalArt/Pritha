@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { readProjectMetadataAsync } from "../scripts/agents-mother/project-metadata-async.mjs";
+import { readProjectManifestAsync, readProjectMetadataAsync } from "../scripts/agents-mother/project-metadata-async.mjs";
 import ts from "../interfaces/control-center/node_modules/typescript/lib/typescript.js";
 
 function fixture(t) {
@@ -25,6 +25,18 @@ test("bounded worker reads manifest and credential metadata without modifying th
   assert.equal(result.envExample.status, "read");
   assert.equal(result.envLocal.text, "DEMO_API_KEY=synthetic-value\n");
   assert.equal(result.envLocal.mode, "0600");
+});
+
+test("the directory worker returns only the bounded operations manifest", async t => {
+  const root = fixture(t);
+  const manifest = { agent: "fixture", control_center_managed: true };
+  writeFileSync(path.join(root, "operations/manifest.json"), JSON.stringify(manifest));
+  writeFileSync(path.join(root, ".env.local"), "PRIVATE_FIXTURE=detail-only\n");
+  const worker = spawnSync(process.execPath, ["scripts/agents-mother/project-metadata-worker.mjs", root, "--manifest-only"], { encoding: "utf8" });
+  assert.equal(worker.status, 0);
+  const read = { manifest, present: true, issue: null };
+  assert.deepEqual(JSON.parse(worker.stdout), { schema: "pritha-project-metadata-v1", manifest: read });
+  assert.deepEqual(await readProjectManifestAsync(root), read);
 });
 
 test("missing metadata differs from symlinks and special files", async t => {
@@ -69,11 +81,11 @@ test("production card starts result verification while project metadata is still
   const code = ts.transpileModule(declaration.getText(tree), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   let rejectMetadata, readinessStarted = false;
   const pendingMetadata = new Promise((_, reject) => { rejectMetadata = reject; });
-  const build = new Function("path", "readProjectMetadataAsync", "readAgentResultReadinessAsync", "resolvePrithaStateRoot", "resolvePrithaAgentParent", `${code}\nreturn buildAgent;`)(
-    path, () => pendingMetadata, () => { readinessStarted = true; return Promise.resolve({}); }, () => "/state", () => "/children",
+  const build = new Function("path", "readAgentResultReadinessAsync", "resolvePrithaStateRoot", "resolvePrithaAgentParent", `${code}\nreturn buildAgent;`)(
+    path, () => { readinessStarted = true; return Promise.resolve({}); }, () => "/state", () => "/children",
   );
   const sentinel = new Error("end isolated probe scenario");
-  const pending = build("/host", { id: "fixture", projectPath: "/children/project", identityStatus: "current" }, {});
+  const pending = build("/host", { id: "fixture", projectPath: "/children/project", identityStatus: "current" }, Promise.resolve({}), pendingMetadata);
   try { assert.equal(readinessStarted, true, "independent deadlines must overlap, not add to page latency"); }
   finally { rejectMetadata(sentinel); await assert.rejects(pending, error => error === sentinel); }
 });

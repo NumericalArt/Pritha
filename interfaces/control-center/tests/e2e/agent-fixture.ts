@@ -1,5 +1,7 @@
+import { browserDetailFromAgent, browserRouteFromAgent } from "../../src/lib/agent-browser";
+import { toCardAgent } from "../../src/data/agent-card";
 import { expect, type Page } from "@playwright/test";
-import type { ControlCenterStatus, ControlCenterOperatorActionPlan } from "../../src/lib/control-center/types";
+import type { ControlCenterStatus, ControlCenterOverview, ControlCenterOperatorActionPlan } from "../../src/lib/control-center/types";
 
 export const agentFixtures = new WeakMap<Page, { status: ControlCenterStatus; requests: Array<{ action: string; confirmation: string }> }>();
 
@@ -20,11 +22,24 @@ export async function installAgentFixture(page: Page, source: ControlCenterStatu
   status.access = { ...status.access, tailscale: "ready", tailscaleUrl: "https://example.invalid/control-center" };
   const fixture = { status, requests: [] as Array<{ action: string; confirmation: string }> };
   agentFixtures.set(page, fixture);
+  await page.route(url => url.pathname === "/api/status" && url.searchParams.get("view") === "overview", async route => {
+    const overview: ControlCenterOverview = await (await route.fetch()).json();
+    overview.access = status.access;
+    for (const summary of overview.childAgents) {
+      const agent = status.childAgents.find(item => item.id === summary.id)!;
+      Object.assign(summary, { state: agent.ui.state, activity: agent.ui.activity, healthStatus: agent.health.status, draft: false });
+    }
+    await route.fulfill({ json: overview });
+  });
+  await page.route(url => url.pathname === "/api/agents" && url.searchParams.get("view") === "browser", route =>
+    route.fulfill({ json: { agents: status.childAgents.map(browserRouteFromAgent), access: status.access } }));
   await page.route("**/api/status", route => route.fulfill({ json: status }));
   await page.route("**/api/agents/**", async route => {
     const url = new URL(route.request().url());
     const agent = status.childAgents.find(item => item.id === url.pathname.split("/")[3]);
     if (!agent) return route.fallback();
+    if (url.searchParams.get("view") === "browser") return route.fulfill({ json: { agent: browserDetailFromAgent(agent) } });
+    if (url.searchParams.get("view") === "card") return route.fulfill({ json: { agent: toCardAgent(agent) } });
     const action = url.pathname.includes("/stop") ? "stop" : "start";
     if (url.pathname.endsWith("/credentials")) return route.fulfill({ json: { ok: true, generatedAt: new Date().toISOString(), agent: { id: agent.id, name: agent.name }, credentials: agent.credentials } });
     if (url.pathname.endsWith("/plan")) {
@@ -55,5 +70,13 @@ export async function openAgents(page: Page) {
       return refreshed;
     }, { intervals: [100, 200, 500] }).toBe(true);
   } finally { page.off("response", observe); }
-  await expect(page.locator('[data-testid="agent-url-link"]:visible').first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /Show details for/ }).first()).toBeVisible();
+}
+
+
+export async function expandAgent(page: Page, name: string) {
+  await page.getByRole("button", { name: `Show details for ${name}`, exact: true }).click();
+  const card = page.locator("article").filter({ has: page.getByRole("button", { name: `Hide details for ${name}`, exact: true }) });
+  await expect(card.locator("button.agent-action")).toBeVisible();
+  return card;
 }

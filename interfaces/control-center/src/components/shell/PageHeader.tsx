@@ -1,5 +1,5 @@
 import { ExternalLink } from "lucide-react";
-import type { ControlCenterStatus } from "@/lib/control-center/types";
+import type { ControlCenterIndicators } from "@/lib/control-center/types";
 import { StatusStrip } from "./StatusStrip";
 
 type PageHeaderProps = {
@@ -9,7 +9,7 @@ type PageHeaderProps = {
   variant?: "agents" | "voice" | "dev";
   showCodexButton?: boolean;
   showCountPill?: boolean;
-  status?: ControlCenterStatus;
+  status?: ControlCenterIndicators;
 };
 
 export function PageHeader({

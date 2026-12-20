@@ -31,7 +31,7 @@ async function fixture(page: Page) {
 }
 test('a delayed send in A allows sending B and preserves newer edits',async({page})=>{
   const f=await fixture(page);await page.goto('/task-chat?group=my_chats&chat=chat_A');
-  const composer=page.locator('.codex-composer textarea');
+  const composer=page.getByRole('textbox',{name:'Message Pritha',exact:true});
   await expect(composer).toBeEnabled();await composer.fill('Message A');await page.getByRole('button',{name:'Send',exact:true}).click();
   await expect.poll(()=>f.requests.length).toBe(1);
   await page.getByRole('button',{name:/Chat B/}).click();await expect(composer).toBeEnabled();

@@ -33,6 +33,7 @@ export type ProviderTaskOptions = {
 export function providerTurnText(input:StartTurnInput):string;
 export function providerTurnView(turn:StoredProviderTurn):TurnView;
 export class ProviderTaskRuntime {
+  setFactoryTokenLimit(chat:string,change:import('../agents-mother/factory-budget.mjs').FactoryTokenLimit):Promise<import('../agents-mother/factory-budget.mjs').FactoryBudgetView>;
   constructor(options:ProviderTaskOptions);
   readonly registry:ProviderChatRegistry;readonly execution:ExecutionCoordinator;
   require(chatId:string):ProviderChatBinding;
@@ -48,7 +49,7 @@ export class ProviderTaskRuntime {
   pendingRequests(chatId:string):ThreadDetail['pendingRequests'];
   answerRequest:TaskChatBackend['answerRequest'];
   queued(chatId:string):Promise<Queued>;
-  enqueue(chatId:string,input:StartTurnInput):Promise<Queued>;
+  enqueue(chatId:string,input:StartTurnInput,options?:{waitForCapacity?:boolean}):Promise<Queued>;
   cancelQueued(chatId:string,id:string,revision:number):Promise<Queued>;
   reconcile(chatId:string):Promise<void>;
   scheduleQueues():void;

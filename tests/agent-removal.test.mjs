@@ -396,3 +396,13 @@ test("grants that cannot be read block the removal", async t => {
   assert.throws(() => applyAgentRemoval(SPECIALIST.agentId, { planHash: plan.planHash, confirmation: plan.confirmationPhrase }, p.options), { code: "removal_blocked" });
   assert.deepEqual([existsSync(p.fixture.agents.specialist.project), existsSync(p.enrollment)], [true, true]);
 });
+
+test("the removal route passes the communication part of the plan on, and the dialog says that grants are revoked for good", () => {
+  const route = readFileSync("interfaces/control-center/src/app/api/agents/[id]/remove/route.ts", "utf8");
+  assert.ok(route.includes("...(plan.communication ? { communication: plan.communication } : {}),"));
+  assert.ok(route.includes("...(result.grantsRevoked === undefined ? {} : { grantsRevoked: result.grantsRevoked }), ...(result.grantsNotRevoked ? { grantsNotRevoked: result.grantsNotRevoked } : {}) });"));
+  const dialog = readFileSync("interfaces/control-center/src/components/agents/AgentsOperatorExperience.tsx", "utf8");
+  assert.ok(dialog.includes("{removal.plan.communication?.grants.length ? ` Grants between this agent and other agents are revoked for good (${removal.plan.communication.grants.length}): a restore does not bring them back.` : \"\"}"));
+  assert.ok(dialog.includes('enrollment: "capability enrollment"'));
+  assert.ok(dialog.includes("grantsRevoked: json.grantsRevoked, grantsNotRevoked: json.grantsNotRevoked"));
+});

@@ -20,9 +20,9 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { DEFAULT_VOICE_MODEL } from "@/lib/realtime/voice-settings";
-import type { ControlCenterStatus } from "@/lib/control-center/types";
+import type { ControlCenterOverview } from "@/lib/control-center/types";
 import { MAX_MUSIC_LEVEL_PERCENT, musicPercentToUserVolume, musicSourceCapabilities, musicUserVolumeToPercent } from "@/lib/music/volume";
-import { PrithaStarScene } from "./PrithaStarScene";
+import dynamic from "next/dynamic";
 import {
   usePrithaRealtime,
   type CodexTaskState,
@@ -40,6 +40,8 @@ import {
   type VoiceSessionEvent,
 } from "./usePrithaRealtime";
 import { beginTaskChatHandoff } from "@/lib/codex-chat/ui-activity-client";
+
+const PrithaStarScene = dynamic(() => import("./PrithaStarScene").then(module => module.PrithaStarScene), { ssr: false });
 
 type CodexTaskDetail = {
   ok: boolean;
@@ -1528,7 +1530,7 @@ function MobileStatusChips({ status }: { status: PrithaRealtimeStatus | null }) 
   );
 }
 
-export function VoiceControlPage({ status }: { status: ControlCenterStatus }) {
+export function VoiceControlPage({ status }: { status: ControlCenterOverview }) {
   const realtime = usePrithaRealtime();
   const [elapsedSec, setElapsedSec] = useState(0);
   const [taskDetail, setTaskDetail] = useState<CodexTaskDetail | null>(null);

@@ -555,6 +555,7 @@ async function runService() {
         PRITHA_ROOT: config.codeRoot, TECHSCOPE_ROOT: config.codeRoot,
         PRITHA_STATE_ROOT: config.stateRoot,
         PRITHA_INSTANCE_ID: config.instanceId,
+        PRITHA_SCHEDULE_HOST: `${config.instanceId}:${process.pid}`,
         PRITHA_INSTANCE_ROLE: config.instanceRole,
         PRITHA_CONTROL_CENTER_PORT: String(config.controlCenterPort),
         PRITHA_CONTROL_CENTER_RELEASE_COMMIT: release.commit,

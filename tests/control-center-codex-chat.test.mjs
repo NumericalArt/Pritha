@@ -427,9 +427,10 @@ test("missing native history is explicit and replacement preserves a draft", asy
 });
 
 test("a new Direct Chat sends its first turn through one idempotent request", () => {
-  assert.match(chatPageSource, /api<CreatedThreadTurn>\("\/api\/codex-chat\/v1\/threads"/);
+  assert.match(chatPageSource, /api<T>\("\/api\/codex-chat\/v1\/threads"/);
+  assert.match(chatPageSource, /create<CreatedThreadTurn>\(\{\.\.\.threadRequest,initialTurn\}\)/);
   assert.match(chatPageSource, /"Idempotency-Key": delivery\.clientThreadId/);
-  assert.match(chatPageSource, /initialTurn: \{\s+clientMessageId: delivery\.clientMessageId/);
+  assert.match(chatPageSource, /const initialTurn = \{\s+clientMessageId: delivery\.clientMessageId/);
   assert.match(chatPageSource, /pendingNewChatDelivery/);
   assert.match(chatPageSource, /newChatDraftActiveRef\.current \|\| pendingNewChatDeliveryRef\.current/);
   assert.match(chatPageSource, /newChatDraftActiveRef\.current = true/);
@@ -443,7 +444,8 @@ test("a new Direct Chat sends its first turn through one idempotent request", ()
 
 test("mobile navigation reuses one status snapshot and exposes immediate progress", () => {
   assert.match(appShellSource, /ControlCenterStatusProvider initialStatus=\{initialStatus\}/);
-  assert.match(statusProviderSource, /if \(inFlight\.current\) return inFlight\.current/);
+  assert.match(statusProviderSource, /if \(!fresh && inFlight\.current\) return inFlight\.current/);
+  assert.match(statusProviderSource, /onRequestedRefresh = \(\) => void refresh\(true\)/);
   assert.match(statusProviderSource, /window\.addEventListener\("focus"/);
   assert.match(mobileShellSource, /useLinkStatus/);
   assert.match(mobileShellSource, /primary_navigation_started/);

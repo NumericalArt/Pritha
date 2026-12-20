@@ -11,6 +11,7 @@ import path from "node:path";
 import { atomicWriteFile, withFileLock } from "../lib/atomic-file.mjs";
 import { parseBoundedJson } from "../lib/bounded-json.mjs";
 import { redactFilesystemPaths } from "../lib/redaction.mjs";
+import { readBoundedRegularFile } from "../lib/safe-file-read.mjs";
 
 export const DELIVERY_LEDGER_SCHEMA = "pritha-delivery-ledger-v2";
 export const LEGACY_DELIVERY_LEDGER_SCHEMA = "pritha-delivery-ledger-v1";
@@ -126,6 +127,8 @@ export function validateDeliveryLedger(input) {
   if (!DELIVERY_STATUSES.has(value?.status)) issues.push("unsupported delivery status");
   if (!Number.isSafeInteger(value?.version) || value.version < 1) issues.push("ledger version must be a positive integer");
   if (!value?.run_id || !value?.agent_slug || !value?.target_key) issues.push("run_id, agent_slug and target_key are required");
+  if (value?.factory_budget !== undefined && (!/^chat_[A-Za-z0-9_-]{1,160}$/.test(value.factory_budget?.chatId || "")
+    || !["codex","claude","neuraldeep","openrouter","local"].includes(value.factory_budget?.connectorId))) issues.push("factory_budget requires a bound chat and connector");
   if (value?.source_project !== undefined && (typeof value.source_project !== "string" || !path.isAbsolute(value.source_project))) {
     issues.push("source_project must be an absolute path when present");
   }
@@ -245,6 +248,7 @@ export function createDeliveryLedger(runRoot, input = {}) {
     target_key: boundedText(input.targetKey, "target key", 128),
     target_label: boundedText(input.targetLabel || input.agentSlug, "target label", 256),
     source_project: input.sourceProject ? path.resolve(input.sourceProject) : undefined,
+    ...(input.factoryBudget ? {factory_budget:{chatId:input.factoryBudget.chatId,connectorId:input.factoryBudget.connectorId}} : {}),
     status: "created",
     phase: "created",
     spec: {
@@ -356,10 +360,13 @@ export function updateDeliveryLedger(runRoot, update, options = {}) {
       version: current.version + 1,
       run_id: current.run_id,
       agent_slug: current.agent_slug,
+      factory_budget: current.factory_budget,
       target_key: current.target_key,
       created_at: current.created_at,
       updated_at: now,
     });
+    // Keep an unbound receipt identical to its persisted JSON on replay.
+    if (current.factory_budget === undefined) delete next.factory_budget;
     const event = eventFor(next, options.eventType || "state_updated", options.payload || {});
     appendEvent(paths, event);
     atomicWriteFile(paths.statePath, `${JSON.stringify(next, null, 2)}\n`);
@@ -414,7 +421,7 @@ export function recordDeliveryFailure(runRoot, failures, options = {}) {
       consecutive_failure_count: count,
       failure_history: repeatedObservation?current.failure_history:[...(current.failure_history || []), entry].slice(-20),
     };
-    if (count < threshold) {
+    if (count < threshold || options.modelLedRepair===true) {
       return { ...base, status: "building", phase: "repair", next_action: "repair_latest_trial_failures", blockers: [] };
     }
     return {
@@ -437,6 +444,100 @@ export function recordDeliveryFailure(runRoot, failures, options = {}) {
   }, { ...options, eventType: "trial_failure_recorded", payload: { signature } });
 }
 
+const budgetPauseCodes=new Set(['token_budget_exhausted','iteration_budget_exhausted','elapsed_budget_exhausted']);
+
+/** Recover a reservation shortfall from the latest settled attempt, including
+ * older runs where host verification replaced it with a stub-test failure.
+ * A grant or a later attempt makes the old shortfall inapplicable. */
+export function recordedDeliveryBudgetBlocker(runRoot,state){
+  if(deliveryUsageStatus(state.budget)!=='complete' || !Number.isSafeInteger(state.iteration) || state.iteration<1)return null;
+  const reference=state.executor_last_result;
+  if(reference!==`executor/iteration-${String(state.iteration).padStart(3,'0')}.json`)return null;
+  let receipt;
+  try{receipt=parseBoundedJson(readBoundedRegularFile(path.join(runRoot,reference),{maxBytes:2_000_000,allowedRoots:[runRoot]}).text,{maxBytes:2_000_000,maxDepth:32,maxNodes:30000});}catch{return null;}
+  const accounted=state.budget.accounted_turns.find(row=>row.executor_result===reference && row.thread_id===receipt.thread_id && row.turn_id===receipt.turn_id);
+  if(receipt.schema!=='pritha-build-executor-result-v2' || receipt.run_id!==state.run_id || receipt.iteration!==state.iteration
+    || receipt.status!=='failed' || receipt.turn_status!=='interrupted' || receipt.process_exited!==true || !['closed','archived'].includes(receipt.thread_cleanup)
+    || receipt.usage_status!=='measured' || !accounted || accounted.tokens_used!==receipt.tokens_used
+    || !['provider_budget_exhausted','token_budget_exhausted'].includes(receipt.error_code)
+    || !Number.isSafeInteger(receipt.token_budget) || receipt.token_budget<1
+    || receipt.token_budget!==state.budget.max_tokens-state.budget.tokens_used+receipt.tokens_used)return null;
+  return typedBlocker({code:'token_budget_exhausted',
+    summary:'The remaining authorized tokens cannot cover the next provider request reservation. Existing work and measured usage are preserved.',
+    question:'How should Pritha continue after the next request no longer fits the authorized budget?',
+    options:[
+      {id:'extend-budget',label:'Continue this run',effect:'Authorize additional budget for the same worktree and approved outcome.'},
+      {id:'verify-only',label:'Verify existing work',effect:'Run approved Trials without another model request.'},
+      {id:'review-failures',label:'Review evidence',effect:'Inspect the saved request and Trial evidence without spending tokens.'},
+      {id:'stop-run',label:'Stop run',effect:'Abandon this run while preserving its evidence.'},
+    ],evidence_refs:[reference,'ledger:budget.accounted_turns']});
+}
+
+export function deliveryBudgetExtensionAllowed(runRoot,state){
+  return state.status==='blocked' && state.blockers.length===1 && deliveryUsageStatus(state.budget)==='complete'
+    && (budgetPauseCodes.has(state.blockers[0].code)
+      || state.blockers[0].code==='verification_needs_implementation' && recordedDeliveryBudgetBlocker(runRoot,state)!==null);
+}
+
+export const RESERVED_USAGE_STATUS = "reserved-upper-bound";
+export const RESERVED_USAGE_SOURCE = "host-reservation-upper-bound";
+
+/** Every unresolved attempt has ended, its session is closed and the host
+ * knows what it reserved for the requests that were never measured. */
+export function deliveryUsageSettleable(budget) {
+  const attempts = budget?.unaccounted_attempts;
+  return budget?.legacy_usage_unverified === false && Array.isArray(attempts) && attempts.length > 0 && attempts.every((entry) =>
+    entry.reason === "usage_unavailable" && /^executor\/iteration-\d+\.json$/.test(entry.executor_result || "")
+    && ["interrupted", "failed", "completed"].includes(entry.turn_status) && ["closed", "archived"].includes(entry.thread_cleanup)
+    && Number.isSafeInteger(entry.upper_bound_tokens) && entry.upper_bound_tokens >= 0);
+}
+
+/** What counting the reservation would record, for the decision the user is
+ * asked to make. Null when the attempts cannot be settled this way. */
+export function deliveryUsageSettlement(budget) {
+  if (!deliveryUsageSettleable(budget)) return null;
+  const countedTokens = budget.unaccounted_attempts.reduce((total, entry) => {
+    const measured = budget.accounted_turns.find((turn) => turn.key === `${entry.thread_id}:${entry.turn_id}`)?.tokens_used ?? 0;
+    return total + Math.max(0, entry.upper_bound_tokens - measured);
+  }, budget.tokens_used);
+  return Number.isSafeInteger(countedTokens) ? { measuredTokens: budget.tokens_used, countedTokens, buildLimit: budget.max_tokens } : null;
+}
+
+/** Count an ended attempt at the amount the host reserved for it. The decision
+ * is the user's own answer, or Pritha's for a build she leads herself: the
+ * user decided on 2026-11-15 that such a build does not wait for a separate
+ * answer here. The caller establishes which applies; this function records it.
+ * Each saved receipt is checked against the ledger entry it settles, rewritten
+ * with the decision and accounted. Nothing is measured and no model request is
+ * made. */
+export function settleDeliveryUsageAtReservation(runRoot, { approvedBy } = {}) {
+  if (!["user", "pritha"].includes(approvedBy)) throw new Error("Counting reserved usage requires a recorded decision");
+  const state = readDeliveryLedger(runRoot);
+  if (!deliveryUsageSettleable(state.budget)) throw new Error("The saved attempt cannot be counted at its reservation");
+  const receipts = state.budget.unaccounted_attempts.map((attempt) => {
+    const file = path.join(runRoot, attempt.executor_result);
+    const receipt = parseBoundedJson(readBoundedRegularFile(file, { maxBytes: 2_000_000, allowedRoots: [runRoot] }).text, { maxBytes: 2_000_000, maxDepth: 32, maxNodes: 30000 });
+    // Every receipt is checked before the first one is rewritten: an attempt
+    // the ledger could not account afterwards must not be left half settled.
+    if (receipt.schema !== "pritha-build-executor-result-v2" || receipt.run_id !== state.run_id || receipt.process_exited !== true
+      || !["closed", "archived"].includes(receipt.thread_cleanup) || receipt.usage_status !== "unknown"
+      || typeof receipt.thread_id !== "string" || !receipt.thread_id || typeof receipt.turn_id !== "string" || !receipt.turn_id
+      || receipt.usage_upper_bound !== attempt.upper_bound_tokens) throw new Error("The saved attempt changed after it was reconciled");
+    return { file, attempt, receipt };
+  });
+  const at = new Date().toISOString();
+  for (const { file, attempt, receipt } of receipts) {
+    const settled = { ...receipt, usage_status: RESERVED_USAGE_STATUS, tokens_used: receipt.usage_upper_bound,
+      usage_decision: { by: approvedBy, at, basis: "host-reservation", measured: false,
+        ...(approvedBy === "pritha" ? { policy: "model-led-build" } : {}) } };
+    atomicWriteFile(file, `${JSON.stringify(settled, null, 2)}\n`);
+    accountDeliveryExecutorResult(runRoot, settled, attempt.executor_result);
+  }
+  const next = readDeliveryLedger(runRoot);
+  if (deliveryUsageStatus(next.budget) !== "complete") throw new Error("The saved attempt could not be counted at its reservation");
+  return next;
+}
+
 export function budgetBlocker(state, now = Date.now()) {
   const elapsed = now - Date.parse(state.created_at);
   if (deliveryUsageStatus(state.budget) !== "complete") {
@@ -445,6 +546,7 @@ export function budgetBlocker(state, now = Date.now()) {
       summary: "Build usage or the end of a prior attempt is unresolved; another model turn is not allowed.",
       question: "How should Pritha reconcile the saved build attempt before another model turn?",
       options: [
+        ...(deliveryUsageSettleable(state.budget) ? [{ id: "count-reserved", label: "Count the reserved amount", effect: "Charge the interrupted request at the amount the host reserved for it and continue this run. The provider never reported its usage, so the recorded figure may be higher than the real charge." }] : []),
         { id: "retry-accounting", label: "Reconcile usage", effect: "Inspect the bound native thread and saved receipt without resending a model turn." },
         { id: "verify-only", label: "Verify existing work", effect: "Run the approved Trials without a model turn, once the saved attempt is confirmed stopped." },
         { id: "inspect-worktree", label: "Inspect evidence", effect: "Keep the run blocked and inspect its saved receipts and worktree." },
@@ -503,6 +605,31 @@ export function deliveryUsageStatus(budget) {
   return budget.unaccounted_attempts?.length ? "unknown" : "complete";
 }
 
+/**
+ * Evidence for a budget decision: the latest builder turns all ended before
+ * finishing, and the same failing checks came back after each verification.
+ * It is advice, never a gate. An interrupted turn can still leave a working
+ * product (verify-only exists for that), and some builds recover after such a
+ * streak. It exists because three extensions in a row bought one more
+ * unfinished turn each, with unchanged failures (observed 2026-11-15).
+ */
+export function deliveryProgressStall(state) {
+  const turns = (state?.budget?.accounted_turns || []).filter(turn => turn?.phase === "build-executor");
+  let unfinished = 0;
+  for (let index = turns.length - 1; index >= 0 && turns[index].turn_status === "interrupted"; index--) unfinished++;
+  const signature = typeof state?.consecutive_failure_signature === "string" ? state.consecutive_failure_signature : null;
+  const repeated = signature ? (state.failure_history || []).filter(row => row?.signature === signature).length : 0;
+  if (unfinished < 2 || repeated < 3) return null;
+  const recent = turns.slice(-unfinished);
+  const tokens = recent.reduce((total, turn) => total + (Number.isSafeInteger(turn.tokens_used) ? turn.tokens_used : 0), 0);
+  return {
+    unfinishedTurns: unfinished,
+    repeatedFailures: repeated,
+    unfinishedTurnTokens: tokens,
+    builderModels: [...new Set(recent.map(turn => turn.model_observed || turn.model_requested).filter(model => typeof model === "string" && model))],
+  };
+}
+
 export function deliveryTokenPreflight(budget) {
   const reserved = (budget.unaccounted_attempts || []).reduce((total, entry) => total + (Number.isSafeInteger(entry.reserved_tokens) ? entry.reserved_tokens : 0), 0);
   return {
@@ -549,8 +676,8 @@ export function grantDeliveryBudget(runRoot, input = {}) {
       ...current.budget, ...after,
       amendments: [...current.budget.amendments, { request_id: requestId, request_hash: requestHash, approved_by: "user", approved_at: new Date(now).toISOString(), additions, ...(hasTarget ? { token_target: input.setTokens } : {}), before, after, applied_version: current.version + 1 }],
     };
-    const recoverable = current.status === "blocked" && ["token_budget_exhausted", "iteration_budget_exhausted", "elapsed_budget_exhausted"].includes(current.blockers[0]?.code);
-    const remaining = budgetBlocker({ ...current, budget }, now);
+    const recoverable = deliveryBudgetExtensionAllowed(runRoot,current);
+    const remaining = budgetBlocker({ ...current, budget }, now) || (recoverable ? recordedDeliveryBudgetBlocker(runRoot,{...current,budget}) : null);
     return {
       ...current, budget,
       ...(recoverable ? remaining
@@ -574,17 +701,20 @@ export function accountDeliveryExecutorResult(runRoot, result, executorPath) {
     const count = result.tokens_used;
     const status = result.usage_status ?? (result.goal_enforcement !== "waived-once" && key && Number.isSafeInteger(count) && count >= 0 ? "measured" : "unknown");
     let reason = "";
-    if (status === "measured" && key && Number.isSafeInteger(count) && count >= 0) {
+    // The user settled an attempt whose last request was never measured at
+    // the amount the host reserved for it. It is counted, and named as such.
+    const settled = status === RESERVED_USAGE_STATUS;
+    if ((status === "measured" || settled) && key && Number.isSafeInteger(count) && count >= 0) {
       const previous = budget.accounted_turns.find((entry) => entry.key === key);
       const nextCount = Math.max(previous?.tokens_used ?? 0, count);
       const nextTotal = budget.tokens_used - (previous?.tokens_used ?? 0) + nextCount;
       if (!Number.isSafeInteger(nextTotal)) reason = "token_total_out_of_range";
-      else if (previous?.usage_source && result.usage_source && previous.usage_source !== result.usage_source && previous.tokens_used !== count) reason = "conflicting_usage_sources";
+      else if (!settled && previous?.usage_source && result.usage_source && previous.usage_source !== result.usage_source && previous.tokens_used !== count) reason = "conflicting_usage_sources";
       else {
         const entry = {
           ...previous, key, thread_id: threadId, turn_id: turnId,
           tokens_used: nextCount, executor_result: previous?.executor_result || executorPath,
-          phase: "build-executor", usage_source: previous?.usage_source || result.usage_source || "legacy-goal",
+          phase: "build-executor", usage_source: settled ? RESERVED_USAGE_SOURCE : previous?.usage_source || result.usage_source || "legacy-goal",
           turn_status: result.turn_status || result.status,
           runtime_version: result.runtime_version || previous?.runtime_version || null,
           model_requested: result.model_requested || previous?.model_requested || null,
@@ -599,7 +729,8 @@ export function accountDeliveryExecutorResult(runRoot, result, executorPath) {
     if (result.thread_cleanup === "pending") reason ||= "thread_cleanup_pending";
     if (reason) unresolved.push({ executor_result: executorPath, thread_id: threadId || null, turn_id: turnId || null, phase: "build-executor", reason,
       turn_status: result.turn_status || result.status, thread_cleanup: result.thread_cleanup || "unknown",
-      reserved_tokens: ["dispatching", "running", "uncertain"].includes(result.status) && Number.isSafeInteger(result.token_budget) ? result.token_budget : 0 });
+      reserved_tokens: ["dispatching", "running", "uncertain"].includes(result.status) && Number.isSafeInteger(result.token_budget) ? result.token_budget : 0,
+      ...(Number.isSafeInteger(result.usage_upper_bound) && result.usage_upper_bound >= 0 ? { upper_bound_tokens: result.usage_upper_bound } : {}) });
     budget.unaccounted_attempts = unresolved;
     if (result.goal_enforcement === "waived-once" && status !== "not-started" && budget.goal_enforcement === "waived-once") {
       budget.goal_enforcement = "required";
@@ -611,7 +742,8 @@ export function accountDeliveryExecutorResult(runRoot, result, executorPath) {
     };
   }, {
     eventType: "build_usage_recorded",
-    payload: { executor_result: executorPath, thread_id: result.thread_id || null, turn_id: result.turn_id || null, usage_status: result.usage_status || "legacy" },
+    payload: { executor_result: executorPath, thread_id: result.thread_id || null, turn_id: result.turn_id || null, usage_status: result.usage_status || "legacy",
+      ...(["user", "pritha"].includes(result.usage_decision?.by) ? { usage_decision_by: result.usage_decision.by } : {}) },
   }).state;
 }
 

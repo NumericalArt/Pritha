@@ -1,4 +1,4 @@
-import {reconcileFactoryReceipt} from '../agents-mother/factory-receipt-recovery.mjs';
+import {reconcileFactoryReceipt,releaseInterruptedFactoryStep} from '../agents-mother/factory-receipt-recovery.mjs';
 import { createHash,randomUUID } from 'node:crypto';
 import { closeSync,constants,existsSync,fchmodSync,fstatSync,fsyncSync,lstatSync,openSync,opendirSync,readFileSync,realpathSync,renameSync,rmSync,writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -30,8 +30,8 @@ export function providerToolErrorDetail(error){
     ? {error:error.code,field:'operation_id',minLength:8,maxLength:128,pattern:operation.pattern,hint:'Use a stable ID such as write-cli-01; keep it for an identical retry. This rejected call made no changes.'}:null;
 }
 export const PROVIDER_HOST_TOOL_DEFINITIONS=[
-  {name:'read_file',description:'Read a bounded UTF-8 window inside this task workspace or an attachment:<id> URI from this exact chat. Attachments are read-only; binary or large inputs return a verified snapshot path for an approved command. Workspace reads return the whole-file SHA-256 needed for a later edit.',inputSchema:schema({path:string,offset:{type:'integer',minimum:0},length:{type:'integer',minimum:1,maximum:24000}},['path']),annotations:{readOnlyHint:true}},
-  {name:'list_files',description:'List one workspace directory; secrets and runtime state are excluded.',inputSchema:schema({path:string},['path']),annotations:{readOnlyHint:true}},
+  {name:'read_file',description:'Read a bounded UTF-8 window inside this task workspace or an attachment:<id> URI from this exact chat. Workspace paths may be relative (preferred) or absolute within this workspace. Attachments are read-only; binary or large inputs return a verified snapshot path for an approved command. Workspace reads return the whole-file SHA-256 needed for a later edit.',inputSchema:schema({path:string,offset:{type:'integer',minimum:0},length:{type:'integer',minimum:1,maximum:24000}},['path']),annotations:{readOnlyHint:true}},
+  {name:'list_files',description:'List one workspace directory using a relative or workspace-local absolute path; secrets and runtime state are excluded.',inputSchema:schema({path:string},['path']),annotations:{readOnlyHint:true}},
   {name:'write_file',description:'Propose one exact file write for operator approval. expected_sha256 must match the current file or be null for a new file. Never grants access outside the task sandbox.',inputSchema:schema({operation_id:operation,path:string,expected_sha256:{type:['string','null']},content:string},['operation_id','path','expected_sha256','content'])},
   {name:'edit_file',description:'Propose one exact text replacement in a file, including large files. old_text must occur exactly once and expected_sha256 must match the whole file.',inputSchema:schema({operation_id:operation,path:string,expected_sha256:string,old_text:string,new_text:string},['operation_id','path','expected_sha256','old_text','new_text'])},
   {name:'run_command',description:'Propose an argv array for operator approval. The command runs in the task OS sandbox with no network and no host credentials. Use read_result to retrieve long output.',inputSchema:schema({operation_id:operation,argv:{type:'array',items:string,minItems:1,maxItems:64},timeout_ms:{type:'integer',minimum:1,maximum:120000}},['operation_id','argv'])},
@@ -42,7 +42,7 @@ export const PROVIDER_HOST_TOOL_DEFINITIONS=[
 /** All model-facing tools execute in this host, with a fixed workspace and an
  * immutable receipt. Model arguments never select a credential, root or policy. */
 export class ProviderHostTools {
-  constructor(options){this.options=options;this.cwd=realpathSync(options.cwd);this.pending=new Map();this.commands=new Set();this.serial=Promise.resolve();this.closed=false;this.exitConfirmed=true;this.calls=0;this.commandCount=0;
+  constructor(options){this.options=options;this.cwd=realpathSync(options.cwd);this.workspacePath=path.resolve(options.cwd);this.pending=new Map();this.commands=new Set();this.serial=Promise.resolve();this.closed=false;this.exitConfirmed=true;this.calls=0;this.commandCount=0;
     this.factory=options.factory?new ProviderFactoryTools(this):null;
     this.definitions=[...PROVIDER_HOST_TOOL_DEFINITIONS,...(options.search?.definitions || []),...(this.factory?PROVIDER_FACTORY_TOOLS:[])];
     if(options.protectedPaths!==undefined && (!Array.isArray(options.protectedPaths) || options.protectedPaths.length>256))throw fail('provider_tool_policy_invalid');
@@ -52,13 +52,15 @@ export class ProviderHostTools {
   async runAndContinue(key,requestHash,name,input){
     const result=await this.execute(key,requestHash,name,input);
     if(!this.driveEnabled() || name!=='factory_step' || result.isError ||
-        !['approve_contract','approve_outcome','research','research_collect','research_apply','scaffold','deliver','verify','delivery_extend','delivery_resume'].includes(input.action))return result;
+        !['propose','improve','init','continue','write_draft','patch_draft','approve_contract','approve_outcome','prepare_product_trial','research','research_decide','research_collect','research_apply','scaffold','deliver','verify','delivery_extend','delivery_resume'].includes(input.action))return result;
     const steps=[];let last;
     for(let n=0;n<8;n++){
       this.check();
       const next=this.factory.continuation();
       if(!next)break;
-      if(!this.factory.workflowAuthorized(next))throw fail('factory_authority_required');
+      // The controller may present a document decision, never accept it. The
+      // same durable approval broker below still waits for the exact user vote.
+      if(!this.factory.workflowAuthorized(next) && !(this.factory.state()?.preparation && ['approve_contract','approve_outcome'].includes(next.action)))throw fail('factory_authority_required');
       const nextKey='provider-tool:'+this.options.turnId+':'+next.operation_id;
       last=await this.execute(nextKey,hash(JSON.stringify([name,next])),name,next);
       steps.push(next.action);
@@ -72,7 +74,15 @@ export class ProviderHostTools {
   }
   check(){if(this.closed || this.options.signal?.aborted)throw fail('operator_cancel');this.options.lease.assertOwned();}
   target(relative,{directory=false,missing=false}={}){
-    if(typeof relative!=='string' || relative.length>2048 || relative.startsWith('attachment:') || path.isAbsolute(relative) || relative.includes('\0') || relative.split(/[\\/]/).some((part,i,parts)=>part==='..' || denied(part) || publicExample(part) && (directory || i!==parts.length-1)))throw fail('provider_tool_path_denied');
+    if(typeof relative!=='string' || relative.length>2048 || relative.startsWith('attachment:') || relative.includes('\0') || relative.split(/[\\/]/).includes('..'))throw fail('provider_tool_path_denied');
+    if(path.isAbsolute(relative)){
+      // The prompt names the workspace by its absolute path. Accept that exact
+      // root (including its supplied alias), never an arbitrary realpath escape.
+      const root=[this.cwd,this.workspacePath].find(root=>relative===root || relative.startsWith(root+path.sep));
+      if(!root)throw fail('provider_tool_path_denied');
+      relative=path.relative(root,relative);
+    }
+    if(relative.split(/[\\/]/).some((part,i,parts)=>denied(part) || publicExample(part) && (directory || i!==parts.length-1)))throw fail('provider_tool_path_denied');
     const target=path.resolve(this.cwd,relative);if(target!==this.cwd && !target.startsWith(this.cwd+path.sep))throw fail('provider_tool_path_denied');
     let cursor=this.cwd;
     for(const part of path.relative(this.cwd,target).split(path.sep).filter(Boolean)){
@@ -97,7 +107,7 @@ export class ProviderHostTools {
     this.check();if(++this.calls>10000)throw fail('provider_tool_call_limit');
     if(this.factory){
       ({name,input}=normalizeFactoryToolCall(name,input));
-      if(name==='factory_step' && input?.action==='init' && input.brief?.technical?.runtimeFamily==='api'){
+      if(name==='factory_step' && ['propose','init'].includes(input?.action) && input.brief?.technical?.runtimeFamily==='api'){
         // Bind before hashing, collision checks and worker dispatch, including on a replay.
         const port=this.factory.requestedPort;
         if(port)input={...input,brief:{...input.brief,technical:{...input.brief.technical,port}}};
@@ -163,6 +173,9 @@ export class ProviderHostTools {
             return {...text({...this.window(saved,{}),status:r.ok?'completed':'failed',operationId:recovered.input.operation_id}),isError:!r.ok};
           }
         }
+        // No receipt and a proven process exit: an interrupted build step no
+        // longer blocks this session. Its run resumes from the delivery ledger.
+        else releaseInterruptedFactoryStep(this.factory.paths,this.options);
       }
       ({kind,presentation,perform,alreadyApproved=false}=this.factory.prepare(input));
     }else if(name==='write_file' || name==='edit_file'){
@@ -219,7 +232,7 @@ export class ProviderHostTools {
     let result;
     try{
       const workflowAuthorized=name==='factory_step' && (alreadyApproved || this.factory.workflowAuthorized(input));
-      const response=workflowAuthorized?{decision:'accept'}:await this.options.approve({operationId:input.operation_id,kind,presentation,reason:name==='ask_user'?'The task needs your answer.':name==='factory_step' && input.action==='configure_build'?'Review the build effort for the same provider and model. Documents, budgets and recorded usage remain pinned.':name==='factory_step'?'Review this document and its limits. Contract approval, Outcome approval and final acceptance are separate decisions.':'Review the exact action before it runs in the task workspace.'});
+      const response=workflowAuthorized?{decision:'accept'}:await this.options.approve({operationId:input.operation_id,kind,presentation,durableDocument:name==='factory_step' && ['approve_contract','approve_outcome'].includes(input.action),reason:name==='ask_user'?'The task needs your answer.':name==='factory_step' && input.action==='configure_build'?'Review the build effort for the same provider and model. Documents, budgets and recorded usage remain pinned.':name==='factory_step'?'Review this document and its limits. Contract approval, Outcome approval and final acceptance are separate decisions.':'Review the exact action before it runs in the task workspace.'});
       this.check();
       if(kind!=='user_input' && response.decision!=='accept')result={status:'declined',output:'The operator declined this action.'};
       else{coordinator.updateIntent(key,{state:'running',...(workflowAuthorized?{authorization:alreadyApproved?'existing-document-approval':'bound-creation-workflow'}:{})});result=await perform(response);}

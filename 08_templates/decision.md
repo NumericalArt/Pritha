@@ -47,7 +47,7 @@ Status: proposed | accepted | superseded | rejected
 
 ## Decision
 
--
+State the next action this decision changes and why. Give the deciding role and date when known. Link to the shareable evidence and identify any earlier decision it replaces.
 
 ## Consequences
 

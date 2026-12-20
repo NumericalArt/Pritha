@@ -12,6 +12,7 @@ import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { resolvePrithaStateRoot, resolvePrithaRoot } from "./lib/paths.mjs";
 import { moduleReadiness } from "./lib/module-readiness.mjs";
+import { QUALITY_GATE_TIMEOUT_MS } from "./lib/quality-limits.mjs";
 
 const ROOT = resolvePrithaRoot();
 loadPrithaRuntimeEnv({ root: ROOT, pathOnly: true });
@@ -353,7 +354,10 @@ export async function runSetup(options = {}) {
 
   const envWrite = writePrivateFileAtomic(envPath, envText(buildEnv(config)));
   const skipQuality = options["skip-quality"] || config.qualityGate === false;
-  const quality = skipQuality ? { ok: true, stdout: "skipped", stderr: "" } : run("node", ["scripts/quality-gate.mjs"]);
+  // The gate runs the whole unit suite. It gets the time the gate itself allows, not the short limit of
+  // the other commands here, and the notice goes to stderr so that `--json` still prints one document.
+  if (!skipQuality) console.error("Running the quality gate with the whole unit suite. This takes many minutes; --skip-quality leaves it out.");
+  const quality = skipQuality ? { ok: true, stdout: "skipped", stderr: "" } : run("node", ["scripts/quality-gate.mjs"], { timeoutMs: QUALITY_GATE_TIMEOUT_MS });
   const state = statePayload(config, envWrite, quality);
   writeJsonAtomic(statePath, state);
 

@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import {resolvePrithaRoot} from './lib/paths.mjs';
+import { QUALITY_GATE_TIMEOUT_MS } from "./lib/quality-limits.mjs";
 
 const ROOT=resolvePrithaRoot();
 
@@ -41,7 +42,7 @@ function runGate() {
     cwd: ROOT,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
-    timeout: 300000,
+    timeout: QUALITY_GATE_TIMEOUT_MS,
     maxBuffer: 20 * 1024 * 1024,
     env: { ...process.env, PRITHA_ROOT: ROOT, TECHSCOPE_ROOT: ROOT },
   });

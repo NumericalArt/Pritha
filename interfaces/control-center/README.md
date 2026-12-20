@@ -21,6 +21,49 @@ Use the native installer to open this interface on a clean computer. [Desktop do
 
 Desktop `/` resolves to `/agents`; mobile `/` resolves to `/voice`.
 
+## Agent Browser
+
+Open **Browser** in the sidebar or phone navigation. Agent cards and Task Chat
+links reuse a named tab for each registered agent. **Back to Task Chat** returns
+to the conversation and draft. The native Mac and iPhone apps share the Control
+Center interface and display agent documents in separate top-level WebKit views.
+Open the [Apple project](../apple/Pritha.xcodeproj) in Xcode and choose My Mac
+or an iPhone destination. Enter the address of the Control Center running this
+version. Use the host’s configured loopback address on that Mac or its private
+HTTPS address on iPhone.
+
+A child with a browser UI can declare compatible Control Center origins and
+relative UI paths in its instance-local `operations/manifest.json`. This
+example permits a local Control Center to embed the agent’s reports.
+
+```json
+{
+  "browser_ui": {
+    "embed_origins": ["http://127.0.0.1:3420"],
+    "embed_paths": ["/reports"]
+  }
+}
+```
+
+The origin must match the address used to open Control Center, including its
+port. Paths are relative to the registered agent base. Omitting `embed_paths`
+declares the whole agent UI compatible. The deployed agent still controls its
+framing policy. On web, an unknown or top-level-only destination opens in a new
+browser tab. **Open in new tab** is also available on an embedded page. An
+embedded agent can report readiness to its configured Control Center origin
+with a window message whose `type` is `pritha:browser-ready`. The client checks
+the sender origin and the frame that sent the message.
+
+A served agent path can share the Control Center origin. Its web frame uses
+an opaque origin to keep the agent’s scripts separate from the shell. Pages
+that require their own origin for sign-in or storage can open in a new tab.
+
+The existing `local_upstream_url` and per-agent Tailscale mapping identify
+private routes. An optional `external_url` registers an HTTPS base address.
+Keep real addresses in instance configuration. Agent suggestions stay local.
+Submitting **Search the web** opens DuckDuckGo in the destination appropriate
+to the client.
+
 ## Run
 
 From a fresh Pritha clone, use bootstrap:

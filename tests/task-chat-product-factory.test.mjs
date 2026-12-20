@@ -6,6 +6,11 @@ import { createHash } from 'node:crypto';
 import { scenarios, productFactoryFixture, until } from './helpers/product-factory.mjs';
 import { runTrialPlan } from '../scripts/agents-mother/trial-runner.mjs';
 import { approveOutcomeSpec } from '../scripts/agents-mother/outcome-spec.mjs';
+import { enrollCapability } from '../scripts/agent-communication/directory.mjs';
+import { listGrants } from '../scripts/agent-communication/policy.mjs';
+import { readAgentCatalog } from '../scripts/agents-mother/identity.mjs';
+import { SPECIALIST, installFixtureAgent, readFixtureDocuments } from './helpers/agent-communication-fixture.mjs';
+import { SUMMARIZE, callerFactory } from './helpers/peer-caller-factory.mjs';
 
 const hash = text => createHash('sha256').update(text).digest('hex');
 const ok = result => { assert.equal(result.error, undefined, JSON.stringify(result)); assert.notEqual(result.ok, false, JSON.stringify(result)); return result; };
@@ -216,4 +221,74 @@ test('a legacy approved API smoke cannot start delivery without a reviewed produ
   assert.equal(f.artifact('outcome').sha256, approved.sha256);
   assert.equal(f.state().runId, undefined);
   assert.equal(f.builds.length, 0);
+});
+
+// S13: two agents of one instance. The specialist is enrolled by the user; the
+// caller is created in Task Chat by Pritha's model, which sees the specialist's
+// capability in the factory status, records its choice and gets no document
+// question. Creation grants nothing.
+for (const [connectorId, builderModel] of [['codex', 'gpt-6-astra'], ['neuraldeep', 'gpt-oss-120b']]) test(`${connectorId} Task Chat creates a caller beside its specialist with zero document questions and no grant`, { timeout: 240000 }, async t => {
+  const verified = () => ({ verification: { status: 'verified', head: 'a'.repeat(40) }, run: { updatedAt: '2026-11-16T08:00:00.000Z' } });
+  const f = await callerFactory(t, 'chat-peer-' + connectorId, { connectorId, builderModel, hostOptions: { peerDirectory: { readiness: verified, observeRuntime: () => ({ state: 'unavailable' }) } } });
+  installFixtureAgent(f, SPECIALIST);
+  enrollCapability(readFixtureDocuments().descriptor.portable, f.options);
+  const agents = () => readAgentCatalog({ ...f.options, fresh: true }).agents.map(agent => agent.agentId).sort();
+  assert.deepEqual(agents(), [SPECIALIST.agentId]);
+
+  // The first status of the chat offers the capability; the proposal consumes it.
+  const first = ok(await f.call('status'));
+  assert.equal(first.creationMode, 'model-led');
+  assert.deepEqual(first.peerCapabilities.shortlist.map(row => [row.reference, row.consumed, row.providers[0].agentId, row.providers[0].verified]), [[SUMMARIZE, false, SPECIALIST.agentId, 'verified']]);
+  const proposed = ok(await f.call('propose', f.input));
+  assert.deepEqual(proposed.continued, ['approve_contract', 'create_outcome', 'prepare_product_trial', 'approve_outcome', 'research']);
+  const review = ok(await f.call('status'));
+  assert.deepEqual([review.peerCapabilities.shortlist[0].consumed, review.nextStep.requiredFields], [true, ['answer', 'delegation_choice']]);
+  const finished = ok(await f.call('research_decide', { answer: 'The enrolled summarizer does the subtask; delegate it through the copied peer client and verify the protocol through execution.', delegation_choice: 'delegate' }));
+  assert.equal(finished.continuationFailed, false, JSON.stringify(finished));
+  assert.deepEqual(finished.continued, ['scaffold', 'deliver', 'finish']);
+  assert.equal(f.state().phase, 'awaiting-manual-acceptance', JSON.stringify(finished));
+  assert.equal(f.builds.length, 1);
+  assert.deepEqual([f.state().contractApproval.approvedBy, f.state().outcomeApproval.approvedBy, f.state().researchDecision.actor, f.state().researchDecision.delegation.choice], ['pritha', 'pritha', 'pritha', 'delegate']);
+  // Zero document questions: no approval was presented and none is waiting.
+  assert.equal(f.reviews.length, 0);
+  assert.equal(f.pending().length, 0);
+  // Two agents, and the handoff says what the second one still lacks.
+  const caller = f.state().agentId;
+  assert.deepEqual(agents(), [SPECIALIST.agentId, caller].sort());
+  assert.deepEqual([finished.continuationResult.peerAccess.callerAgentId, finished.continuationResult.peerAccess.missing, finished.continuationResult.peerAccess.ready], [caller, [SUMMARIZE], false]);
+  const after = ok(await f.call('status'));
+  assert.deepEqual([after.peerAccess.missing, after.nextStep.owner, after.nextStep.peerAccessPending], [[SUMMARIZE], 'user', true]);
+  assert.match(after.peerAccess.grantPlans[0], new RegExp('^node scripts/pritha\\.mjs communication grant --caller ' + caller + ' --provider ' + SPECIALIST.agentId + ' '));
+  assert.deepEqual(listGrants(f.options), []);
+  assert.equal(fs.existsSync(path.join(f.stateRoot, 'private', 'communication')), false);
+});
+
+test('a reviewed workflow in an instance that offers a capability sees the shortlist and is asked for no choice', { timeout: 120000 }, async t => {
+  const f = await productFactoryFixture(scenarios[1], () => {}, { hostOptions: { peerDirectory: { readiness: () => ({ verification: { status: 'unverified', reason: 'no-current-evidence' } }), observeRuntime: () => ({ state: 'unavailable' }) } } });
+  t.after(() => f.close());
+  installFixtureAgent(f, SPECIALIST);
+  enrollCapability(readFixtureDocuments().descriptor.portable, { root: f.root, stateRoot: f.stateRoot, agentParent: f.agentParent });
+  const first = ok(await f.call('status'));
+  assert.equal(first.creationMode, 'reviewed');
+  assert.deepEqual(first.peerCapabilities.shortlist.map(row => [row.reference, row.providers[0].verified, row.providers[0].reason]), [[SUMMARIZE, 'unverified', 'no-current-evidence']]);
+  assert.equal(Object.hasOwn(first.peerCapabilities, 'delegationChoiceRequired'), false);
+  ok(await f.call('init', { brief: f.brief, build_token_budget: 10000 }));
+  const drafted = ok(await f.call('status'));
+  assert.deepEqual([drafted.creationMode, drafted.peerCapabilities.order, Object.hasOwn(drafted.peerCapabilities, 'delegationChoiceRequired')], ['reviewed', 'consumed-then-words-shared-with-the-contract', false]);
+  // The Contract is still the user's to approve: the shortlist asks nothing and approves nothing.
+  assert.deepEqual([drafted.nextStep.owner, drafted.nextStep.reason], ['user', 'contract_decision']);
+  assert.equal(f.state().contractApproval, undefined);
+  // The user approves both documents; the model's research decision does not exist in this route, with or without a choice.
+  const approve = async kind => { const pending = f.call('approve_' + kind, { expected_sha256: f.artifact(kind).sha256 }); await until(() => f.pending().length === 1); await f.answer(); ok(await pending); };
+  await approve('contract');
+  ok(await f.call('create_outcome'));
+  ok(await f.call('prepare_product_trial', { expected_sha256: f.artifact('outcome').sha256, trial: f.trial }));
+  await approve('outcome');
+  for (const extra of [{}, { delegation_choice: 'implement-locally' }]) assert.equal((await f.call('research_decide', { answer: 'Build it in the agent.', ...extra })).error, 'factory_research_decision_unavailable');
+  // The reviewed route scaffolds from its published research, as before, and records no choice.
+  ok(await f.research());
+  ok(await f.call('scaffold'));
+  assert.deepEqual([f.state().phase, f.state().researchDecision, f.reviews.length], ['scaffolded', undefined, 2]);
+  assert.equal(Object.hasOwn(ok(await f.call('status')), 'peerCapabilities'), false, 'the design is closed once the project is scaffolded');
+  assert.deepEqual(listGrants({ root: f.root, stateRoot: f.stateRoot }), []);
 });

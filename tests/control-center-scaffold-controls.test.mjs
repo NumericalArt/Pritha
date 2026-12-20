@@ -5,7 +5,7 @@ import ts from '../interfaces/control-center/node_modules/typescript/lib/typescr
 
 const source=fs.readFileSync('interfaces/control-center/src/lib/control-center/server.ts','utf8');
 const tree=ts.createSourceFile('server.ts',source,ts.ScriptTarget.Latest,true);
-const names=['classifyRuntime','controlOwnership','buildAgentControl'];
+const names=['isScaffold','classifyRuntime','controlOwnership','buildAgentControl'];
 const code=names.map(name=>tree.statements.find(n=>ts.isFunctionDeclaration(n) && n.name?.text===name).getText(tree)).join('\n');
 const compiled=ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 const build=new Function('isExternalDeployment','hasAgentHarness','hasScheduledWork','classifyCommandReadiness',compiled+'\nreturn buildAgentControl;')(()=>false,()=>false,()=>false,()=> 'structured_executable');

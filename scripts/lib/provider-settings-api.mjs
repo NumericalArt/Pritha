@@ -3,13 +3,13 @@ const credentials=new Set(['neuraldeep','claude','openrouter']);
 const valid=new Set(['codex','neuraldeep','claude','openrouter','local']);
 const reply=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 const failure=(code,status=400)=>Object.assign(new Error('Review this provider in Settings and try again.'),{code,status});
-export async function readProviderSettingsInput(request){
+export async function readProviderSettingsInput(request,maxBytes=16384){
   if(!/^application\/json(?:;|$)/i.test(request.headers.get('content-type') || ''))throw failure('provider_content_type_invalid',415);
-  if(Number(request.headers.get('content-length') || 0)>16384)throw failure('provider_input_too_large',413);
+  if(Number(request.headers.get('content-length') || 0)>maxBytes)throw failure('provider_input_too_large',413);
   const reader=request.body?.getReader();if(!reader)throw failure('provider_input_invalid');
   const chunks=[];let size=0,timer;const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{void reader.cancel().catch(()=>{});reject(failure('provider_input_timeout',408));},5000);});
   try{
-    for(;;){const {done,value}=await Promise.race([reader.read(),timeout]);if(done)break;size+=value.length;if(size>16384){await reader.cancel();throw failure('provider_input_too_large',413);}chunks.push(Buffer.from(value));}
+    for(;;){const {done,value}=await Promise.race([reader.read(),timeout]);if(done)break;size+=value.length;if(size>maxBytes){await reader.cancel();throw failure('provider_input_too_large',413);}chunks.push(Buffer.from(value));}
     let value;try{value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size)));}catch{throw failure('provider_input_invalid');}
     if(!value || typeof value!=='object' || Array.isArray(value))throw failure('provider_input_invalid');return value;
   }finally{clearTimeout(timer);reader.releaseLock();}

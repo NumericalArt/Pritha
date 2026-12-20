@@ -2,15 +2,15 @@ import { existsSync, lstatSync, realpathSync,constants,openSync,closeSync,fstatS
 import { createHash,randomUUID } from "node:crypto";
 import { execFileSync } from 'node:child_process';
 import path from "node:path";
-import {FactoryBudget} from './factory-budget.mjs';
+import {FactoryBudget,factoryBuildHeadroom} from './factory-budget.mjs';
 const workflowBudgetCode=code=>code==='factory_token_budget_exhausted'?'token_budget_exhausted':code==='factory_time_budget_exhausted'?'elapsed_budget_exhausted':code;
-function workflowRemaining(workflow){
+function workflowRemaining(workflow,withParent=false){
   if(!workflow)return Infinity;
-  try{return workflow.check().remainingTokens;}catch(error){throw new ExecutionBackendError(workflowBudgetCode(error.code),'The shared factory work allowance is exhausted. Recorded usage and work are preserved.');}
+  try{return factoryBuildHeadroom(workflow.check(),withParent);}catch(error){throw new ExecutionBackendError(workflowBudgetCode(error.code),'The shared factory work allowance is exhausted. Recorded usage and work are preserved.');}
 }
 import { redactFilesystemPaths } from "../lib/redaction.mjs";
 import { CodexAppServerConnection, ExecutionBackendError } from "./execution-backends.mjs";
-import { inspectGoalContinuation, validGoal } from "./codex-goal-continuation.mjs";
+import { inspectFactoryBuildCounter, inspectGoalContinuation, validGoal } from "./codex-goal-continuation.mjs";
 import {NeuralDeepProviderService} from '../neuraldeep/provider-service.mjs';
 import {CompatibleProviderService} from '../openai-compatible/provider-service.mjs';
 import {startNeuralDeepRun} from '../neuraldeep-codex.mjs';
@@ -324,22 +324,35 @@ export class CodexAppServerBuildExecutor {
         const budget=new FactoryBudget(this.options.factoryBudget),measured=Number.isSafeInteger(receipt.tokens_used);
         await budget.observe('codex-build:'+receipt.run_id+':'+receipt.iteration,'build',{
           observedTokens:measured?receipt.tokens_used:0,chargedTokens:measured?receipt.tokens_used:receipt.status==='prepared' || receipt.status==='not-started'?0:receipt.token_budget,
-          activeMs:Math.max(0,receipt.duration_ms || 0),usageKnown:measured || receipt.status==='not-started',source:'native-counter'});
+          activeMs:Math.max(0,receipt.duration_ms || 0),usageKnown:measured || receipt.status==='not-started',source:'native-counter'},
+          {admission:receipt.status==='dispatching',preserveParentHeadroom:Boolean(this.options.factoryParent)});
       }
       await input.onCheckpoint?.(safe);
     }
-    catch {
+    catch (error) {
+      if(['factory_token_budget_exhausted','factory_time_budget_exhausted'].includes(error?.code)){
+        throw new ExecutionBackendError(workflowBudgetCode(error.code),'The remaining shared factory allowance changed before build dispatch.');
+      }
       throw new ExecutionBackendError("executor_checkpoint_failed", "The host could not persist the build attempt checkpoint", { executorResult: safe });
     }
     return safe;
   }
 
-  async waitForTurn(receipt, timeoutMs) {
+  async waitForTurn(receipt, timeoutMs, workflow) {
     return this.connection.waitForNotification((message) => {
       const thread = message?.params?.threadId;
       const turn = message?.params?.turn?.id || message?.params?.turnId;
-      return thread === receipt.thread_id && turn === receipt.turn_id
-        && (message.method === "turn/completed" || (message.method === "error" && message.params?.willRetry !== true));
+      if(thread!==receipt.thread_id || turn!==receipt.turn_id)return false;
+      if(workflow && message.method==='thread/tokenUsage/updated'){
+        const usage=message.params.tokenUsage,total=usage?.total?.totalTokens,last=usage?.last?.totalTokens;
+        if(!Number.isSafeInteger(total) || total<0)return false;
+        // This attempt holds its entire allocation until settlement. Subtract
+        // any preparation that landed after the reservation from its headroom.
+        const shared=workflow.view();
+        const available=receipt.token_budget-Math.max(0,shared.chargedTokens-shared.maxTokens)-total;
+        return available<=0 || Number.isSafeInteger(last) && last>0 && last<=total && available<last;
+      }
+      return message.method === "turn/completed" || (message.method === "error" && message.params?.willRetry !== true);
     }, timeoutMs);
   }
 
@@ -350,6 +363,8 @@ export class CodexAppServerBuildExecutor {
     if (!TERMINAL_TURN_STATUSES.has(turn?.status) && receipt.turn_id) {
       try {
         await this.connection.request("turn/interrupt", { threadId: receipt.thread_id, turnId: receipt.turn_id }, rpcTimeout);
+      } catch { /* The terminal event can race the interrupt response. */ }
+      try {
         const notification = await this.waitForTurn(receipt, rpcTimeout);
         turn = notification.params?.turn;
       } catch { /* Unknown remains unknown; no dispatch retry. */ }
@@ -367,10 +382,13 @@ export class CodexAppServerBuildExecutor {
     receipt.goal_status = goal?.status || (receipt.goal_enforcement === "required" ? "unavailable" : "waived");
     const goalValid = validGoal(goal, receipt);
     const fallback = this.connection.tokenUsageForTurn?.(receipt.thread_id, receipt.turn_id);
-    const count = goalValid ? goal.tokensUsed : fallback;
+    const gross=receipt.budget_enforcement==='native-thread-total';
+    const priorTotal=receipt.usage_status==='measured' && receipt.usage_source==='thread-token-usage'?receipt.tokens_used:null;
+    const useGoal=!gross && goalValid;
+    const count = useGoal ? goal.tokensUsed : Number.isSafeInteger(fallback)?Math.max(fallback,priorTotal ?? 0):priorTotal;
     receipt.usage_status = terminal && Number.isSafeInteger(count) && count >= 0 ? "measured" : "unknown";
     receipt.tokens_used = receipt.usage_status === "measured" ? count : null;
-    receipt.usage_source = receipt.usage_status === "measured" ? (goalValid ? "goal" : "thread-token-usage") : "unavailable";
+    receipt.usage_source = receipt.usage_status === "measured" ? (useGoal ? "goal" : "thread-token-usage") : "unavailable";
     if (goal && !goalValid) receipt.error_code = "goal_state_mismatch";
     // Persist evidence before cleanup: a crash never hides a charged attempt.
     receipt.thread_cleanup = "pending";
@@ -433,6 +451,11 @@ export class CodexAppServerBuildExecutor {
       return this.checkpoint(input, receipt);
     }
     receipt.turn_id ||= turn?.id || null;
+    if(receipt.budget_enforcement==='native-thread-total' && TERMINAL_TURN_STATUSES.has(turn?.status)){
+      const evidence=await inspectFactoryBuildCounter(thread,receipt,this.initializeResponse.codexHome);
+      Object.assign(receipt,{tokens_used:evidence.tokens,usage_status:'measured',usage_source:'thread-token-usage'});
+      if(evidence.archived)return this.checkpoint(input,{...receipt,...parseSummary(extractAgentText(turn)),status:turn.status,turn_status:turn.status,thread_cleanup:'archived'});
+    }
     if (thread.status?.type === "notLoaded" || (turn && !TERMINAL_TURN_STATUSES.has(turn.status))) {
       // Persisted Goal reads require a loaded thread in Codex 0.153. A terminal
       // archived attempt may therefore need loading too; this never sends input.
@@ -466,8 +489,13 @@ export class CodexAppServerBuildExecutor {
     const goalRequired = input.goalRequired !== false;
     const workflow=this.options.factoryBudget?new FactoryBudget(this.options.factoryBudget):null;
     await workflow?.ensure();
-    const tokenBudget = Math.min(Number(input.tokenBudget),workflowRemaining(workflow));
+    const tokenBudget = Math.min(Number(input.tokenBudget),workflowRemaining(workflow,Boolean(this.options.factoryParent)));
     if (!Number.isSafeInteger(tokenBudget) || tokenBudget < 1) throw new ExecutionBackendError("token_budget_exhausted", "Build turn has no positive remaining token budget");
+    const prompt=buildPrompt(input);
+    // Both messages carry this English/JSON payload. Four UTF-8 bytes per
+    // token is a cold estimate. The thread counter governs actual usage.
+    const estimatedInputTokens=Math.ceil((2*Buffer.byteLength(prompt))/4);
+    if(workflow && tokenBudget<estimatedInputTokens)throw new ExecutionBackendError("token_budget_exhausted","The shared allowance is too small for the estimated initial native build request.");
     const objective = bounded(input.goalObjective, 4_000);
     if (goalRequired && !objective) throw new ExecutionBackendError("goal_objective_invalid", "Build Goal objective is required");
     const initialized = await this.ensureReady(cwd, timeoutMs);
@@ -480,6 +508,7 @@ export class CodexAppServerBuildExecutor {
       model_observed: null, provider_observed: null,
       status: "prepared", turn_status: "not-started", thread_id: null, turn_id: null,
       goal_enforcement: goalRequired ? "required" : "waived-once", goal_objective: objective,
+      ...(workflow?{budget_enforcement:"native-thread-total"}:{}),
       token_budget: tokenBudget, tokens_used: null, usage_scope: "build-executor", usage_status: "not-started", usage_source: "not-started",
       thread_cleanup: "not-created", duration_ms: 0,
     };
@@ -491,7 +520,7 @@ export class CodexAppServerBuildExecutor {
         cwd, ephemeral: false, approvalPolicy: "never", sandbox: "workspace-write",
         model: this.options.model || undefined,
         runtimeWorkspaceRoots: [cwd], personality: "pragmatic", threadSource: "user",
-        developerInstructions: "Implement only the approved delivery payload in the current worktree. Never modify verifier inputs, budgets or Goal, or perform push, merge, deployment, service enablement, secret provisioning, remote changes, or hook bypasses.\n\n" + buildPrompt(input),
+        developerInstructions: "Implement only the approved delivery payload in the current worktree. Never modify verifier inputs, budgets or Goal, or perform push, merge, deployment, service enablement, secret provisioning, remote changes, or hook bypasses.\n\n" + prompt,
       }, Math.min(timeoutMs, 30_000));
       receipt.thread_id = String(response?.thread?.id || "");
       receipt.model_observed = typeof response?.model === "string" ? response.model : null;
@@ -525,7 +554,7 @@ export class CodexAppServerBuildExecutor {
         if (!validGoal(goal, receipt) || goal.status !== "active") throw new ExecutionBackendError("goal_state_mismatch", "Activated build Goal does not match its authorized projection");
       }
       const turnResponse = await this.connection.request("turn/start", {
-        threadId: receipt.thread_id, input: [{ type: "text", text: buildPrompt(input), text_elements: [] }],
+        threadId: receipt.thread_id, input: [{ type: "text", text: prompt, text_elements: [] }],
         cwd, approvalPolicy: "never", sandboxPolicy: { type: "workspaceWrite", writableRoots: [cwd], networkAccess: false },
         runtimeWorkspaceRoots: [cwd], model: this.options.model || undefined, effort: this.options.effort || "high",
         // Do not impose an output schema on a turn already started by Goal.
@@ -536,7 +565,14 @@ export class CodexAppServerBuildExecutor {
       if (!receipt.turn_id) throw new ExecutionBackendError("app_server_turn_missing", "Codex App Server did not return a build turn id");
       receipt.status = "running";
       await this.checkpoint(input, receipt);
-      const notification = await this.waitForTurn(receipt, timeoutMs);
+      const notification = await this.waitForTurn(receipt, timeoutMs,workflow);
+      if(notification.method==='thread/tokenUsage/updated'){
+        if(goalRequired){
+          try{await this.connection.request('thread/goal/set',{threadId:receipt.thread_id,status:'paused'},Math.min(timeoutMs,10_000));}
+          catch{/* settle still interrupts and archives the bound attempt. */}
+        }
+        throw new ExecutionBackendError("token_budget_exhausted","The native build reached its shared token boundary, including cached input.");
+      }
       turn = notification.params?.turn;
       if (notification.method === "error" || turn?.status !== "completed") {
         failure = new ExecutionBackendError("app_server_turn_failed", "The bound Codex build turn did not complete successfully");
@@ -580,6 +616,18 @@ export class CodexAppServerBuildExecutor {
 /** The delivery contract authorizes implementation within its disposable
  * worktree. Host tools still enforce immutable verifier paths and closed egress;
  * an approval callback cannot widen that boundary. */
+/** What the host reserved for an attempt that contains requests the provider
+ * never measured: every measured request plus the full reservation of each
+ * unmeasured one. Null when any part of that is not known. This is not usage;
+ * the delivery ledger decides whether the attempt is counted at this amount. */
+function reservedUsageBound(accounting,tokenBudget){
+  const rows=accounting?.requests,whole=value=>Number.isSafeInteger(value) && value>=0;
+  if(accounting?.tokenBudget!==tokenBudget || !Array.isArray(rows) || !rows.length || rows.length>384 || !rows.some(row=>row.status!=='measured')
+    || !rows.every(row=>row.status==='measured'?whole(row.usage?.totalTokens):['reserved','unknown'].includes(row.status) && whole(row.reservedTokens)))return null;
+  const total=rows.reduce((sum,row)=>sum+(row.status==='measured'?row.usage.totalTokens:row.reservedTokens),0);
+  return whole(total)?total:null;
+}
+
 export class ClaudeCodeBuildExecutor {
   constructor(options={}){this.name='claude-code-build';this.connectorId='claude';this.providerName='anthropic';this.defaultLaunch=startClaudeCodeRun;this.options=options;this.active=new Set();}
   context(input={}){
@@ -659,7 +707,9 @@ export class ClaudeCodeBuildExecutor {
         const result=await run.completion;exitConfirmed=result.processTreeExited===true;
         const accounting=result.budget,measured=accounting?.usageKnown===true && Number.isSafeInteger(accounting.tokensUsed);
         const report=this.report(finalText),ok=result.ok && report!==null,errorCode=workflowBudgetCode(result.errorCode) || (!report?'build_summary_invalid':null);
-        receipt={...receipt,...(report || {summary:'The build returned no valid structured summary.',changed_files:[],remaining_risks:['Review the recorded tool results and independent Trials.']}),status:exitConfirmed?(ok?'completed':'failed'):'uncertain',turn_status:exitConfirmed?(ok?'completed':'interrupted'):'unknown',process_exited:exitConfirmed,
+        // An attempt that ended with an unmeasured request also says what was reserved for it.
+        const reserved=exitConfirmed && !measured?reservedUsageBound(accounting,receipt.token_budget):null;
+        receipt={...receipt,...(reserved!==null?{usage_upper_bound:reserved}:{}),...(report || {summary:'The build returned no valid structured summary.',changed_files:[],remaining_risks:['Review the recorded tool results and independent Trials.']}),status:exitConfirmed?(ok?'completed':'failed'):'uncertain',turn_status:exitConfirmed?(ok?'completed':'interrupted'):'unknown',process_exited:exitConfirmed,
           model_observed:result.sessionId?result.model || receipt.model_pinned:null,provider_observed:result.sessionId?this.providerName:null,thread_id:result.sessionId || receipt.thread_id,
           thread_cleanup:exitConfirmed?'closed':'pending',tokens_used:measured?accounting.tokensUsed:null,usage_status:measured?'measured':'unknown',duration_ms:Date.now()-began,error_code:errorCode,
           provider_response_diagnostics:(accounting?.requests || []).map(row=>row.responseDiagnostics).filter(Boolean)};
@@ -692,7 +742,14 @@ export class ClaudeCodeBuildExecutor {
         && Array.isArray(accounting.requests) && accounting.requests.length<=384 && accounting.requests.every(row=>row.status==='measured' && Number.isSafeInteger(row.usage?.totalTokens) && row.usage.totalTokens>=0)
         && accounting.requests.reduce((sum,row)=>sum+row.usage.totalTokens,0)===accounting.tokensUsed;
       const notStarted=receipt.process_exited===true && receipt.usage_status==='not-started';
-      const result={...receipt,process_exited:true,thread_cleanup:'closed',status:receipt.status==='completed'?'completed':'interrupted',turn_status:receipt.status==='completed'?'completed':'interrupted',
+      // A request cut off before the provider reported usage can never be
+      // measured afterwards. Its usage stays unknown; the figure only states
+      // what the host reserved for the attempt. It is derived from the current
+      // budget receipt on every recovery; an earlier one is never carried over.
+      const reserved=!measured && !notStarted?reservedUsageBound(accounting,receipt.token_budget):null;
+      const {usage_upper_bound:previousBound,...current}=receipt;
+      const result={...current,process_exited:true,thread_cleanup:'closed',status:receipt.status==='completed'?'completed':'interrupted',turn_status:receipt.status==='completed'?'completed':'interrupted',
+        ...(reserved!==null?{usage_upper_bound:reserved}:{}),
         tokens_used:measured?accounting.tokensUsed:null,usage_status:measured?'measured':notStarted?'not-started':'unknown',
         model_observed:receipt.model_observed || (accounting?.requests?.some(row=>row.status==='measured')?receipt.model_pinned:null)};
       coordinator.updateIntent(key,{state:result.status,receipt:result});coordinator.reconcileRelease(intent.owner,intent.generation);await input.onCheckpoint?.(result);return result;

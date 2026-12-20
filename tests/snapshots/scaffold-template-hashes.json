@@ -144,8 +144,8 @@
       },
       {
         "path": "scripts/redaction.mjs",
-        "bytes": 22797,
-        "sha256": "e9c80f29db9d05ef26dc51e3b98b4ecf0730c95377276ffea0ac8878ace01c5c"
+        "bytes": 23303,
+        "sha256": "6bd23ab4c410d1067518cb8b8a9ba3a17b0a07fd685bdb2328061b4797fab362"
       },
       {
         "path": "scripts/skills-status.mjs",
@@ -438,8 +438,8 @@
       },
       {
         "path": "scripts/redaction.mjs",
-        "bytes": 22797,
-        "sha256": "e9c80f29db9d05ef26dc51e3b98b4ecf0730c95377276ffea0ac8878ace01c5c"
+        "bytes": 23303,
+        "sha256": "6bd23ab4c410d1067518cb8b8a9ba3a17b0a07fd685bdb2328061b4797fab362"
       },
       {
         "path": "scripts/skills-status.mjs",
@@ -520,8 +520,8 @@
       },
       {
         "path": "AGENTS.md",
-        "bytes": 2347,
-        "sha256": "c7000b94098d4e29427bcf0b98330ceda6cdc6504b64aca967d88cf054a30fd9"
+        "bytes": 3432,
+        "sha256": "effd93c4c0f4f33c9678e472b90d3517e2b04174d03a46fe81af4f054825d77f"
       },
       {
         "path": "delivery/outcome-lineage.json",
@@ -595,8 +595,8 @@
       },
       {
         "path": "scripts/redaction.mjs",
-        "bytes": 22797,
-        "sha256": "e9c80f29db9d05ef26dc51e3b98b4ecf0730c95377276ffea0ac8878ace01c5c"
+        "bytes": 23303,
+        "sha256": "6bd23ab4c410d1067518cb8b8a9ba3a17b0a07fd685bdb2328061b4797fab362"
       },
       {
         "path": "scripts/server.mjs",
@@ -832,8 +832,8 @@
       },
       {
         "path": "scripts/redaction.mjs",
-        "bytes": 22797,
-        "sha256": "e9c80f29db9d05ef26dc51e3b98b4ecf0730c95377276ffea0ac8878ace01c5c"
+        "bytes": 23303,
+        "sha256": "6bd23ab4c410d1067518cb8b8a9ba3a17b0a07fd685bdb2328061b4797fab362"
       },
       {
         "path": "scripts/skills-status.mjs",
@@ -1054,8 +1054,8 @@
       },
       {
         "path": "scripts/redaction.mjs",
-        "bytes": 22797,
-        "sha256": "e9c80f29db9d05ef26dc51e3b98b4ecf0730c95377276ffea0ac8878ace01c5c"
+        "bytes": 23303,
+        "sha256": "6bd23ab4c410d1067518cb8b8a9ba3a17b0a07fd685bdb2328061b4797fab362"
       },
       {
         "path": "scripts/skills-status.mjs",
@@ -1266,8 +1266,8 @@
       },
       {
         "path": "scripts/redaction.mjs",
-        "bytes": 22797,
-        "sha256": "e9c80f29db9d05ef26dc51e3b98b4ecf0730c95377276ffea0ac8878ace01c5c"
+        "bytes": 23303,
+        "sha256": "6bd23ab4c410d1067518cb8b8a9ba3a17b0a07fd685bdb2328061b4797fab362"
       },
       {
         "path": "scripts/skills-status.mjs",
@@ -1518,8 +1518,8 @@
       },
       {
         "path": "scripts/redaction.mjs",
-        "bytes": 22797,
-        "sha256": "e9c80f29db9d05ef26dc51e3b98b4ecf0730c95377276ffea0ac8878ace01c5c"
+        "bytes": 23303,
+        "sha256": "6bd23ab4c410d1067518cb8b8a9ba3a17b0a07fd685bdb2328061b4797fab362"
       },
       {
         "path": "scripts/skills-status.mjs",
@@ -1760,8 +1760,8 @@
       },
       {
         "path": "scripts/redaction.mjs",
-        "bytes": 22797,
-        "sha256": "e9c80f29db9d05ef26dc51e3b98b4ecf0730c95377276ffea0ac8878ace01c5c"
+        "bytes": 23303,
+        "sha256": "6bd23ab4c410d1067518cb8b8a9ba3a17b0a07fd685bdb2328061b4797fab362"
       },
       {
         "path": "scripts/skills-status.mjs",
@@ -1977,8 +1977,8 @@
       },
       {
         "path": "scripts/redaction.mjs",
-        "bytes": 22797,
-        "sha256": "e9c80f29db9d05ef26dc51e3b98b4ecf0730c95377276ffea0ac8878ace01c5c"
+        "bytes": 23303,
+        "sha256": "6bd23ab4c410d1067518cb8b8a9ba3a17b0a07fd685bdb2328061b4797fab362"
       },
       {
         "path": "scripts/skills-status.mjs",
@@ -2199,8 +2199,8 @@
       },
       {
         "path": "scripts/redaction.mjs",
-        "bytes": 22797,
-        "sha256": "e9c80f29db9d05ef26dc51e3b98b4ecf0730c95377276ffea0ac8878ace01c5c"
+        "bytes": 23303,
+        "sha256": "6bd23ab4c410d1067518cb8b8a9ba3a17b0a07fd685bdb2328061b4797fab362"
       },
       {
         "path": "scripts/skills-status.mjs",
@@ -2281,8 +2281,8 @@
       },
       {
         "path": "AGENTS.md",
-        "bytes": 5533,
-        "sha256": "f03112b82473333a3b1bb9fe689112ea89f449dded6afc6d8a802a6e797521e1"
+        "bytes": 6618,
+        "sha256": "355e0e4a4384c642fb1fab8e5e15cb7d0f3eda11933af143f8e2ca2199b19f29"
       },
       {
         "path": "delivery/outcome-lineage.json",
@@ -2366,8 +2366,8 @@
       },
       {
         "path": "scripts/redaction.mjs",
-        "bytes": 22797,
-        "sha256": "e9c80f29db9d05ef26dc51e3b98b4ecf0730c95377276ffea0ac8878ace01c5c"
+        "bytes": 23303,
+        "sha256": "6bd23ab4c410d1067518cb8b8a9ba3a17b0a07fd685bdb2328061b4797fab362"
       },
       {
         "path": "scripts/server.mjs",

@@ -4,13 +4,15 @@ import { atomicWriteFile, withFileLock } from "./atomic-file.mjs";
 import { privateStateFile } from "./private-state-path.mjs";
 import { readBoundedRegularFile } from "./safe-file-read.mjs";
 
+import { resolvePrithaStatePathFrom } from "./paths.mjs";
+
 const defaults = Object.freeze({ maxConcurrent: 1, stream: false, idleMs: 30000, totalMs: 175000, reasoningEffort: null, output: "complete" });
 const integer = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
 const invalid = () => Object.assign(new Error("Invalid child model policy."), { code: "pritha_connection_configuration" });
 
-function location(stateRoot, agentId, create) {
+function location(root, stateRoot, agentId, create) {
   if (!/^agent-[a-f0-9]{24}$/.test(agentId)) throw invalid();
-  return privateStateFile(stateRoot, path.join(stateRoot, "private", "child-model-policy", agentId + ".json"), { createDirectory: create });
+  return privateStateFile(stateRoot, resolvePrithaStatePathFrom({root, stateRoot}, "private", "child-model-policy", agentId + ".json"), { createDirectory: create });
 }
 function validate(value) {
   if (!value || Array.isArray(value) || typeof value !== "object" || Object.keys(value).some(k => !Object.hasOwn(defaults, k))) throw invalid();
@@ -20,15 +22,15 @@ function validate(value) {
     || !["complete", "text", "json"].includes(p.output)) throw invalid();
   return p;
 }
-export function readChildModelPolicy({stateRoot, agentId}) {
-  const file = location(stateRoot, agentId, false);
+export function readChildModelPolicy({root, stateRoot, agentId}) {
+  const file = location(root, stateRoot, agentId, false);
   if (!file || !fs.existsSync(file)) return { ...defaults };
   return validate(JSON.parse(readBoundedRegularFile(file, { allowedRoots: [path.dirname(file)], maxBytes: 4096 }).text));
 }
-export function saveChildModelPolicy({stateRoot, agentId}, changes) {
-  const file = location(stateRoot, agentId, true);
+export function saveChildModelPolicy({root, stateRoot, agentId}, changes) {
+  const file = location(root, stateRoot, agentId, true);
   return withFileLock(file, () => {
-    const policy = validate({ ...readChildModelPolicy({stateRoot, agentId}), ...changes });
+    const policy = validate({ ...readChildModelPolicy({root, stateRoot, agentId}), ...changes });
     atomicWriteFile(file, JSON.stringify(policy));
     return policy;
   });

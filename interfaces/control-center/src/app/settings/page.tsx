@@ -1,5 +1,8 @@
-import { SettingsStatusPage } from "@/components/shell/StatusPages";
+"use client";
+import {SettingsControlPage} from "@/components/settings/SettingsControlPage";
+import {useControlCenterStatus} from "@/components/shell/ControlCenterStatusProvider";
 
-export const dynamic = "force-dynamic";
-
-export default function SettingsPage() { return <SettingsStatusPage />; }
+export default function SettingsPage() {
+  const {status}=useControlCenterStatus();
+  return <SettingsControlPage access={status.access} status={status}/>;
+}

@@ -91,14 +91,13 @@ export function issuePeerToken({ agent_id: agentId }, options = {}) {
   return token;
 }
 
-export function revokePeerToken(agentId, options = {}) {
+export function revokePeerToken(agentId, options = {}, expectedToken) {
   const ctx = context(options);
   if (!AGENT_ID.test(agentId || "")) return false;
   // Stop revokes for every agent; one that never had a token must leave no trace.
   const file = privateStateFile(ctx.stateRoot, path.join(directoryOf(ctx, "tokens"), `${agentId}.json`), { createDirectory: false });
   if (!file || !fs.existsSync(file)) return false;
-  withFileLock(file, () => { const value = readJson(file); if (!value.revoked_at) value.revoked_at = iso(nowOf(ctx)); atomicWriteFile(file, `${JSON.stringify(value)}\n`); fs.chmodSync(file, 0o600); });
-  return true;
+  return withFileLock(file, () => { const value = readJson(file); if (expectedToken !== undefined && value.token_sha256 !== hashOf(expectedToken)) return false; if (!value.revoked_at) value.revoked_at = iso(nowOf(ctx)); atomicWriteFile(file, `${JSON.stringify(value)}\n`); fs.chmodSync(file, 0o600); return true; });
 }
 
 /** Admin view: which agents hold a token, never the token or its hash. */

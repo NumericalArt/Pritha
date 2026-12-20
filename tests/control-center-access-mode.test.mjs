@@ -10,7 +10,7 @@ import ts from "../interfaces/control-center/node_modules/typescript/lib/typescr
 const accessModeSource = readFileSync("interfaces/control-center/src/lib/access-mode.ts", "utf8");
 const agentCardSource = readFileSync("interfaces/control-center/src/components/agents/AgentCard.tsx", "utf8");
 const agentsPageSource = readFileSync("interfaces/control-center/src/app/agents/page.tsx", "utf8");
-const agentsMapperSource = readFileSync("interfaces/control-center/src/components/shell/StatusPages.tsx", "utf8");
+const agentsMapperSource = readFileSync("interfaces/control-center/src/data/agent-card.ts", "utf8");
 const agentStatusPageSource = readFileSync("interfaces/control-center/src/app/agents/[id]/page.tsx", "utf8");
 const controlCenterServerSource = readFileSync("interfaces/control-center/src/lib/control-center/server.ts", "utf8");
 const settingsSource = readFileSync("interfaces/control-center/src/components/settings/SettingsControlPage.tsx", "utf8");
@@ -113,8 +113,10 @@ test("Settings Tailscale guidance uses the current instance port", () => {
 });
 
 test("Agent status page gives inactive runtimes a human-readable fallback", () => {
-  assert.match(agentStatusPageSource, /getControlCenterAgent/);
-  assert.match(agentStatusPageSource, /Child agent status/);
-  assert.match(agentStatusPageSource, /Runtime not open/);
-  assert.match(agentStatusPageSource, /Open Runtime/);
+  assert.match(agentStatusPageSource, /getAgentDetail\(id\)/);
+  assert.match(agentStatusPageSource, /<AgentStatusContent agent=\{agent\} status=\{overview\}/);
+  const content = readFileSync("interfaces/control-center/src/components/agents/AgentStatusContent.tsx", "utf8");
+  assert.match(content, /Child agent status/);
+  assert.match(content, /Runtime not open/);
+  assert.match(content, /Open Runtime/);
 });

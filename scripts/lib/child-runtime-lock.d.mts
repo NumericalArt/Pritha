@@ -1,1 +1,1 @@
-export function acquireChildRuntimeLock(stateRoot:string, agentId:string):{release():void}|null;
+export function acquireChildRuntimeLock(stateRoot:string, agentId:string, root?:string):{release():void}|null;
