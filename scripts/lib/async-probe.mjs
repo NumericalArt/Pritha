@@ -46,7 +46,7 @@ export function createAsyncProbeRunner(backend = new LocalExecBackend({ killGrac
 export const runAsyncProbe = createAsyncProbeRunner();
 
 export function createProbeCache({ ttlMs = 120_000, maxEntries = 16, now = Date.now } = {}) {
-  if (!Number.isSafeInteger(ttlMs) || ttlMs < 1 || ttlMs > 300_000 || !Number.isSafeInteger(maxEntries) || maxEntries < 1 || maxEntries > 128) throw new Error('Invalid probe cache bounds');
+  if (!Number.isSafeInteger(ttlMs) || ttlMs < 0 || ttlMs > 300_000 || !Number.isSafeInteger(maxEntries) || maxEntries < 1 || maxEntries > 128) throw new Error('Invalid probe cache bounds');
   const entries = new Map();
   return {
     invalidate(key) { if (key === undefined) entries.clear(); else entries.delete(key); },
@@ -56,7 +56,13 @@ export function createProbeCache({ ttlMs = 120_000, maxEntries = 16, now = Date.
       if (existing && (existing.pending || existing.expiresAt > now())) return existing.promise;
       if (entries.size >= maxEntries) entries.delete(entries.keys().next().value);
       const entry = { pending: true, expiresAt: 0, promise: null };
-      entry.promise = Promise.resolve().then(loader).then(value => { entry.pending = false; entry.expiresAt = now() + ttlMs; return value; }, error => { if (entries.get(key) === entry) entries.delete(key); throw error; });
+      entry.promise = Promise.resolve().then(loader).then(value => {
+        entry.pending = false;
+        entry.expiresAt = now() + ttlMs;
+        // A zero TTL shares only ongoing reads, including for revocable routing policy.
+        if (ttlMs === 0 && entries.get(key) === entry) entries.delete(key);
+        return value;
+      }, error => { if (entries.get(key) === entry) entries.delete(key); throw error; });
       entries.set(key, entry); return entry.promise;
     },
   };

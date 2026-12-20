@@ -4,7 +4,11 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   if (new URL(request.url).searchParams.get("view") === "browser") {
-    return Response.json(await getAgentBrowserRoutes(), { headers: { "Cache-Control": "no-store" } });
+    const routes = await getAgentBrowserRoutes();
+    if (!routes) return Response.json({ error: "browser_routes_temporarily_unavailable" }, {
+      status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "1" },
+    });
+    return Response.json(routes, { headers: { "Cache-Control": "no-store" } });
   }
   const status = await getControlCenterStatus();
   return Response.json({

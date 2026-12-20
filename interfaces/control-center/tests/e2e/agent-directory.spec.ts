@@ -1,8 +1,88 @@
 import { expect, test } from "@playwright/test";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { BrowserAgent } from "../../src/lib/agent-browser";
 import type { ControlCenterOverview, ControlCenterStatus } from "../../src/lib/control-center/types";
 import { expandAgent } from "./agent-fixture";
+
+test("parallel directory reads from both loopback addresses keep all agents and panel links", async ({ request, baseURL }) => {
+  expect(process.env.PRITHA_E2E_ISOLATED_STATE).toBe("1");
+  expect(process.env.PRITHA_INSTANCE_ID).toBe("chat-evolution-test");
+  const numeric = new URL(baseURL!).origin;
+  const alias = new URL(numeric);
+  alias.hostname = "localhost";
+  const parents = [numeric, alias.origin];
+  const catalog = async (parent: string): Promise<BrowserAgent[]> => {
+    const response = await request.get(parent + "/api/agents?view=browser");
+    expect(response.status()).toBe(200);
+    return (await response.json()).agents;
+  };
+  const existing = await catalog(numeric);
+  const fixtures: string[] = [];
+  const panels = new Map<string, string>();
+  const parent = process.env.PRITHA_AGENT_PARENT!;
+  try {
+    for (let i = existing.length; i < 45; i++) {
+      const dir = await mkdtemp(path.join(parent, "catalog-fixture-"));
+      fixtures.push(dir);
+      const name = path.basename(dir);
+      const address = "https://" + name.toLowerCase() + ".example/";
+      const isPanel = fixtures.length <= 4;
+      if (isPanel) panels.set(name, address);
+      await writeFile(path.join(dir, "AGENTS.md"), "# Disposable directory fixture\n");
+      await mkdir(path.join(dir, "operations"));
+      await writeFile(path.join(dir, "operations/manifest.json"), JSON.stringify(isPanel
+        ? { external_url: address, browser_ui: { embed_origins: parents, embed_paths: ["/"] } }
+        : { scaffold_adapter: "api-process-v1" }));
+    }
+    expect(panels.size).toBe(4);
+    const expectedNames = [...existing.map(a => a.name), ...fixtures.map(dir => path.basename(dir))].sort();
+    const [status, a, b] = await Promise.all([request.get("/api/status"), catalog(numeric), catalog(alias.origin)]);
+    expect(status.ok()).toBe(true);
+    expect(a.map(row => row.id).sort()).toEqual(b.map(row => row.id).sort());
+    for (const agents of [a, b]) {
+      expect(agents).toHaveLength(45);
+      expect(agents.map(row => row.name).sort()).toEqual(expectedNames);
+      for (const row of agents.filter(row => row.name.startsWith("catalog-fixture-"))) {
+        expect(row.url.external).toBe(panels.get(row.name));
+        expect(row.browser?.embedOrigins).toEqual(panels.has(row.name) ? parents : []);
+        expect(row.browser?.apiOnly).toBe(!panels.has(row.name));
+      }
+    }
+    // Missing manifests are valid outcomes. A completed index must never retain a revoked route.
+    await rm(path.join(fixtures[0], "operations/manifest.json"));
+    const refreshed = await catalog(alias.origin);
+    const revoked = refreshed.find(row => row.name === path.basename(fixtures[0]))!;
+    expect(refreshed).toHaveLength(45);
+    expect(revoked.url.external).toBeUndefined();
+    expect(revoked.browser?.embedOrigins).toEqual([]);
+  } finally {
+    await Promise.all(fixtures.map(dir => rm(dir, { recursive: true, force: true })));
+    // The full-status endpoint has its own one-second cache shared with the next test.
+    await expect.poll(async () => {
+      const status: ControlCenterStatus = await (await request.get("/api/status")).json();
+      return status.childAgents.map(row => row.id).sort();
+    }).toEqual(existing.map(row => row.id).sort());
+  }
+});
+
+test("an unavailable manifest worker yields a retryable routing response and recovers", async ({ request }) => {
+  expect(process.env.PRITHA_E2E_ISOLATED_STATE).toBe("1");
+  expect(process.env.PRITHA_INSTANCE_ID).toBe("chat-evolution-test");
+  const worker = path.join(process.env.PRITHA_ROOT!, "scripts/agents-mother/project-metadata-worker.mjs");
+  const offline = worker + ".test-offline";
+  await rename(worker, offline);
+  try {
+    const response = await request.get("/api/agents?view=browser");
+    expect(response.status()).toBe(503);
+    expect(response.headers()["retry-after"]).toBe("1");
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    expect(await response.json()).toEqual({ error: "browser_routes_temporarily_unavailable" });
+  } finally {
+    await rename(offline, worker);
+  }
+  expect((await request.get("/api/agents?view=browser")).status()).toBe(200);
+});
 
 test("the directory lists each agent once and fetches only the opened card", async ({ page, request }) => {
   const detailReads: string[] = [];
