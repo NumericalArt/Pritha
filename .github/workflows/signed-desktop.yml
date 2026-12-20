@@ -30,9 +30,10 @@ jobs:
       - run: npm --prefix interfaces/desktop ci --ignore-scripts --no-audit
       - run: npm --prefix interfaces/control-center ci --ignore-scripts --no-audit
       - run: npm --prefix interfaces/desktop run prepare:bundle
-      - name: Sign and notarize the macOS application
+      - name: Sign and notarize the macOS application and disk image
         if: runner.os == 'macOS'
         env:
+          TARGET: ${{ matrix.target }}
           CSC_LINK: ${{ secrets.MAC_CERTIFICATE }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
           CSC_NAME: ${{ vars.MAC_CERTIFICATE_NAME }}
@@ -41,7 +42,14 @@ jobs:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: |
           : "${CSC_LINK:?}" "${CSC_NAME:?}" "${APPLE_ID:?}" "${APPLE_APP_SPECIFIC_PASSWORD:?}" "${APPLE_TEAM_ID:?}"
-          npm --prefix interfaces/desktop run package -- --config.forceCodeSigning=true --config.mac.notarize=true --config.mac.identity="$CSC_NAME"
+          npm --prefix interfaces/desktop run package -- --config.forceCodeSigning=true --config.mac.notarize=true --config.mac.identity="$CSC_NAME" --config.dmg.sign=true
+          image="interfaces/desktop/out/Pritha-$TARGET.dmg"
+          receipt="$RUNNER_TEMP/dmg-notarization.json"
+          xcrun notarytool submit "$image" --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --output-format json > "$receipt"
+          status=$(plutil -extract status raw -o - "$receipt")
+          echo "Disk image notarization status is $status"
+          test "$status" = "Accepted"
+          xcrun stapler staple "$image"
       - name: Sign the Windows application and installer
         if: runner.os == 'Windows'
         env:
@@ -53,9 +61,13 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
+          image="interfaces/desktop/out/Pritha-$TARGET.dmg"
+          codesign --verify --strict "$image"
+          xcrun stapler validate "$image"
+          spctl --assess --type open --context context:primary-signature --verbose "$image"
           volume="$RUNNER_TEMP/Pritha Volume"
           mkdir "$volume"
-          hdiutil attach -nobrowse -readonly -mountpoint "$volume" "interfaces/desktop/out/Pritha-$TARGET.dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$volume" "$image"
           # macOS can briefly retain this read-only test volume after the app exits.
           detach_test_image() {
             for delay in 1 2 4 8; do

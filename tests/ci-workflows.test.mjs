@@ -27,6 +27,27 @@ test("every workflow action is pinned to a commit", () => {
   }
 });
 
+test("the release workflow notarizes and verifies the disk image before uploading it", () => {
+  const workflow = read(path.join(workflows, "signed-desktop.yml"));
+  const steps = [
+    "--config.dmg.sign=true",
+    'xcrun notarytool submit "$image"',
+    'test "$status" = "Accepted"',
+    'xcrun stapler staple "$image"',
+    'codesign --verify --strict "$image"',
+    'xcrun stapler validate "$image"',
+    'spctl --assess --type open --context context:primary-signature --verbose "$image"',
+    'node interfaces/desktop/smoke.mjs "$volume/Pritha.app/Contents/MacOS/Pritha"',
+    "uses: actions/upload-artifact@",
+  ];
+  let previous = -1;
+  for (const step of steps) {
+    const position = workflow.indexOf(step);
+    assert.ok(position > previous, `missing or out-of-order disk image release check: ${step}`);
+    previous = position;
+  }
+});
+
 test("workflows use a Node.js version that the Control Center supports", () => {
   const minimum = /"node": ">=(\d+)/.exec(read("interfaces/control-center/package.json"));
   assert.ok(minimum);
