@@ -72,6 +72,19 @@ function fixture(t, options = {}) {
     },
   };
   const mutate=coordinator.withMutation.bind(coordinator);coordinator.withMutation=(key,action,options)=>mutate(key,async()=>{locks.add(key);try{return await action();}finally{locks.delete(key);}},options);
+  // Exercise the real resolver and template in the intake regression. A fresh
+  // standalone upload must never consult unrelated task history.
+  if (options.intakeHistory) {
+    const helpers = ['voiceIntakeTaskText', 'resolveContinuationForTask', 'normalizeCodexContinuationMode', 'extractUrls'];
+    const functions = file.statements.filter(node => ts.isFunctionDeclaration(node) && helpers.includes(node.name?.text))
+      .map(node => node.getText(file)).join('\n');
+    const js = ts.transpileModule(functions + '\nexport {voiceIntakeTaskText,resolveContinuationForTask,extractUrls};',
+      {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+    const bindings = {};
+    new Function('exports','recentCodexContinuationCandidates','formatBytes','isVideoOrTranscriptUrl',js)(
+      bindings, () => assert.fail('Intake must not score the template against history'), String, () => false);
+    Object.assign(dependencies, bindings);
+  }
   const exports = {};
   new Function(...Object.keys(dependencies), 'exports', compiled)(...Object.values(dependencies), exports);
   return { run: exports.runCodexTask, intake:exports.createPrithaVoiceIntakeCodexTask, abort: exports.abortPrithaCodexTask, taskSettings:exports.runtimeSettingsForVoiceTask, runtimeSettings, root, privateRoot, calls, reservations, settings, json,attachments,coordinator };
@@ -217,4 +230,44 @@ test('closing the context after originals are prepared prevents task creation an
   let checks=0;await assert.rejects(f.intake(input,{taskSelection,check:()=>{if(++checks===3)throw Object.assign(new Error('closed'),{code:'voice_context_unavailable'});}}),{code:'voice_context_unavailable'});
   assert.deepEqual(f.calls,[]);assert.equal(existsSync(path.join(f.privateRoot,'codex-tasks')),false);
   const receipt=f.coordinator.listIntents({kind:'voice-intake'})[0];assert.equal((await f.attachments.resolve(receipt.attachmentIds[0])).view.size,1);
+});
+
+for (const connector of ['codex', 'neuraldeep']) test(`${connector}: confirmed uploads start isolated analyses and replay exactly once`, async t => {
+  const f = fixture(t, { connector, intakeHistory: true });
+  const taskSelection = { contextId:'vctx_'+'a'.repeat(32), connectorId:connector, preset:f.settings.providerPresets[connector], serviceTier:'standard' };
+  const seen = new Set();
+  for (const [name, type, text, instruction] of [
+    ['sample.pdf', 'application/pdf', 'Объясни файл', 'Кратко опиши документ.'],
+    ['sample.jpg', 'image/jpeg', 'Что на картинке?', 'Опиши изображение.'],
+    [null, null, 'https://example.test/continue', 'Summarize this link.'],
+  ]) {
+    const bytes = Buffer.from('mock attachment');
+    const input = { text, sessionId:'session-test', files:name ? [{name,type,size:bytes.length,bytes}] : [],
+      confirmation:{source_intake_id:'voice-intake-'+seen.size, instruction, original_text_role:'instruction', intent:'summarize'} };
+    if (name) {
+      const blank = await f.intake({...input, confirmation:{...input.confirmation, instruction:''}}, {taskSelection});
+      assert.equal(blank.error, 'voice_confirmation_required');
+    }
+    const result = await f.intake(input, {taskSelection});
+    assert.equal(result.ok, true);
+    assert.ok(!seen.has(result.task_id)); seen.add(result.task_id);
+    const saved = await f.json(path.join(f.privateRoot, 'codex-tasks', result.task_id, 'request.json'));
+    assert.equal(saved.independent_execution, true);
+    assert.equal(saved.thread_reset, true);
+    assert.equal(saved.parent_task_id, undefined);
+    assert.equal(saved.thread_scope.id, result.task_id);
+    assert.equal(saved.write_mode, 'read_only');
+    assert.ok(saved.task.includes(text) && saved.task.includes(instruction));
+    if (name) {
+      const file = saved.intake.files[0];
+      assert.equal(file.original_name, name);
+      const original = connector === 'codex' ? path.resolve(f.root, file.relative_path) : (await f.attachments.resolve(file.id)).filePath;
+      assert.deepEqual(await readFile(original), bytes);
+    }
+    const replay = await f.intake(input, {taskSelection});
+    assert.equal(replay.replayed, true);assert.equal(replay.task_id, result.task_id);
+    await assert.rejects(f.intake({...input,confirmation:{...input.confirmation,instruction:'Different instruction'}},{taskSelection}),
+      {code:'voice_intake_idempotency_conflict'});
+  }
+  assert.equal(f.calls.filter(call => call === (connector === 'codex' ? 'native-start' : 'provider-start')).length, 3);
 });
