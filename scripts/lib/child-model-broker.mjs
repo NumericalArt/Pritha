@@ -81,6 +81,20 @@ export function readChildModelLastRequest({root,stateRoot,agentId}){
       ? {state:last.state,at:last.at} : null;
   }catch{return null;}
 }
+
+/** Evidence for the exact current binding. Missing receipts do not prove an agent never ran. */
+export function readChildModelUseEvidence({root,stateRoot,agentId,projectPath,configuration,contractHash}){
+  try {
+    if(!/^agent-[a-f0-9]{24}$/.test(agentId))return 'unavailable';
+    const file=privateStateFile(stateRoot,resolvePrithaStatePathFrom({root,stateRoot},'private','child-model',agentId+'.json'),{createDirectory:false});
+    if(!file || !fs.existsSync(file))return 'unobserved';
+    const grant=read(file);
+    if(grant.revokedAt || grant.contractHash!==contractHash || grant.projectPath!==projectPath
+      || grant.agentId!==agentId || !isDeepStrictEqual(grant.configuration,configuration))return 'unobserved';
+    // Settled token totals also cover completed requests rotated out of the recent rows.
+    return grant.usage?.tokens>0 || Object.values(grant.requests || {}).some(row=>row.state==='completed') ? 'observed' : 'unobserved';
+  } catch { return 'unavailable'; }
+}
 export function revokeChildModelConnection({root,stateRoot,agentId,expectedToken}){
   const file=fileFor(root,stateRoot,agentId);if(!fs.existsSync(file))return;
   withFileLock(file,()=>{const value=read(file);if(expectedToken!==undefined && value.tokenHash!==hash(expectedToken))return;value.revokedAt=new Date().toISOString();atomicWriteFile(file,JSON.stringify(value));});

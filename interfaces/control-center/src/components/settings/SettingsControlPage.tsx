@@ -154,7 +154,15 @@ const SETTINGS_SECTIONS: Array<{ id: SettingsSectionId; label: string }> = [
 
 function useSettingsAnchors(prefix: string) {
   const [activeSection, setActiveSection] = useState<SettingsSectionId>("general");
-  useEffect(()=>{if(window.location.hash!=="#providers")return;const frame=requestAnimationFrame(()=>{const target=document.getElementById(`${prefix}-codex`);if(target?.getClientRects().length){setActiveSection('codex');target.scrollIntoView({block:'start'});}});return()=>cancelAnimationFrame(frame);},[prefix]);
+  useEffect(() => {
+    const section = window.location.hash === "#providers" ? "codex" : window.location.hash === "#proactivity" ? "proactivity" : null;
+    if (!section) return;
+    const frame = requestAnimationFrame(() => {
+      const target = document.getElementById(`${prefix}-${section}`);
+      if (target?.getClientRects().length) { setActiveSection(section); target.scrollIntoView({ block: "start" }); }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [prefix]);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof IntersectionObserver === "undefined") return;
@@ -1010,7 +1018,7 @@ function ProactivitySettingsSection({ status }: { status?: ControlCenterOverview
   return (
     <section className="settings-section">
       <div className="settings-section-row">
-        <SectionHeader icon={<Clock3 size={22} />} title="Proactivity" subtitle="Agent readiness reports" />
+        <SectionHeader icon={<Clock3 size={22} />} title="Proactivity" subtitle="Agent readiness and technology reviews" />
         <span className="inline-status orange">{modeLabel}</span>
       </div>
       <div className="settings-rowline">
@@ -1028,6 +1036,13 @@ function ProactivitySettingsSection({ status }: { status?: ControlCenterOverview
         <a className="outline-button" href="/settings/scheduled-tasks">
           <Clock3 size={16} aria-hidden="true" /> Scheduled Tasks
         </a>
+      </div>
+      <div className="settings-rowline">
+        <div>
+          <strong>Technology updates</strong>
+          <span>Check current model dependencies and try a new technique on demand.</span>
+        </div>
+        <a className="outline-button" href="/settings/technology-review">Technology review</a>
       </div>
     </section>
   );

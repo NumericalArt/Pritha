@@ -1,3 +1,4 @@
+import { acceptedCardModel, bodyFieldValue } from "./accepted-child-model";
 import { acquireChildRuntimeLock } from "../../../../../scripts/lib/child-runtime-lock.mjs";
 import { declaredHealthPorts, sharedHealthPorts } from "./fleet-health";
 import {verifyCreationAuthority} from '../../../../../scripts/agents-mother/factory-creation-authority.mjs';
@@ -62,7 +63,7 @@ import type {
 import { getPrithaRealtimeStatus } from "../realtime/pritha-runtime";
 import { runAsyncProbe, createProbeCache, sharedProbeCache } from "../../../../../scripts/lib/async-probe.mjs";
 import { credentialFilePath, normalizeCredentialTarget, readCredentialFile, updateCredentialFile } from "../../../../../scripts/lib/credential-store.mjs";
-import {childCredentialConfiguration,childProviderConfiguration, type ChildCredentialConfiguration} from '../../../../../scripts/lib/managed-child-configuration.mjs';
+import {childCredentialConfiguration, type ChildCredentialConfiguration} from '../../../../../scripts/lib/managed-child-configuration.mjs';
 import {issueChildModelConnection,readChildModelLastRequest,revokeChildModelConnection,serveChildModel,type ChildModelGrant} from '../../../../../scripts/lib/child-model-broker.mjs';
 import { approvedFamilyContract, hasFamilyGrant, issueFamilyConnection, revokeFamilyConnection } from '../../../../../scripts/family-memory/access.mjs';
 import {interactionTaskContext,peerStartEnvironment,revokePeerAccess,serveA2aHttpRequest,servePeerHttpRequest,trackInteraction} from '../../../../../scripts/agent-communication/host.mjs';
@@ -679,10 +680,6 @@ function outcomeApprovalIntegrity(root: string, outcomePath: string, fallbackCon
     : { valid: false, reason: "Host approval evidence does not match the current Outcome Spec" };
 }
 
-function bodyFieldValue(text: string, field: string) {
-  const match = text.match(new RegExp(`^-\\s*${escapeRegExp(field)}:\\s*(.+)$`, "im"));
-  return match?.[1]?.trim().replace(/`/g, "");
-}
 
 function explicitVersionFromText(text: string, agentName: string) {
   const versionPattern = "\\bv\\d+(?:\\.\\d+){0,2}\\b";
@@ -726,13 +723,6 @@ function findContract(_root: string, agent: RegistryRecord) {
 
 function approvedChildModel(root:string,agentId:string){
   return acceptedCardModel(root,findCatalogAgent(readAgentCatalog({root,fresh:true}),agentId));
-}
-function acceptedCardModel(root:string, record:CatalogAgent|null){
-  const artifact=record?.artifacts.find(a=>a.path===record.contractSource && a.type==='agent-contract' && a.fm.status==='accepted');
-  if(!record || !artifact || record.identityStatus==='conflict')return null;
-  const text=readCatalogArtifact(record,artifact.path,{root});
-  const configuration=childProviderConfiguration({childModelProvider:bodyFieldValue(text,'Child model provider') || 'none',childModelId:bodyFieldValue(text,'Child model ID'),childModelConnection:bodyFieldValue(text,'Child model connection'),childMaxOutputTokens:bodyFieldValue(text,'Child maximum output tokens')});
-  return configuration?{configuration,projectPath:record.projectPath,contractHash:createHash('sha256').update(text).digest('hex')}:null;
 }
 
 export async function runChildModelRequest(token:string,request:unknown,signal?:AbortSignal){

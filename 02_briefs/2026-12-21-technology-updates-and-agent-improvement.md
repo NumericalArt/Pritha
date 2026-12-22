@@ -3,7 +3,7 @@ id: 2026-12-21-technology-updates-and-agent-improvement
 type: brief
 status: draft
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 topics: [proactivity, provider-updates, harness-evaluation, agent-maintenance, knowledge-freshness]
 tools: [Pritha, Scheduled Tasks, GitHub Knowledge Radar]
 sources:
@@ -66,3 +66,10 @@ For a first replay, use OpenAI's notice for the January 14, 2027 shutdown of the
 3. Test one approved candidate for one agent in a disposable workspace. Compare repeated task-relevant Trials against its pinned baseline, including correctness, latency, cost and permissions. Feed the owner's decision and subsequent operational result back into the evidence history. Expand to other consumers individually on compatible evidence.
 
 Accept the pilot if a mirrored notice yields one event, a gateway model remains uncertain until its provider confirms applicability, a retraction supersedes the earlier fact, and an unavailable source remains visible as a coverage gap. A release announcement alone must produce zero changes to live code, agent permissions and services.
+
+## Manual preview, December 22
+
+Open **Settings → Proactivity → Technology review** and select **Run review**. The preview reads the selected instance's agent catalog and two public sources on demand. It keeps results in the current page. The readiness calendar has its own lifecycle.
+
+- **Affected now** compares the accepted child contract and the project's provider configuration with exact IDs in the official model shutdown tables. A completed call on the same broker grant provides separate evidence of use. Direct bindings and possible gateway matches are shown separately. Missing bindings, source failures and incomplete catalog reads remain visible. [OpenAI API deprecations](https://developers.openai.com/api/docs/deprecations)
+- **New opportunities** checks the W3C vocabulary and looks for an existing reference in active standards and accepted decisions. A local example uses two revisions with different inspection intervals. It checks which instruction applies before and after withdrawal and whether overlapping instructions conflict. The proposed next experiment would use reviewed Pritha knowledge. [W3C PROV-O Recommendation](https://www.w3.org/TR/prov-o/)
