@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useControlCenterStatus } from "@/components/shell/ControlCenterStatusProvider";
 import { describeCalendar, type TaskReport, type ScheduledTask, type TaskDraft, type TaskLibrary } from "@/lib/proactivity/schedule";
+import type { HistoryReport } from "@/lib/proactivity/report-history";
+import { ReadinessChanges } from "./ReadinessChanges";
 import { ScheduledTaskEditor } from "./ScheduledTaskEditor";
 import styles from "./ScheduledTasks.module.css";
 
@@ -19,7 +21,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
-function RunHistory({ run, expanded }: { run: TaskReport; expanded: boolean }) {
+function RunHistory({ run, expanded, language }: { run: HistoryReport; expanded: boolean; language: "en" | "ru" }) {
   const attention = run.results.filter(result => result.outcome !== "passed").length;
   return <details className={styles.report} open={expanded || undefined}>
     <summary>
@@ -30,6 +32,7 @@ function RunHistory({ run, expanded }: { run: TaskReport; expanded: boolean }) {
     <p>{describeCalendar(run.calendar)}</p>
     {run.scheduledFor && <p>Scheduled for <time dateTime={run.scheduledFor}>{new Date(run.scheduledFor).toLocaleString("en-GB", { timeZone: run.calendar.timeZone })}</time> {run.calendar.timeZone}</p>}
     {run.note && <p>{run.note}</p>}
+    <ReadinessChanges run={run} language={language} />
     <div className={styles.observations}>{run.results.map(result => (
       <section key={result.id}>
         <div className={styles.heading}><h4>{result.name}</h4><span className={styles.outcome} data-tone={result.outcome}>{result.outcome}</span></div>
@@ -41,7 +44,7 @@ function RunHistory({ run, expanded }: { run: TaskReport; expanded: boolean }) {
   </details>;
 }
 
-export function ScheduledTasks({ agent }: { agent: string }) {
+export function ScheduledTasks({ agent, reportLanguage }: { agent: string; reportLanguage?: "en" | "ru" }) {
   const { status } = useControlCenterStatus();
   const agents = status.childAgents.filter(item => item.identityStatus !== "conflict");
   const [historyTask, setHistoryTask] = useState("");
@@ -176,7 +179,8 @@ export function ScheduledTasks({ agent }: { agent: string }) {
         </select>
       </div>
       {library?.runs.length === 0 && <p>No reports{agent ? " for this agent" : ""}.</p>}
-      {library?.runs.map(run => <RunHistory key={run.id} run={run} expanded={run.id === lastRun} />)}
+      {library?.runs.map(run => <RunHistory key={run.id} run={run} expanded={run.id === lastRun}
+        language={reportLanguage ?? (/^ru(?:-|$)/i.test(navigator.language) ? "ru" : "en")} />)}
       <div className={styles.actions}>
         {before && <button className="outline-button small" type="button" onClick={() => setBefore(null)}>Latest reports</button>}
         {library?.nextBefore && <button className="outline-button small" type="button" onClick={() => setBefore(library.nextBefore)}>Older reports</button>}

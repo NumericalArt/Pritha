@@ -65,6 +65,11 @@
 .report summary::-webkit-details-marker { display: none; }
 .report:not([open]) summary svg { transform: rotate(-90deg); }
 .observations { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 12px; margin-top: 12px; }
+.changes { border-inline-start: 3px solid var(--border-medium); margin-block: 14px; padding-inline-start: 14px; }
+.changes ul { padding-inline-start: 20px; margin-block: 4px 10px; }
+.changeCounts { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-block: 10px; }
+.changeCounts dt { font-size: 13px; color: var(--text-secondary); }
+.changeCounts dd { margin: 0; font-weight: 600; }
 .observations section { background: var(--panel-1); padding: 12px; border-radius: 8px; border: 1px solid var(--border-soft); }
 .checks { list-style: none; padding: 0; margin: 10px 0 0; }
 .checks li { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; }
