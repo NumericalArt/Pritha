@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {childProviderConfiguration,readChildProvider,requestChildModel} from '../scripts/lib/child-model-client.mjs';
-import {issueChildModelConnection,revokeChildModelConnection,serveChildModel} from '../scripts/lib/child-model-broker.mjs';
+import {issueChildModelConnection,readChildModelUseEvidence,revokeChildModelConnection,serveChildModel} from '../scripts/lib/child-model-broker.mjs';
 
 function fixture(t,provider='openai',modelId=provider==='openai'?'gpt-4.1-mini':provider==='claude'?'claude-haiku-4-5-20251001':'qwen3.8-flash'){
   const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pritha-child-broker-')));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
@@ -17,6 +17,7 @@ function fixture(t,provider='openai',modelId=provider==='openai'?'gpt-4.1-mini':
 }
 for(const provider of ['openai','claude','neuraldeep'])test(provider+': child uses its scoped Pritha connection without receiving a parent API key',async t=>{
   const f=fixture(t,provider),local=readChildProvider(f.projectPath,{environment:{...f.environment,OPENAI_API_KEY:'parent-canary'}});
+  assert.equal(readChildModelUseEvidence(f),'unobserved');
   assert.equal(local.apiKey,undefined);let calls=0;
   const upstream=async(url,options)=>{
     calls++;const body=JSON.parse(options.body);assert.equal(body.model,f.configuration.modelId);
@@ -29,6 +30,9 @@ for(const provider of ['openai','claude','neuraldeep'])test(provider+': child us
     return Response.json(await serveChildModel({...f,request:JSON.parse(options.body),validateGrant:g=>g.contractHash===f.contractHash,readCredential:()=> 'parent-canary',fetchImpl:upstream}));
   }});
   assert.equal(result.content[0].text,'model answer');assert.equal(calls,1);
+  assert.equal(readChildModelUseEvidence(f),'observed');
+  assert.equal(readChildModelUseEvidence({...f,contractHash:'c'.repeat(64)}),'unobserved');
+  assert.equal(readChildModelUseEvidence({...f,configuration:{...f.configuration,modelId:'other'}}),'unobserved');
   assert.equal(fs.existsSync(path.join(f.projectPath,'.env.local')),false);
   const files=fs.readdirSync(path.join(f.stateRoot,'private','child-model'));
   for(const file of files){const content=fs.readFileSync(path.join(f.stateRoot,'private','child-model',file),'utf8');assert.ok(!content.includes(f.token));assert.ok(!content.includes('parent-canary'));}

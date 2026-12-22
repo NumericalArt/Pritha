@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { HistoryReport } from "./report-history";
 
 export const agentIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/);
 const optionalDate = z.union([z.literal(""), z.iso.date()]);
@@ -41,7 +42,7 @@ export type AgentObservation = AgentRef & {
 };
 export type TaskReport = { id: string; taskId: string; revision: number; title: string; calendar: Calendar; observedAt: string; results: AgentObservation[];
   trigger?: "manual" | "scheduled"; scheduledFor?: string; disposition?: "missed" | "failed"; note?: string };
-export type TaskLibrary = { tasks: ScheduledTask[]; runs: TaskReport[]; nextBefore: number | null; scheduler: ScheduleControl };
+export type TaskLibrary = { tasks: ScheduledTask[]; runs: HistoryReport[]; nextBefore: number | null; scheduler: ScheduleControl };
 
 const DAY = 86_400_000;
 

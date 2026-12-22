@@ -3,6 +3,7 @@ import { buildManualCheckResult, readManualAuditEvidence, resolveManualAuditTarg
 import type { AgentObservation, TaskReport, ScheduledTask, TaskDraft, TaskLibrary } from "./schedule";
 import { ScheduledTaskError, storedTask, withStore } from "./database";
 import { disarmEditedSchedule, readControl, taskSchedule } from "./scheduler-state";
+import { readReportHistory } from "./report-history";
 export { ScheduledTaskError } from "./database";
 
 export function listScheduledTasks(agent: string | null, task: string | null, before: number | null): TaskLibrary {
@@ -12,17 +13,10 @@ export function listScheduledTasks(agent: string | null, task: string | null, be
         const task: ScheduledTask = JSON.parse(String(row.payload));
         return { ...task, schedule: taskSchedule(db, task) };
       });
-    const rows = db.prepare(`SELECT rowid, payload FROM runs
-      WHERE (? IS NULL OR rowid < ?) AND (? IS NULL OR task_id = ?)
-        AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(runs.payload, '$.results')
-          WHERE json_extract(value, '$.id') = ?))
-      ORDER BY rowid DESC LIMIT 21`).all(before, before, task, task, agent, agent);
-    const runs: TaskReport[] = rows.slice(0, 20).map(row => JSON.parse(String(row.payload)));
     return {
       scheduler: readControl(db),
       tasks: agent ? tasks.filter(item => item.targets.some(target => target.id === agent)) : tasks,
-      runs: agent ? runs.map(run => ({ ...run, results: run.results.filter(result => result.id === agent) })) : runs,
-      nextBefore: rows.length > 20 ? Number(rows[19].rowid) : null,
+      ...readReportHistory(db, agent, task, before),
     };
   }) ?? { tasks: [], runs: [], nextBefore: null, scheduler: readControl() };
 }

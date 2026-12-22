@@ -10,6 +10,7 @@ import {
   VoiceProviderError,
   parseVoiceSSE,
   readBoundedBody,
+  validateVoiceWav,
 } from '../../../../../scripts/neuraldeep/voice-provider.mjs';
 import { voiceRequestHash } from '../../../../../scripts/neuraldeep/voice-journal.mjs';
 import type { ChainedVoiceSettings } from './settings';
@@ -249,14 +250,20 @@ export async function voiceSynthesize(
     identity,
     'tts',
     { input: text, voice: settings.voice, language },
-    async (r, metadata) => {
-      if (
-        !/audio\/(?:wav|x-wav|wave)/i.test(r.headers.get('content-type') || '')
-      )
+    async (response, metadata) => {
+      const contentType = (response.headers.get('content-type') || '')
+        .split(';', 1)[0].trim().toLowerCase();
+      // NeuralDeep can label PCM WAV output as audio/mpeg.
+      if (!['audio/wav', 'audio/x-wav', 'audio/wave', 'audio/mpeg'].includes(contentType)) {
         throw new VoiceProviderError('provider_content_type');
+      }
+
+      const maxBytes = 4 * 1024 * 1024;
+      const bytes = await readBoundedBody(response, maxBytes);
+      validateVoiceWav(bytes, { sampleRate: 24000, maxSeconds: 80, maxBytes });
       metadata.engine =
-        r.headers.get('x-tts-engine')?.slice(0, 32) || 'unknown';
-      return readBoundedBody(r, 4 * 1024 * 1024);
+        response.headers.get('x-tts-engine')?.slice(0, 32) || 'unknown';
+      return bytes;
     },
     { model: 'neuraldeep-tts', characters: [...text].length },
   );

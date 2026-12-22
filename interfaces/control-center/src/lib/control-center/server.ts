@@ -1,3 +1,4 @@
+import { acceptedCardModel, bodyFieldValue } from "./accepted-child-model";
 import { acquireChildRuntimeLock } from "../../../../../scripts/lib/child-runtime-lock.mjs";
 import { declaredHealthPorts, sharedHealthPorts } from "./fleet-health";
 import {verifyCreationAuthority} from '../../../../../scripts/agents-mother/factory-creation-authority.mjs';
@@ -62,7 +63,7 @@ import type {
 import { getPrithaRealtimeStatus } from "../realtime/pritha-runtime";
 import { runAsyncProbe, createProbeCache, sharedProbeCache } from "../../../../../scripts/lib/async-probe.mjs";
 import { credentialFilePath, normalizeCredentialTarget, readCredentialFile, updateCredentialFile } from "../../../../../scripts/lib/credential-store.mjs";
-import {childCredentialConfiguration,childProviderConfiguration, type ChildCredentialConfiguration} from '../../../../../scripts/lib/managed-child-configuration.mjs';
+import {childCredentialConfiguration, type ChildCredentialConfiguration} from '../../../../../scripts/lib/managed-child-configuration.mjs';
 import {issueChildModelConnection,readChildModelLastRequest,revokeChildModelConnection,serveChildModel,type ChildModelGrant} from '../../../../../scripts/lib/child-model-broker.mjs';
 import { approvedFamilyContract, hasFamilyGrant, issueFamilyConnection, revokeFamilyConnection } from '../../../../../scripts/family-memory/access.mjs';
 import {interactionTaskContext,peerStartEnvironment,revokePeerAccess,serveA2aHttpRequest,servePeerHttpRequest,trackInteraction} from '../../../../../scripts/agent-communication/host.mjs';
@@ -679,10 +680,6 @@ function outcomeApprovalIntegrity(root: string, outcomePath: string, fallbackCon
     : { valid: false, reason: "Host approval evidence does not match the current Outcome Spec" };
 }
 
-function bodyFieldValue(text: string, field: string) {
-  const match = text.match(new RegExp(`^-\\s*${escapeRegExp(field)}:\\s*(.+)$`, "im"));
-  return match?.[1]?.trim().replace(/`/g, "");
-}
 
 function explicitVersionFromText(text: string, agentName: string) {
   const versionPattern = "\\bv\\d+(?:\\.\\d+){0,2}\\b";
@@ -726,13 +723,6 @@ function findContract(_root: string, agent: RegistryRecord) {
 
 function approvedChildModel(root:string,agentId:string){
   return acceptedCardModel(root,findCatalogAgent(readAgentCatalog({root,fresh:true}),agentId));
-}
-function acceptedCardModel(root:string, record:CatalogAgent|null){
-  const artifact=record?.artifacts.find(a=>a.path===record.contractSource && a.type==='agent-contract' && a.fm.status==='accepted');
-  if(!record || !artifact || record.identityStatus==='conflict')return null;
-  const text=readCatalogArtifact(record,artifact.path,{root});
-  const configuration=childProviderConfiguration({childModelProvider:bodyFieldValue(text,'Child model provider') || 'none',childModelId:bodyFieldValue(text,'Child model ID'),childModelConnection:bodyFieldValue(text,'Child model connection'),childMaxOutputTokens:bodyFieldValue(text,'Child maximum output tokens')});
-  return configuration?{configuration,projectPath:record.projectPath,contractHash:createHash('sha256').update(text).digest('hex')}:null;
 }
 
 export async function runChildModelRequest(token:string,request:unknown,signal?:AbortSignal){
@@ -2392,31 +2382,36 @@ function readinessIssueText(readiness: ControlCenterAgent["readiness"]) {
   return undefined;
 }
 
-// Keep filesystem stalls and credential stores off the directory read path. Bound
-// each batch so one large catalog cannot fill the diagnostic worker queue.
-async function readCatalogManifests(root: string, records: RegistryRecord[]) {
-  const rows: { record: RegistryRecord; read: ProjectMetadata["manifest"] }[] = [];
-  const batchSize = 16;
-  for (let offset = 0; offset < records.length; offset += batchSize) {
-    rows.push(...await Promise.all(records.slice(offset, offset + batchSize).map(async record => ({
-      record,
-      read: record.projectPath && record.identityStatus !== "conflict"
-        ? await readProjectManifestAsync(record.projectPath, { codeRoot: root })
-        : { manifest: null, present: false, issue: null },
-    }))));
+// Directory and full-status scans use the same bounded host probe queue. Submit at
+// most one worker-width of reads per scan, preserving registry order in the result.
+async function mapProjectReads<R, T>(records: R[], read: (record: R) => Promise<T>): Promise<T[]> {
+  const pending = records.entries();
+  const results: T[] = [];
+  async function next() {
+    for (const [index, record] of pending) results[index] = await read(record);
   }
-  return rows;
+  await Promise.all(Array.from({ length: Math.min(4, records.length) }, next));
+  return results;
+}
+
+function readCatalogManifests(root: string, records: RegistryRecord[]) {
+  return mapProjectReads(records, async record => ({
+    record,
+    read: record.projectPath && record.identityStatus !== "conflict"
+      ? await readProjectManifestAsync(record.projectPath, { codeRoot: root })
+      : { manifest: null, present: false, issue: null },
+  }));
 }
 
 async function fleetProjectMetadata(root: string, catalog: RegistryRecord[], targets: RegistryRecord[]) {
   const selected = new Set(targets.map(record => record.id));
   const metadata = new Map<string, ProjectMetadata>();
   const projects = catalog.filter((record): record is RegistryRecord & { projectPath: string } => Boolean(record.projectPath));
-  const detailed = Promise.all(projects.filter(record => selected.has(record.id)).map(async record => {
+  const detailed = mapProjectReads(projects.filter(record => selected.has(record.id)), async record => {
     const value = record.identityStatus === "conflict" ? unavailableProjectMetadata() : await readProjectMetadataAsync(record.projectPath, { codeRoot: root });
     metadata.set(record.id, value);
     return { record, read: value.manifest };
-  }));
+  });
   const siblings = readCatalogManifests(root, projects.filter(record => !selected.has(record.id)));
   const [detailRows, siblingRows] = await Promise.all([detailed, siblings]);
   const rows = [...detailRows, ...siblingRows].map(({ record, read }) => {
@@ -2690,11 +2685,19 @@ async function browserCatalog(root: string, records: RegistryRecord[]) {
   return { rows: rows.filter(({ record }) => isChildAgent(record)), fleet };
 }
 
-// Read the routing index on demand. Only the selected detail route reads build and trial evidence.
-export async function getAgentBrowserRoutes() {
+const browserRouteReads = sharedProbeCache("agent-browser-routes-v1", { ttlMs: 0, maxEntries: 8 });
+
+export function getAgentBrowserRoutes() {
   const root = resolvePrithaRoot();
+  return browserRouteReads.get(controlCenterStatusCacheKey(root), () => readAgentBrowserRoutes(root));
+}
+
+async function readAgentBrowserRoutes(root: string) {
   const records = parseRegistry(root, true).records;
   const [{ rows, fleet }, access] = await Promise.all([browserCatalog(root, records), accessLinks()]);
+  // Missing or invalid manifests are per-agent results. A failed worker did not
+  // establish which routes exist, so the client must not keep this index.
+  if (rows.some(row => row.issue?.startsWith("project-metadata-"))) return null;
   const agents = await Promise.all(rows.map(async ({ record, manifest, issue }): Promise<BrowserAgent> => {
     const { folder, applicability, uiState, health } = await observeAgent(root, record, manifest, issue, fleet);
     const { url, browser } = agentBrowserManifest(manifest, access, Boolean(folder));

@@ -39,6 +39,27 @@ test("the directory worker returns only the bounded operations manifest", async 
   assert.deepEqual(await readProjectManifestAsync(root), read);
 });
 
+test("overlapping manifest reads share one worker and stay separate from credential reads", async t => {
+  const project = fixture(t);
+  const codeRoot = path.join(project, "host");
+  const workers = path.join(codeRoot, "scripts/agents-mother");
+  const counts = path.join(project, "reads");
+  const worker = new URL("../scripts/agents-mother/project-metadata-worker.mjs", import.meta.url);
+  mkdirSync(workers, { recursive: true });
+  writeFileSync(path.join(workers, "project-metadata-worker.mjs"),
+    `import {appendFileSync} from "node:fs"; appendFileSync(${JSON.stringify(counts)}, (process.argv[3] || "detail") + "\\n"); await import(${JSON.stringify(worker.href)});`);
+  const file = path.join(project, "operations/manifest.json");
+  writeFileSync(file, '{"agent":"fixture"}');
+  const manifest = () => readProjectManifestAsync(project, { codeRoot });
+  const [a, b, detail] = await Promise.all([manifest(), manifest(), readProjectMetadataAsync(project, { codeRoot })]);
+  assert.deepEqual(a, b);
+  assert.deepEqual(a, detail.manifest);
+  assert.equal(a.manifest.agent, "fixture");
+  assert.deepEqual(readFileSync(counts, "utf8").trim().split("\n").sort(), ["--manifest-only", "detail"]);
+  rmSync(file);
+  assert.deepEqual(await manifest(), { manifest: null, present: false, issue: null });
+});
+
 test("missing metadata differs from symlinks and special files", async t => {
   const root = fixture(t);
   const absent = await readProjectMetadataAsync(root);

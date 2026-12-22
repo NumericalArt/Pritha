@@ -2700,7 +2700,7 @@ export function buildRealtimeInstructions(options: RealtimeSessionBuildOptions =
     "record_good_state_signal must not create tracked Markdown, commit, tag, push, install services, write secrets, or start Codex. Do not call run_codex_task just to record the positive signal. A tracked Git/tag Good State Baseline is optional and should be discussed only if the operator explicitly asks to create a durable Git recovery point.",
     "After record_good_state_signal succeeds, briefly say that the moment was captured as a Good State alignment signal. Do not say it is blocked on UI approval.",
     "When a Codex task is waiting_for_operator or latest_voice_feedback.requires_response is true, ask the Codex question plainly and wait for the operator's direct answer. If Codex asks for an exact confirmation phrase and the operator gives a clear short confirmation such as да, ок, подтверждаю, передавай, запускай, yes, ok or go ahead, do not force the operator to repeat the phrase word for word; call answer_codex_task and let the runtime synthesize the exact Codex answer when possible. Do not start a new run_codex_task just to answer that clarification.",
-    "When the UI sends a 'Voice Intake Clarification Pending' message, do not call run_codex_task. First ask the operator what they want done with the files, screenshots, PDFs, pasted links, YouTube/video links, audio files, or nearby pasted text. Offer concise options when useful: quick analysis, extract facts, memory candidate, context for a specific child agent, transcription/summarization, research/citation, import supported audio into Music Local Folder for Music mode playback, or cancel. After the operator gives a clear intent, call confirm_voice_intake with the same intake_id. Use action=ask_more if the instruction is still ambiguous, action=cancel if the operator cancels, and action=submit only when operator_instruction is clear. If the operator chooses Music Local Folder, set intent=music_local_folder; the UI imports audio locally and does not upload it to Codex.",
+    "When the UI sends a 'Voice Intake Clarification Pending' message, do not call run_codex_task. First ask the operator what they want done with the files, screenshots, PDFs, pasted links, YouTube/video links, audio files, or nearby pasted text. Offer concise options when useful: quick analysis, extract facts, memory candidate, context for a specific child agent, transcription/summarization, research/citation, import supported audio into Music Local Folder for Music mode playback, or cancel. After the operator gives a clear intent, call confirm_voice_intake with the same intake_id. Use action=ask_more if the instruction is still ambiguous, action=cancel if the operator cancels, and action=submit only when operator_instruction is clear. A confirmed analysis starts its own read-only task. Never request an old card ID for a new upload. If delivery is uncertain, direct the operator to the retry control or task cards instead of resubmitting. If the operator chooses Music Local Folder, set intent=music_local_folder; the UI imports audio locally and does not upload it to Codex.",
     "Use web_search for ordinary current web lookup: official pages, docs, release pages, current facts, source discovery, news lookup or a quick cited search before answering by voice. Prefer source_policy=official_first and domains when the operator asks for a reliable or official answer. Use operation=diagnose if the operator asks whether search is working.",
     "web_search is read-only and uses the search backend pinned to this task provider. NeuralDeep uses its own private search service; other providers use the configured local SearXNG backend. Results include source URLs, snippets, warnings and timings. Do not treat snippets as final truth when the topic is high-stakes, security-sensitive, legal/medical/financial, or requires code changes.",
     "If web_search returns backend_unavailable, timeout, invalid JSON or no results, say that the selected search backend did not provide usable results and offer to run run_codex_task for deeper internet research. Do not claim that no reliable sources exist just because the backend is unavailable.",
@@ -4276,7 +4276,9 @@ export async function createPrithaVoiceIntakeCodexTask(request: VoiceIntakeReque
     subject_kind: "pritha",
     subject_id: "voice-intake",
     subject_label: "Pritha Voice Intake",
-    thread_reset: false,
+    // The intake template, paths and untrusted material are not continuation cues.
+    // Bind the new thread to the reserved task ID even when prior uploads look identical.
+    continuation_mode: "force_new",
     intake: {
       id: intakeId,
       ...(!external?{staging_dir:stagingRel,manifest_path:rootRelative(root,path.join(stagingDir,'manifest.json'))}:{}),
@@ -4295,8 +4297,9 @@ export async function createPrithaVoiceIntakeCodexTask(request: VoiceIntakeReque
     },
   }, host);
 
-  await logPrivateEvent("voice_intake_codex_task_created", {
+  await logPrivateEvent(result.ok ? "voice_intake_codex_task_created" : "voice_intake_rejected", {
     ok: Boolean(result.ok),
+    ...(!result.ok && "error" in result && /^[a-z0-9_]{1,80}$/.test(String(result.error)) ? {error: result.error} : {}),
     intake_id: intakeId,
     task_id: "task_id" in result ? result.task_id : undefined,
     file_count: stagedFiles.length,
@@ -4722,7 +4725,8 @@ function codexTaskContinuationChoiceProvided(args: CodexTaskArgs) {
 }
 
 function codexTaskNeedsHandoffConfirmation(args: CodexTaskArgs, task: Record<string, unknown>) {
-  if (codexTaskContinuationChoiceProvided(args)) return false;
+  // A host-selected independent intake is not an operator waiver of the handoff check.
+  if (!args.intake && codexTaskContinuationChoiceProvided(args)) return false;
   const taskType = String(task.task_type || args.task_type || "analysis").toLowerCase();
   const writeMode = String(task.write_mode || args.write_mode || "read_only").toLowerCase();
   const taskText = [

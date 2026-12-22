@@ -20,6 +20,19 @@ test('separate host bundles share an in-flight cache without mixing instance key
   assert.equal(await a.get('instance-a', () => 'unexpected stale read'), 'fresh evidence');
 });
 
+test('zero TTL joins pending reads but rechecks revocation or a failure on the next read', async () => {
+  const cache = createProbeCache({ ttlMs: 0, now: () => 1 });
+  let release;
+  const pending = cache.get('instance', () => new Promise(resolve => { release = resolve; }));
+  const joined = cache.get('instance', () => assert.fail('duplicate read'));
+  await Promise.resolve();
+  release('allowed');
+  assert.deepEqual(await Promise.all([pending, joined]), ['allowed', 'allowed']);
+  assert.equal(await cache.get('instance', () => 'revoked'), 'revoked');
+  await assert.rejects(cache.get('instance', () => { throw Error('unavailable'); }), /unavailable/);
+  assert.equal(await cache.get('instance', () => 'recovered'), 'recovered');
+});
+
 test('async diagnostics release the event loop and bound queue, output and stubborn execution', async () => {
   let ticked = false;
   setTimeout(() => { ticked = true; }, 10);

@@ -18,6 +18,7 @@ import {
   Square,
   X,
 } from "lucide-react";
+import { voiceIntakeFailure } from "./voice-intake-feedback";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { DEFAULT_VOICE_MODEL } from "@/lib/realtime/voice-settings";
 import type { ControlCenterOverview } from "@/lib/control-center/types";
@@ -931,14 +932,12 @@ function PasteCommandPanel({
   sendText,
   phase,
   sessionId,
-  voiceError,
   beginVoiceIntakeClarification,
   onCodexTaskCreated,
 }: {
   sendText: (text: string) => boolean;
   phase: RealtimePhase;
   sessionId: string;
-  voiceError?: string | null;
   beginVoiceIntakeClarification: PrithaRealtimeController["beginVoiceIntakeClarification"];
   onCodexTaskCreated: (taskId: string) => void;
 }) {
@@ -946,13 +945,13 @@ function PasteCommandPanel({
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
-  const [pendingIntake, setPendingIntake] = useState<{ id: string; status: VoiceIntakeUiStatus } | null>(null);
+  const [pendingIntake, setPendingIntake] = useState<{ id: string; status: VoiceIntakeUiStatus; retry?: () => void } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const sessionIdRef = useRef(sessionId);
   const canSend = phaseIsActive(phase);
   const routesToCodex = files.length > 0 || textHasUrl(text);
   const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
-  const intakeLocked = Boolean(pendingIntake && !["cancelled", "failed"].includes(pendingIntake.status));
+  const intakeLocked = Boolean(pendingIntake && (pendingIntake.retry || !["cancelled", "failed"].includes(pendingIntake.status)));
   const canSubmit = !busy && !intakeLocked && (routesToCodex ? Boolean(text.trim() || files.length) : canSend && Boolean(text.trim()));
 
   useEffect(() => {
@@ -962,30 +961,38 @@ function PasteCommandPanel({
   useEffect(() => {
     if (!pendingIntake || pendingIntake.status === "failed" || phase !== "error") return;
     setPendingIntake((current) => (current?.id === pendingIntake.id ? { ...current, status: "failed" } : current));
-    setNote(voiceError || "Voice Control could not start. The intake was not sent to the task runtime.");
-  }, [pendingIntake, pendingIntake?.id, pendingIntake?.status, phase, voiceError]);
+    setNote(voiceIntakeFailure(pendingIntake.status === "sending" ? "voice_intake_recovery_required" : "voice_context_unavailable").operator_note);
+  }, [pendingIntake, phase]);
 
   function addFiles(nextFiles: Iterable<File>) {
-    setNote("");
-    setFiles((current) => {
-      const merged = [...current];
-      for (const file of nextFiles) {
-        if (merged.length >= CLIENT_INTAKE_MAX_FILES) {
-          setNote(`Too many files. Max ${CLIENT_INTAKE_MAX_FILES}.`);
-          break;
-        }
-        if (file.size > CLIENT_INTAKE_MAX_FILE_BYTES) {
-          setNote(`${file.name} is too large. Max ${fileSizeLabel(CLIENT_INTAKE_MAX_FILE_BYTES)}.`);
-          continue;
-        }
-        if (merged.reduce((sum, item) => sum + item.size, 0) + file.size > CLIENT_INTAKE_MAX_TOTAL_BYTES) {
-          setNote(`Files are too large. Max ${fileSizeLabel(CLIENT_INTAKE_MAX_TOTAL_BYTES)} total.`);
-          continue;
-        }
-        merged.push(file);
+    // FileList is live. Read it synchronously before the picker is reset or
+    // the browser releases the drop event's data store.
+    const merged = [...files];
+    let warning = "";
+    let bytes = totalBytes;
+    for (const file of nextFiles) {
+      if (merged.length >= CLIENT_INTAKE_MAX_FILES) {
+        warning = `Too many files. Max ${CLIENT_INTAKE_MAX_FILES}.`;
+        break;
       }
-      return merged;
-    });
+      if (!file.size) {
+        warning = `${file.name} is empty. Choose a non-empty file.`;
+        continue;
+      }
+      if (file.size > CLIENT_INTAKE_MAX_FILE_BYTES) {
+        warning = `${file.name} is too large. Max ${fileSizeLabel(CLIENT_INTAKE_MAX_FILE_BYTES)}.`;
+        continue;
+      }
+      if (bytes + file.size > CLIENT_INTAKE_MAX_TOTAL_BYTES) {
+        warning = `Files are too large. Max ${fileSizeLabel(CLIENT_INTAKE_MAX_TOTAL_BYTES)} total.`;
+        break;
+      }
+      bytes += file.size;
+      merged.push(file);
+    }
+    setFiles(merged);
+    setNote(warning);
+    setPendingIntake(null);
   }
 
   function removeFile(index: number) {
@@ -1019,19 +1026,19 @@ function PasteCommandPanel({
       form.set("confirmation_notes", params.confirmation.notes || "");
       for (const file of params.intakeFiles) form.append("files", file, file.name);
       const response = await fetch("/api/realtime/intake", { method: "POST", headers:{'X-Pritha-Voice-Context':params.host.contextId}, body: form });
-      const payload = (await response.json().catch(() => ({ ok: false, error: "intake returned non-json" }))) as VoiceIntakeSubmitResult & {
-        max_file_label?: string;
-        max_total_label?: string;
-      };
-      if (!response.ok || !payload.ok) {
-        throw new Error(payload.error || `Intake failed with status ${response.status}`);
+      const payload = await response.json().catch(() => null) as VoiceIntakeSubmitResult | null;
+      if (!response.ok || payload?.ok !== true) {
+        if (response.status === 413 && !payload?.error) return voiceIntakeFailure("intake_too_large");
+        if (response.status >= 500 || !payload?.error) return voiceIntakeFailure("voice_intake_unconfirmed");
+        return voiceIntakeFailure(payload.error);
       }
       if (payload.task_id) {
         onCodexTaskCreated(payload.task_id);
       }
       setText("");
       setFiles([]);
-      setNote(payload.operator_note || "Sent to the task runtime.");
+      const card = payload.short_id ? `Task #${payload.short_id}. ` : "";
+      setNote(card + (payload.operator_note || "Sent to the task runtime."));
       setPendingIntake(null);
       return payload;
     } finally {
@@ -1108,11 +1115,11 @@ function PasteCommandPanel({
     setPendingIntake({ id: intakeId, status: "starting_voice" });
     setNote("Starting Voice Control to clarify this intake before upload or import.");
     const started = beginVoiceIntakeClarification(metadata, {
-      status: (status) => {
-        setPendingIntake((current) => (current?.id === intakeId ? { ...current, status } : current));
+      status: (status, error, retry) => {
+        setPendingIntake((current) => (current?.id === intakeId ? { ...current, status, retry } : current));
         if (status === "awaiting_instruction") setNote("Pritha is waiting for your voice instruction before upload or import.");
         if (status === "sending") setNote("Confirmed. Processing intake.");
-        if (status === "failed") setNote("Could not process intake.");
+        if (status === "failed") setNote(voiceIntakeFailure(error).operator_note);
       },
       askMore: () => {
         setPendingIntake((current) => (current?.id === intakeId ? { ...current, status: "asking_more" } : current));
@@ -1147,7 +1154,7 @@ function PasteCommandPanel({
       }}
       onDrop={(event) => {
         event.preventDefault();
-        addFiles(event.dataTransfer.files);
+        if (!busy && !intakeLocked) addFiles(event.dataTransfer.files);
       }}
     >
       <div className="card-title-row">
@@ -1207,14 +1214,15 @@ function PasteCommandPanel({
       {pendingIntake ? (
         <div className={`command-intake-status ${pendingIntake.status}`}>
           <span>{voiceIntakeStatusLabel(pendingIntake.status)}</span>
+          {pendingIntake.retry && <button type="button" onClick={pendingIntake.retry} disabled={busy}>Retry same request</button>}
           {pendingIntake.status === "cancelled" || pendingIntake.status === "failed" ? (
-            <button type="button" onClick={() => setPendingIntake(null)}>
-              Clear
+            <button type="button" disabled={busy} onClick={() => { setPendingIntake(null); setNote(""); }}>
+              {pendingIntake.retry ? "Edit draft" : "Clear"}
             </button>
           ) : null}
         </div>
       ) : null}
-      {note ? <p className="command-intake-note">{note}</p> : null}
+      {note ? <p role={pendingIntake?.status === "failed" ? "alert" : "status"} className="command-intake-note">{note}</p> : null}
     </section>
   );
 }
@@ -1640,7 +1648,6 @@ export function VoiceControlPage({ status }: { status: ControlCenterOverview }) 
           sendText={realtime.sendTextMessage}
           phase={realtime.phase}
           sessionId={realtime.sessionId}
-          voiceError={realtime.error}
           beginVoiceIntakeClarification={realtime.beginVoiceIntakeClarification}
           onCodexTaskCreated={handleCodexTaskCreated}
         />
@@ -1695,7 +1702,6 @@ export function VoiceControlPage({ status }: { status: ControlCenterOverview }) 
               sendText={realtime.sendTextMessage}
               phase={realtime.phase}
               sessionId={realtime.sessionId}
-              voiceError={realtime.error}
               beginVoiceIntakeClarification={realtime.beginVoiceIntakeClarification}
               onCodexTaskCreated={handleCodexTaskCreated}
             />

@@ -2980,6 +2980,7 @@ button[aria-disabled="true"] {
 }
 
 .command-intake-status {
+  flex-wrap: wrap;
   min-height: 34px;
   margin-top: 12px;
   display: flex;
@@ -2995,6 +2996,7 @@ button[aria-disabled="true"] {
 }
 
 .command-intake-status span {
+  flex: 1 1 100px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -3012,10 +3014,23 @@ button[aria-disabled="true"] {
 }
 
 .command-intake-status button {
-  min-height: 26px;
-  padding: 0 10px;
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
   border-radius: 7px;
+  color: var(--text-primary);
+  background: rgba(var(--theme-control-rgb, 17, 29, 48), 0.78);
+  cursor: pointer;
   font-size: 12px;
+}
+
+.command-intake-status button:not(:disabled):hover {
+  border-color: currentColor;
+}
+
+@media (max-width: 520px) {
+  .command-intake-status.failed span { flex-basis: 100%; }
+  .command-intake-status.failed button { min-height: 42px; }
 }
 
 .command-intake-note {
