@@ -10,7 +10,7 @@ import { ProviderApprovalBroker,answerProviderRequest,pendingProviderRequests,ex
 const chat='chat_claude_fixture',turn='turn_fixture',request={operationId:'operation_001',kind:'command_approval',presentation:{command:['node','--test'],cwdLabel:'Task workspace'},reason:'Run the proposed verification in the task sandbox.'};
 const answer=(row,decision='accept')=>({requestId:row.requestId,revision:row.presentation.revision,clientMessageId:'answer_fixture_001',decision});
 async function ready(coordinator){for(let i=0;i<100;i++){const row=pendingProviderRequests(coordinator,chat)[0];if(row && executionChannelView(coordinator,'provider-answer:'+row.requestId))return row;await new Promise(resolve=>setTimeout(resolve,5));}assert.fail('Approval channel unavailable');}
-function fixture(t){const stateRoot=mkdtempSync(path.join(os.tmpdir(),'pritha-approvals-')),a=new ExecutionCoordinator({stateRoot}),b=new ExecutionCoordinator({stateRoot});const lease=a.claim(['fixture-resource'],'fixture-owner',{kind:'turn',capacity:4}),controller=new AbortController(),broker=new ProviderApprovalBroker({coordinator:a,chatId:chat,turnId:turn,lease,signal:controller.signal});
+function fixture(t,emit){const stateRoot=mkdtempSync(path.join(os.tmpdir(),'pritha-approvals-')),a=new ExecutionCoordinator({stateRoot}),b=new ExecutionCoordinator({stateRoot});const lease=a.claim(['fixture-resource'],'fixture-owner',{kind:'turn',capacity:4}),controller=new AbortController(),broker=new ProviderApprovalBroker({coordinator:a,chatId:chat,turnId:turn,lease,signal:controller.signal,emit});
   t.after(()=>{broker.close();lease.release();a.close();b.close();rmSync(stateRoot,{recursive:true,force:true});});return {a,b,lease,broker,controller};}
 
 test('an exact approval crosses workers and replays its durable answer without another permission grant',async t=>{
@@ -20,9 +20,15 @@ test('an exact approval crosses workers and replays its durable answer without a
   await assert.rejects(answerProviderRequest(f.b,chat,{...input,decision:'decline'}),{code:'native_request_changed'});
 });
 test('factory document cards survive timeout and restart; exact saved answers resume without a second approval',async t=>{
-  const f=fixture(t),document={...request,kind:'file_change_approval',durableDocument:true,timeoutMs:30,presentation:{approvalScope:'contract only',beforeSha256:'a'.repeat(64),proposedContent:'reviewed document'}};
+  const published=Promise.withResolvers();
+  const f=fixture(t,published.resolve),document={...request,kind:'file_change_approval',durableDocument:true,timeoutMs:30,presentation:{approvalScope:'contract only',beforeSha256:'a'.repeat(64),proposedContent:'reviewed document'}};
+  t.mock.timers.enable({apis:['setTimeout']});
   const pending=f.broker.ask(document);const expired=assert.rejects(pending,{code:'provider_request_expired'});
-  await ready(f.a);await expired;expireProviderRequests(f.b,chat,turn);
+  await published.promise;
+  const live=pendingProviderRequests(f.a,chat)[0];
+  assert.ok(live && executionChannelView(f.a,'provider-answer:'+live.requestId));
+  t.mock.timers.tick(document.timeoutMs);
+  await expired;t.mock.timers.reset();expireProviderRequests(f.b,chat,turn);
   const row=pendingProviderRequests(f.b,chat)[0];assert.equal(row.presentation.state,'pending');
   const input=answer(row),accepted=await answerProviderRequest(f.b,chat,input);
   assert.equal(accepted.resumeRequired,true);

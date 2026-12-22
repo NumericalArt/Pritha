@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import http from "node:http";
 import { spawn, spawnSync } from "node:child_process";
+
+const fakeBin = fileURLToPath(new URL("./fixtures/tailscale-cli.cjs", import.meta.url));
 
 function runTailscaleSetup(args, env = {}) {
   return spawnSync("node", ["scripts/tailscale-setup.mjs", ...args], {
@@ -33,44 +36,6 @@ function runTailscaleSetupAsync(args, env = {}) {
       resolve({ status, stdout, stderr });
     });
   });
-}
-
-function writeFakeTailscale(dir) {
-  const fakePath = path.join(dir, "tailscale");
-  writeFileSync(fakePath, `#!/usr/bin/env node
-const { appendFileSync } = require("node:fs");
-const args = process.argv.slice(2);
-if (process.env.FAKE_TAILSCALE_LOG) appendFileSync(process.env.FAKE_TAILSCALE_LOG, args.join(" ") + "\\n");
-if (args[0] === "version") {
-  console.log("1.90.0");
-  process.exit(0);
-}
-if (args[0] === "status" && args[1] === "--json") {
-  if (process.env.FAKE_TAILSCALE_AUTH === "0") {
-    console.log(JSON.stringify({ BackendState: "NeedsLogin" }));
-  } else {
-    console.log(JSON.stringify({ BackendState: "Running", Self: { DNSName: "test-host.example.invalid." } }));
-  }
-  process.exit(0);
-}
-if (args[0] === "serve" && args[1] === "status" && args[2] === "--json") {
-  const upstream = process.env.FAKE_TAILSCALE_UPSTREAM || "http://127.0.0.1:3420";
-  console.log(JSON.stringify({ Web: { "test-host.example.invalid:3420": { Handlers: { "/": { Proxy: upstream } } } } }));
-  process.exit(0);
-}
-if (args[0] === "serve" && args[1] === "status") {
-  const upstream = process.env.FAKE_TAILSCALE_UPSTREAM || "http://127.0.0.1:3420";
-  console.log("https://test-host.example.invalid:3420 (tailnet only)\\n|-- " + upstream);
-  process.exit(0);
-}
-if (args[0] === "serve") {
-  process.exit(0);
-}
-console.error("unexpected fake tailscale args: " + args.join(" "));
-process.exit(1);
-`);
-  spawnSync("chmod", ["+x", fakePath]);
-  return fakePath;
 }
 
 function withServer(handler, options = {}) {
@@ -120,28 +85,21 @@ test("tailscale setup plan is safe when Tailscale is missing", () => {
 });
 
 test("tailscale setup status exposes readiness fields", () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "pritha-tailscale-status-"));
-  try {
-    const fakeBin = writeFakeTailscale(dir);
-    const result = runTailscaleSetup(["status", "--app", "control-center", "--port", "3420", "--json"], {
-      PRITHA_TAILSCALE_BIN: fakeBin,
-    });
-    assert.equal(result.status, 0, result.stderr || result.stdout);
-    const payload = JSON.parse(result.stdout);
-    assert.equal(payload.status.installed, true);
-    assert.equal(payload.status.authenticated, true);
-    assert.equal(payload.status.serve_configured, true);
-    assert.equal(payload.status.tailscale_url, "https://test-host.example.invalid:3420");
-    assert.equal(payload.status.peer_access_not_tested, true);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const result = runTailscaleSetup(["status", "--app", "control-center", "--port", "3420", "--json"], {
+    PRITHA_TAILSCALE_BIN: fakeBin,
+  });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const payload = JSON.parse(result.stdout);
+  assert.equal(payload.status.installed, true);
+  assert.equal(payload.status.authenticated, true);
+  assert.equal(payload.status.serve_configured, true);
+  assert.equal(payload.status.tailscale_url, "https://test-host.example.invalid:3420");
+  assert.equal(payload.status.peer_access_not_tested, true);
 });
 
 test("tailscale setup detects the live Control Center port for the current root", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "pritha-tailscale-live-port-"));
   try {
-    const fakeBin = writeFakeTailscale(dir);
     const root = path.join(dir, "Pritha");
     mkdirSync(root, { recursive: true });
     await withServer(async (port) => {
@@ -183,7 +141,6 @@ test("tailscale setup serve requires explicit --yes", () => {
 test("tailscale setup serve configures private Serve and writes setup state", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "pritha-tailscale-serve-"));
   try {
-    const fakeBin = writeFakeTailscale(dir);
     const logPath = path.join(dir, "tailscale.log");
     const statePath = path.join(dir, ".techscope-setup.json");
     await withServer(async (port) => {
@@ -223,7 +180,6 @@ test("tailscale setup serve configures private Serve and writes setup state", as
 test("tailscale setup plans sibling child-agent Serve mappings without mutation", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "pritha-tailscale-agents-"));
   try {
-    const fakeBin = writeFakeTailscale(dir);
     const root = path.join(dir, "Pritha");
     const agent = path.join(dir, "DesignAgent");
     await withServer(async (port) => {

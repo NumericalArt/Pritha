@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { ExecutionCoordinator } from '../scripts/lib/execution-coordinator.mjs';
 import { prepareAgentWorkspaceTarget, scopedAgentWorkspace, inspectTaskWorkspace, prepareTaskWorkspace, reviewTaskWorkspace, taskWorkspaceResources, applyTaskWorkspace, cleanupTaskWorkspace } from '../scripts/lib/task-workspace.mjs';
@@ -45,19 +46,15 @@ test('handoff setup reports unavailable Git and refuses the serialized workspace
   const bin = path.join(parent, 'bin'), runs = path.join(parent, 'runs');
   mkdirSync(bin);
   mkdirSync(runs);
-  const attempt = () => spawnSync(process.execPath, [handoffSetup, '--parent', runs], {
-    encoding: 'utf8', timeout: 45_000, env: { ...process.env, PATH: bin, FIXTURE_GIT_PATH: process.env.PATH },
+  const attempt = gitPath => spawnSync(process.execPath, [handoffSetup, '--parent', runs], {
+    encoding: 'utf8', timeout: 45_000, env: { ...process.env, PATH: gitPath, FIXTURE_GIT_PATH: process.env.PATH },
   });
-  const missing = attempt();
+  const missing = attempt(bin);
   assert.equal(missing.status, 1, missing.stderr);
   assert.match(missing.stderr, /working Git executable/);
 
   // Git can initialize and commit here, but inspectTaskWorkspace cannot identify its root.
-  writeFileSync(path.join(bin, 'git'), [
-    '#!/bin/sh', 'if [ "$1" = rev-parse ] && [ "$2" = --show-toplevel ]; then exit 128; fi',
-    'PATH="$FIXTURE_GIT_PATH" exec git "$@"', '',
-  ].join('\n'), { mode: 0o700 });
-  const fallback = attempt();
+  const fallback = attempt(fileURLToPath(new URL('./fixtures/task-chat-handoff/git-without-root/', import.meta.url)));
   assert.equal(fallback.status, 1, fallback.stderr);
   assert.match(fallback.stderr, /Git returned a shared workspace/);
   assert.deepEqual(readdirSync(runs), []);

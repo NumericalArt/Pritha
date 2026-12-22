@@ -1,0 +1,5 @@
+#!/bin/sh
+if [ "$1" = "rev-parse" ] && [ "$2" = "--show-toplevel" ]; then
+  exit 128
+fi
+PATH="$FIXTURE_GIT_PATH" exec git "$@"

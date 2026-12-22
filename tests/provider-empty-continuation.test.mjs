@@ -63,8 +63,9 @@ test('completed empty factory output resumes the pinned session, keeps its lease
   const budget=readFactoryBudget({...f,slug:'empty-fixture',chatId:f.binding.chatId,connectorId:'neuraldeep'});
   assert.equal(budget.observedTokens,201);assert.equal(budget.activeMs,2000);assert.equal(budget.usageKnown,true);
   assert.equal(f.receipt().providerRecoveries.length,1);assert.equal(f.receipt().providerRequests,2);
-  await until(()=>JSON.stringify(f.events).includes('automatic continuation 1 of 2'));
-  assert.match(JSON.stringify(f.events),/Earlier saved step/);assert.match(JSON.stringify(f.events),/continuation_1_item_0/);
+  await until(()=>f.events.some(event=>event.data.itemId==='continuation_1_item_0'));
+  const delivered=JSON.stringify(f.events);
+  assert.match(delivered,/Earlier saved step/);assert.match(delivered,/automatic continuation 1 of 2/);
   const journal=fs.readFileSync(path.join(f.stateRoot,'private/task-chat/neuraldeep/attempts',f.turnId+'.jsonl'),'utf8');
   assert.equal(journal.match(/thread.started/g).length,2);assert.match(journal,/pritha.provider_continuation/);
 });
