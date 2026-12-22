@@ -1,3 +1,4 @@
+import {conversationWorkspace, type TaskSession} from '../../../../../scripts/lib/task-conversations.mjs';
 import {readBoundFactoryProgress} from '../../../../../scripts/agents-mother/factory-progress.mjs';
 import { HistoryReader, HistoryError, HISTORY_READ_MS, type HistoryContext } from "./history-reader";
 import { planOperationDecision, resolveOperationDecision, type OperationAction, type OperationRequest } from "../../../../../scripts/agents-mother/operation-decisions.mjs";
@@ -10,7 +11,7 @@ import {NativeFactoryTurn,nativeFactoryTools,nativeFactoryInstructions,nativeFac
 import {nativeVoiceTaskBackend} from './native-voice-backend';
 import type {VoiceTaskBackend} from '../../../../../scripts/lib/voice-task-bridge.mjs';
 import path from "node:path";
-import { prepareTaskWorkspace, inspectTaskWorkspace, taskWorkspaceResources, verifyTaskWorkspace } from "../../../../../scripts/lib/task-workspace.mjs";
+import { assertHandoffTurnSettled, prepareTaskWorkspace, inspectTaskWorkspace, taskWorkspaceResources, verifyHandoffWorkspace, verifyTaskWorkspace, type TaskWorkspace } from "../../../../../scripts/lib/task-workspace.mjs";
 import { resolvePrithaRoot } from "@/lib/pritha-paths";
 import { AppServerConnection, CodexRuntimeManager, type RpcMessage, type RuntimeNotificationOrigin } from "./app-server";
 import { verifyNativeThreadIdentity } from "./storage-identity";
@@ -59,6 +60,7 @@ import type {
 } from "./types";
 
 export type CreateThreadInput = {
+  transport?:string;
   factoryIntent?:import('../../../../../scripts/lib/chat-subject.mjs').FactoryIntent;
   subject?:ChatSubject|null;
   clientThreadId: string;
@@ -69,6 +71,7 @@ export type CreateThreadInput = {
 };
 
 export type StartTurnInput = {
+  expectedConversationRevision?: number;
   factoryAction?:{operation_id:string;action:'status'|'delivery_status'|'delivery_resume'|'verify'|'finish'|'configure_build'|'configure_build_model'|'delivery_extend';answer?:string;effort?:string;model?:string;expected_version?:number;add_tokens?:number;add_iterations?:number;add_elapsed_ms?:number};
   attachments?: string[];
   clientMessageId: string;
@@ -203,6 +206,7 @@ export class CodexChatGatewayError extends Error {
 }
 
 export class CodexChatGateway {
+  handoffs?:import('../../../../../scripts/lib/task-conversations.mjs').ContextHandoffs;
   private readonly historyReader = new HistoryReader();
   private readonly store = new CodexChatPrivateStore();
   readonly attachments = new ChatAttachmentStore(this.store.stateRoot, this.store.root);
@@ -360,6 +364,7 @@ export class CodexChatGateway {
     if (row.state === "cancelled") return this.queuedMessages(chatId);
     if (!["queued","blocked"].includes(row.state)) throw new CodexChatGatewayError("queue_already_dispatching","This message has reached dispatch. Stop its exact turn instead.",409);
     this.store.execution.updateIntent(`queued:${chatId}:${row.input.clientMessageId}`,{state:"cancelled"},revision);
+    this.emit(chatId,"history.changed",{cancelledClientMessageId:row.input.clientMessageId});
     return this.queuedMessages(chatId);
   }
 
@@ -1158,7 +1163,7 @@ export class CodexChatGateway {
             if (!verifyNativeThreadIdentity(asObject(metadata?.thread) || {}, binding.nativeThreadId, binding.workspace?.cwd || this.root)) throw new HistoryError("runtime_identity_mismatch", "The original conversation could not be verified in this workspace.", 409);
             phase = "history";
             const readStarted = Date.now();
-            const result = await operation({ binding, root: this.root, version: provider.version || "unknown", pagination: provider.capabilities.historyPagination, read }, deadline);
+            const result = await operation({ binding, root: binding.workspace?.cwd || this.root, version: provider.version || "unknown", pagination: provider.capabilities.historyPagination, read }, deadline);
             if (Date.now() >= deadline) throw new HistoryError("history_timeout", "History preparation timed out. Retry without restarting the task.", 504, true);
             void this.store.recordRuntimeEvent("history-page-read", { chatRef: hash({ chatId }).slice(0, 16), providerId: binding.providerId,
               metadataMs: readStarted - started, historyMs: Date.now() - readStarted, runtimeReadMs, preparationMs: Math.max(0, Date.now() - started - runtimeReadMs), bytes: Buffer.byteLength(JSON.stringify(result)) }).catch(() => undefined);
@@ -1307,6 +1312,7 @@ export class CodexChatGateway {
     const prior = binding.messageReceipts[input.clientMessageId];
     if (prior) {
       if (prior.requestHash !== requestHash) throw new CodexChatGatewayError("idempotency_conflict", "This clientMessageId was already used with different text.", 409);
+      if (binding.handoffDigests?.[input.clientMessageId]) this.handoffs?.confirm(chatId,input.clientMessageId);
       const existingTurn = (await this.listTurns(chatId, { limit: 50 })).data.find((turn) => turn.turnId === prior.turnId);
       if (existingTurn) {
         return {
@@ -1362,6 +1368,7 @@ export class CodexChatGateway {
           },
         },
       });
+      if (binding.handoffDigests?.[input.clientMessageId]) this.handoffs?.confirm(chatId,input.clientMessageId);
       this.store.execution.updateIntent(intentKey, { state: recoveredNativeTurn.status === "in_progress" ? "running" : "completed", nativeTurnId });
       return {
         accepted: { turn: recoveredNativeTurn, streamUrl: `/api/codex-chat/v1/threads/${encodeURIComponent(chatId)}/events` },
@@ -1376,6 +1383,14 @@ export class CodexChatGateway {
     await this.checkDesktopAccount(binding.providerId);
     const hasHistoryImages = nativeHistoryHasImages(binding, native, this.root);
     const attachmentInput = await this.prepareAttachmentInput(binding.modelId ? { ...input, settings: { ...input.settings, modelId: binding.modelId } } : input, binding.providerId, hasHistoryImages);
+    const handoffCosts = {...binding.contextUsage,inputBytes:Buffer.byteLength(JSON.stringify(attachmentInput.nativeInput)),toolBytes:8192,transportBytes:64000,
+      attachmentBytes:attachmentInput.files.reduce((sum,file)=>sum+file.view.size,0)};
+    const verifyHandoffRecipient = () => {
+      if (!verifyNativeThreadIdentity(native,binding.nativeThreadId,binding.workspace?.cwd || this.root))
+        throw new CodexChatGatewayError('runtime_identity_mismatch','The receiving session no longer matches this worktree.',409);
+    };
+    const pendingHandoff = await this.handoffs?.preflight(chatId,input.clientMessageId,handoffCosts,verifyHandoffRecipient);
+    if (pendingHandoff) verifyHandoffRecipient();
     const attachmentMessage = attachmentInput.files.length ? { requestHash, attachments: attachmentInput.files.map(file => file.view), manifest: attachmentInput.manifest } : undefined;
     if (attachmentMessage) {
       await this.attachments.retain(input.attachments || []);
@@ -1433,7 +1448,8 @@ export class CodexChatGateway {
         await active.factory.admit(readParentUsage(binding,{root:this.root,stateRoot:this.store.stateRoot}).observedTokens ?? undefined,Buffer.byteLength(JSON.stringify(attachmentInput.nativeInput)));
       }
       failureStage = "resume";
-      const resumedModel = await connection.ensureThreadLoaded(binding.nativeThreadId);
+      const resumedModel = await connection.ensureThreadLoaded(binding.nativeThreadId,pendingHandoff ? binding.workspace?.cwd : undefined);
+      if (pendingHandoff && (!resumedModel || resumedModel!==binding.modelId)) throw new CodexChatGatewayError('runtime_identity_mismatch','The receiving session could not confirm its model.',409);
       if (binding.modelId && resumedModel && binding.modelId !== resumedModel) throw new CodexChatGatewayError("runtime_identity_mismatch", "The native session reports a different model. Reconcile this thread before continuing.", 409);
       if (!binding.modelId && resumedModel) {
         const pinned = await this.store.pinModel(chatId, resumedModel);
@@ -1442,6 +1458,13 @@ export class CodexChatGateway {
         if (input.settings?.modelId && input.settings.modelId !== binding.modelId) throw new CodexChatGatewayError("runtime_identity_mismatch", "The original thread model has been restored. Reload this chat and retry the preserved draft.", 409);
       }
       releaseLease.assertOwned();
+      const handoff = this.handoffs?.prepare(chatId,input.clientMessageId,handoffCosts);
+      if (handoff) {
+        const updated = await this.store.patch(chatId,{handoffDigests:{[input.clientMessageId]:handoff.digest}});
+        if (!updated) throw new CodexChatGatewayError('thread_not_found','This chat no longer exists.',404);
+        binding = updated;
+        attachmentInput.nativeInput.push({type:'text',text:handoff.text,text_elements:[]});
+      }
       const connectionGeneration = connection.generation;
       active.controlCleanup = registerNativeControl({coordinator:this.store.execution,key:nativeThreadLeaseKey(binding.stateIdentityHash!,binding.nativeThreadId),owner:releaseLease.owner,generation:releaseLease.generation,turnId:()=>active.nativeTurnId,steer:providerView.capabilities.steerTurn,
         request:async (method,params)=>{
@@ -1469,6 +1492,7 @@ export class CodexChatGateway {
       const receipt = { clientMessageId: input.clientMessageId, requestHash, turnId: active.turnId, nativeTurnId, startedAt };
       this.store.execution.updateIntent(intentKey, { state: this.store.execution.getIntent(intentKey)?.state === "completed" ? "completed" : "running", nativeTurnId, receipt });
       this.recordUsage(binding, { attemptId: input.clientMessageId, turnId: nativeTurnId, turnStatus: "running" });
+      if (handoff) this.handoffs!.confirm(chatId,input.clientMessageId);
       const firstMessage = Object.keys(binding.messageReceipts).length === 0;
       const nextTitle = firstMessage && ["New Codex chat", "New task chat"].includes(binding.title) ? titleText(previewText(text || attachmentMessage?.attachments[0]?.name).slice(0, 72)) : binding.title;
       const nextBinding = await this.store.patch(chatId, {
@@ -1499,7 +1523,7 @@ export class CodexChatGateway {
       const deliveryUnknown = active.acknowledged || (failureStage === "turn_start" && uncertainTurnStartFailure(error));
       const failureReason = turnStartFailureReason(error, failureStage, active.acknowledged);
       this.store.execution.updateIntent(intentKey, { state: deliveryUnknown ? "unknown" : "not_dispatched" });
-      if (!deliveryUnknown) await this.releaseActiveTurn(chatId);
+      if (!deliveryUnknown) { this.handoffs?.notSent(chatId,input.clientMessageId); await this.releaseActiveTurn(chatId); }
       await this.store.patch(chatId, {
         lastStatus: deliveryUnknown ? "active" : error instanceof FactoryBudgetError ? "idle" : "system_error",
         updatedAt: new Date().toISOString(),
@@ -1512,7 +1536,7 @@ export class CodexChatGateway {
         failureReason,
         elapsedMs: Math.max(0, Date.now() - Date.parse(startedAt)),
       }).catch(() => undefined);
-      if (!deliveryUnknown && (error instanceof CodexChatGatewayError || error instanceof FactoryBudgetError)) throw error;
+      if (!deliveryUnknown && (error instanceof CodexChatGatewayError || error instanceof FactoryBudgetError || String((error as {code?:string})?.code).startsWith('handoff_'))) throw error;
       if (deliveryUnknown) {
         throw new CodexChatGatewayError(
           "fallback_confirmation_required",
@@ -1555,6 +1579,48 @@ export class CodexChatGateway {
     const nativeInput: Array<Record<string, unknown>> = [{ type: "text", text: text + (text && manifest ? "\n\n" : "") + manifest, text_elements: [] }];
     for (const file of files) if (file.view.kind === "image") nativeInput.push({ type: "localImage", path: file.filePath });
     return { files, manifest, modelId, nativeInput };
+  }
+
+  async taskSession(chatId: string): Promise<TaskSession> {
+    const binding = await this.requireBinding(chatId);
+    const workspace = binding.workspace?.cwd || this.root;
+    const thread = await this.readNativeThread(binding,false);
+    const modelId = binding.modelId || (typeof thread.model === 'string' ? thread.model : null);
+    if (!binding.stateIdentityHash || !modelId || !verifyNativeThreadIdentity(thread,binding.nativeThreadId,workspace)
+        || (typeof thread.model === 'string' && thread.model !== modelId)) {
+      throw new CodexChatGatewayError('conversation_session_mismatch','The original Codex session, model and working directory must be verified.',409);
+    }
+    const aliases = (await this.store.all()).filter(row=>row.chatId !== chatId && row.stateIdentityHash === binding.stateIdentityHash && row.nativeThreadId === binding.nativeThreadId);
+    return {chatId,clientThreadId:binding.clientThreadId,connectorId:'codex',transport:'app_server',runtimeId:binding.providerId,modelId,
+      nativeId:binding.nativeThreadId,storage:binding.stateIdentityHash,account:null,aliases:aliases.map(({chatId,clientThreadId})=>({chatId,clientThreadId})),
+      consentProjectVerified:binding.origin==='chat' && binding.group==='my_chats' && Boolean(binding.workspace?.source || workspace===this.root),
+      ...conversationWorkspace(binding.workspace?.source || workspace,workspace)};
+  }
+
+  async workspaceForHandoff(chatId: string, confirmResume = false) {
+    const binding = await this.requireBinding(chatId);
+    if (binding.origin !== 'chat' || binding.group !== 'my_chats' || binding.workspace?.id !== binding.clientThreadId)
+      throw new CodexChatGatewayError('workspace_handoff_unverified','This Codex thread needs its original isolated task worktree for a writable handoff.',409);
+    assertHandoffTurnSettled(this.store.execution, chatId);
+    const workspace = await verifyHandoffWorkspace(this.store.execution, binding.workspace, this.root, binding.sandbox);
+    if (confirmResume) {
+      try {
+        const connection = await this.runtime.connection(binding.providerId);
+        const model = await connection.ensureThreadLoaded(binding.nativeThreadId, workspace.cwd);
+        if (!binding.modelId || model !== binding.modelId) throw new Error();
+      } catch {
+        throw new CodexChatGatewayError('conversation_session_mismatch','The original Codex session could not resume with its saved model in this worktree.',409);
+      }
+    }
+    return workspace;
+  }
+  holdTaskSession(session: TaskSession, workspace?:TaskWorkspace) {
+    const resources = [nativeThreadLeaseKey(session.storage,session.nativeId!), 'chat-binding:' + session.chatId];
+    if (workspace) resources.push(...taskWorkspaceResources(workspace,'workspace-write').resources);
+    const lease = this.store.execution.claim(resources,randomUUID(),{kind:'metadata'});
+    if (!lease && workspace) throw new CodexChatGatewayError('workspace_handoff_busy','Another operation owns this session or working folder. Wait for it to finish before switching.',409);
+    if (!lease) throw new CodexChatGatewayError('conversation_session_busy','The source or destination session still owns an operation.',409);
+    return () => lease.release();
   }
 
   async assertChat(chatId: string) {
@@ -1621,7 +1687,7 @@ export class CodexChatGateway {
       const result = asObject(await this.runtime.readThread(binding.providerId, binding.nativeThreadId, includeTurns));
       const thread = asObject(result?.thread);
       if (!thread) throw new Error("missing_thread");
-      if (mismatch && !verifyNativeThreadIdentity(thread, binding.nativeThreadId, binding.workspace?.cwd || this.root)) {
+      if ((mismatch || Object.keys(binding.handoffDigests || {}).length>0) && !verifyNativeThreadIdentity(thread, binding.nativeThreadId, binding.workspace?.cwd || this.root)) {
         throw new CodexChatGatewayError("runtime_identity_mismatch", "The original chat could not be verified in this workspace. Its history has been preserved.", 409);
       }
       if (includeTurns && !Array.isArray(thread.turns)) throw new Error("history_format_unsupported");
@@ -1688,6 +1754,7 @@ export class CodexChatGateway {
       }
       try { this.store.execution.updateIntent(key, { state: terminal ? "completed" : "running", nativeTurnId: candidate.id, receipt }, intent.revision); }
       catch (error) { if ((error as {code?:string}).code === "execution_revision_conflict") continue; throw error; }
+      if (binding.handoffDigests?.[intent.clientMessageId]) this.handoffs?.confirm(binding.chatId,intent.clientMessageId);
       const queuedKey=`queued:${binding.chatId}:${intent.clientMessageId}`;
       const queued=this.store.execution.getIntent(queuedKey);
       if(queued && ["dispatching","unknown"].includes(queued.state))this.store.execution.updateIntent(queuedKey,{state:"delivered"});
@@ -1703,7 +1770,7 @@ export class CodexChatGateway {
       const turn=thread.turns.map(asObject).find(row=>row?.id===intent.nativeTurnId);
       const items=Array.isArray(turn?.items)?turn.items:[];
       const item=items.map(asObject).find(row=>row?.type==="userMessage" && row.clientId===intent.clientMessageId);
-      const normalized=item && normalizeNativeItem(binding.chatId,item,this.root,intent.createdAt);
+      const normalized=item && normalizeNativeItem(binding.chatId,item,this.root,intent.createdAt,binding.handoffDigests);
       if(normalized?.kind==="user_message" && normalized.message.markdown.trim()===intent.text)this.store.execution.updateIntent(`control:${binding.chatId}:${intent.clientMessageId}`,{state:"confirmed"});
     }
   }
@@ -1714,7 +1781,7 @@ export class CodexChatGateway {
     if (!binding) throw new CodexChatGatewayError("thread_not_found", "Chat not found.", 404);
     const aliases = await this.store.all();
     const matching = aliases.filter(row => logicalChatKey(row) === logicalChatKey(binding));
-    return { ...binding, archived: matching.some(row => row.archived), hasDeliveryBinding: matching.some(row => row.hasDeliveryBinding), messageReceipts:Object.assign({}, ...matching.map(row => row.messageReceipts),binding.messageReceipts), attachmentMessages: Object.assign({}, ...matching.map(row => row.attachmentMessages || {}), binding.attachmentMessages || {}),
+    return { ...binding, archived: matching.some(row => row.archived), hasDeliveryBinding: matching.some(row => row.hasDeliveryBinding), messageReceipts:Object.assign({}, ...matching.map(row => row.messageReceipts),binding.messageReceipts), handoffDigests:Object.assign({},...matching.map(row=>row.handoffDigests || {})), attachmentMessages: Object.assign({}, ...matching.map(row => row.attachmentMessages || {}), binding.attachmentMessages || {}),
       goalBudgetRequests: Object.assign({}, ...matching.map(row => row.goalBudgetRequests || {}), binding.goalBudgetRequests || {}),
       deliveryBudgetRequests: Object.assign({}, ...matching.map(row => row.deliveryBudgetRequests || {}), binding.deliveryBudgetRequests || {}) };
   }
@@ -1797,6 +1864,13 @@ export class CodexChatGateway {
         const tokenUsage = asObject(params.tokenUsage), total = asObject(tokenUsage?.total);
         this.recordUsage(binding, { attemptId: usageAttempt, turnId: nativeTurnId, counterTotal: total?.totalTokens as number }, origin || null);
         const counter=total?.totalTokens,last=asObject(tokenUsage?.last)?.totalTokens;
+        const window=tokenUsage?.modelContextWindow;
+        if (binding.workspace?.mode==='worktree' && !binding.workspace.factorySlug && binding.modelId && attemptId
+            && origin?.stateIdentityHash && origin.stateIdentityHash===binding.stateIdentityHash
+            && typeof window==='number' && Number.isSafeInteger(window) && window>0
+            && typeof last==='number' && Number.isSafeInteger(last) && last>=0) {
+          await this.store.patch(binding.chatId,{contextUsage:{modelId:binding.modelId,contextTokens:window,residentTokens:last}});
+        }
         if(binding.workspace?.factorySlug && origin?.stateIdentityHash && origin.stateIdentityHash===binding.stateIdentityHash && typeof counter==='number' && Number.isSafeInteger(counter) && counter>=0){
           const lastSize=typeof last==='number' && Number.isSafeInteger(last) && last>0 && last<=counter?last:undefined;
           if(active?.factory && active.nativeTurnId===nativeTurnId)await active.factory.observeUsage(counter,lastSize);
@@ -1851,7 +1925,7 @@ export class CodexChatGateway {
       }
 
       if (method === "item/started" || method === "item/completed") {
-        const item = normalizeNativeItem(binding.chatId, params.item, this.root, active?.startedAt || binding.updatedAt);
+        const item = normalizeNativeItem(binding.chatId, params.item, this.root, active?.startedAt || binding.updatedAt,binding.handoffDigests);
         if (!item || (active?.nativeTurnId && nativeTurnId && active.nativeTurnId!==nativeTurnId)) return;
         const rawItem=asObject(params.item);
         if(item.kind==="user_message" && rawItem?.clientId===active?.clientMessageId)return;

@@ -4,6 +4,7 @@ import {mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync} from 'node:f
 import os from 'node:os';
 import path from 'node:path';
 import ts from '../interfaces/control-center/node_modules/typescript/lib/typescript.js';
+import {isProviderConnectorId} from '../scripts/lib/provider-profile.mjs';
 import {scopedAgentWorkspace} from '../scripts/lib/task-workspace.mjs';
 
 // Execute the real prompt builder and writable-root resolver together. Routing
@@ -17,7 +18,7 @@ const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarge
 function fixture(t){
   const parent=realpathSync(mkdtempSync(path.join(os.tmpdir(),'pritha-voice-target-'))),root=path.join(parent,'Pritha');mkdirSync(root);
   t.after(()=>rmSync(parent,{recursive:true,force:true}));
-  const dependencies={path,scopedAgentWorkspace,resolvePrithaRoot:()=>root,resolvePrithaAgentParent:()=>parent,
+  const dependencies={path,scopedAgentWorkspace,isProviderConnectorId,resolvePrithaRoot:()=>root,resolvePrithaAgentParent:()=>parent,
     compactText:(value,max)=>String(value || '').slice(0,max),codexSandboxForTask:()=> 'danger-full-access',knownSiblingChildAgentProjects:()=>[],rootRelative:(base,file)=>path.relative(base,file)};
   const api={};new Function(...Object.keys(dependencies),'exports',compiled)(...Object.values(dependencies),api);
   return {...api,root,parent};

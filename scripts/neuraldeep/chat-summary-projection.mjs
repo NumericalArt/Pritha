@@ -18,10 +18,10 @@ export class NeuralDeepChatSummaries {
         CREATE INDEX IF NOT EXISTS chat_summaries_visibility ON chat_summaries(scope);
         CREATE INDEX IF NOT EXISTS task_links_chat_status ON task_links(chat,json_extract(value,'$.status'));
         CREATE INDEX IF NOT EXISTS history_summary_events ON source_events(kind,sequence,chat);`);
-      if(history.meta('summary_projection_version')!=='1'){
+      if(history.meta('summary_projection_version')!=='2'){
         this.db.exec('DELETE FROM chat_summaries');
         for(const row of this.db.prepare('SELECT id FROM chats ORDER BY rowid').iterate())this.project(row.id);
-        history.setMeta('summary_projection_version','1');history.setMeta('summary_projection_sequence',String(this.high()));
+        history.setMeta('summary_projection_version','2');history.setMeta('summary_projection_sequence',String(this.high()));
       }
     });
   }
@@ -31,6 +31,8 @@ export class NeuralDeepChatSummaries {
     if(!row)return;
     const source=JSON.parse(row.meta),record={...pick(source,fields),revision:row.revision,title:clip(source.title,120),preview:clip(source.preview,500),
       turns:[],messageReceipts:{},taskLinks:[]};
+    if(source.connectorId==='deepseek' && source.executionConfig?.transport==='deepseek-harness')
+      record.executionConfig={transport:'deepseek-harness'};
     const recent=this.h.statement('SELECT id,value FROM task_links WHERE chat=? ORDER BY rowid DESC LIMIT 1').get(chat);
     const blocker=this.h.statement("SELECT id,value FROM task_links WHERE chat=? AND json_extract(value,'$.status') IN ('waiting_for_input','waiting_for_approval','resume_confirmation_required','waiting_for_operator') ORDER BY rowid DESC LIMIT 1").get(chat);
     record.taskLinks=[blocker,recent].filter((value,index,all)=>value&&all.findIndex(x=>x?.id===value.id)===index).map(row=>{

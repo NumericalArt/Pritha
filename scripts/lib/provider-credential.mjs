@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
 
-const NAMES={neuraldeep:['PRITHA_NEURALDEEP_API_KEY','NEURALDEEP_API_KEY'],claude:['PRITHA_ANTHROPIC_API_KEY','ANTHROPIC_API_KEY'],openrouter:['PRITHA_OPENROUTER_API_KEY','OPENROUTER_API_KEY']};
+const NAMES={deepseek:['PRITHA_DEEPSEEK_API_KEY','DEEPSEEK_API_KEY'],neuraldeep:['PRITHA_NEURALDEEP_API_KEY','NEURALDEEP_API_KEY'],claude:['PRITHA_ANTHROPIC_API_KEY','ANTHROPIC_API_KEY'],openrouter:['PRITHA_OPENROUTER_API_KEY','OPENROUTER_API_KEY']};
 const credentialMessages=Object.freeze({
   provider_credential_access_denied:'macOS Keychain denied access to this provider key. Review Keychain access before trying again.',
   provider_credential_write_timeout:'Saving the provider key timed out. Refresh its status before trying again.',

@@ -52,6 +52,12 @@ test('metadata locks recover after proven process exit; execution locks never us
     await child(f.stateRoot, `db.claim(['metadata:registry'],'abandoned',{kind:'metadata'})`);
     assert.equal(await f.db.withMutation('registry',async()=>42),42);
     assert.equal(f.db.claims().length,0);
+    const workspace='workspace:'+realpathSync(f.stateRoot);
+    await child(f.stateRoot,`db.claim([${JSON.stringify(workspace)}],'handoff-reader',{kind:'metadata'})`);
+    const nested=f.db.claim([workspace+'/nested'],'next-editor');
+    assert.ok(nested); nested.release();
+    const again=f.db.claim([workspace],'handoff-retry',{kind:'metadata'});
+    assert.ok(again); again.release();
     const first=f.db.claim(['repo'],'writer');
     f.db.db.prepare("UPDATE execution_claims SET value=?").run(JSON.stringify({createdAt:'1970-01-01'}));
     assert.equal(f.db.claim(['repo'],'second'),null);

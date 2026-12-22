@@ -18,8 +18,9 @@ try{
   const {SandboxManager}=await import(pathToFileURL(plan.dependency).href);manager=SandboxManager;
   await manager.initialize(plan.config,()=>false,false);
   if(!manager.isSandboxingEnabled())throw new Error();
-  if(plan.runtime==='codex' && (typeof plan.temporary!=='string' || !plan.temporary.startsWith('/') || plan.temporary.includes('\0')))throw new Error();
-  const command=[...(plan.runtime==='codex'?['/usr/bin/env','TMPDIR='+plan.temporary]:[]),plan.command,...plan.args];
+  const privateTmp=['codex','google-acp','omlx-metal'].includes(plan.runtime);
+  if(privateTmp && (typeof plan.temporary!=='string' || !plan.temporary.startsWith('/') || plan.temporary.includes('\0')))throw new Error();
+  const command=[...(privateTmp?['/usr/bin/env','TMPDIR='+plan.temporary]:[]),plan.command,...plan.args];
   const inner=await manager.wrapWithSandboxArgv(command.map(quote).join(' '),'/bin/bash',undefined,undefined,plan.cwd);
   if(!Array.isArray(inner.argv) || !inner.argv.length || !inner.argv.join(' ').includes('sandbox-exec'))throw new Error();
   if(plan.runtime==='codex'){
@@ -38,7 +39,17 @@ try{
     const marker='  (vnode-type DIRECTORY))';
     if(inner.argv.length!==3 || inner.argv[1]!=='-c' || inner.argv[2].split(marker).length!==2 || !inner.argv[2].includes('/usr/bin/sandbox-exec -p '))throw new Error();
     inner.argv[2]=inner.argv[2].replace(marker,marker+'\n(allow sysctl-read (sysctl-name "security.mac.sandbox.sentinel"))');
-  }else if(plan.runtime!==undefined)throw new Error();
+  }else if(plan.runtime==='omlx-metal'){
+    // The model process needs the compute device and IOSurface memory. These
+    // are the accelerator operations in Apple's system-graphics profile.
+    // This role is never selected for workspace commands or a provider CLI.
+    const marker='; IOKit - specific operations only';
+    const compute='(allow iokit-open-service (iokit-registry-entry-class "IOAccelerator" "IOSurfaceRoot"))\n'+
+      '(allow iokit-open-user-client (iokit-connection "IOAccelerator") (iokit-user-client-class "IOAccelerationUserClient" "IOSurfaceRootUserClient" "IOSurfaceSendRight"))\n'+
+      '(allow mach-lookup (xpc-service-name "com.apple.MTLCompilerService"))';
+    if(inner.argv.length!==3 || inner.argv[1]!=='-c' || inner.argv[2].split(marker).length!==2 || !inner.argv[2].includes('/usr/bin/sandbox-exec -p '))throw new Error();
+    inner.argv[2]=inner.argv[2].replace(marker,marker+'\n'+compute);
+  }else if(plan.runtime!==undefined && plan.runtime!=='google-acp')throw new Error();
   const child=spawn(inner.argv[0],inner.argv.slice(1),{cwd:plan.cwd,env:inner.env,stdio:'inherit',shell:false});
   const code=await new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',(status)=>resolve(status ?? 1));});
   process.exitCode=code;

@@ -6,7 +6,7 @@ import type {FactoryMilestone as VoiceFactoryMilestone} from '../codex-chat/type
 import { dispatchVoiceTool, type VoiceToolHandlers } from "./core/voice-tools-dispatcher";
 import type { VoiceDispatchRequest } from '../../../../../scripts/lib/voice-task-bridge.mjs';
 import type { ProviderConnectorId, ProviderPreset } from '../settings/provider-profile';
-import { normalizeProviderPreset } from '../settings/provider-profile';
+import { isProviderConnectorId, normalizeProviderPreset } from '../settings/provider-profile';
 import type { VoiceTaskSelection } from '../voice/session-context';
 import {VoiceIntakeReceipts, voiceIntakeAttachmentIds, type VoiceIntakeIdentity} from '../../../../../scripts/lib/voice-intake-receipts.mjs';
 import type {PreparedAttachment} from '../../../../../scripts/lib/chat-attachment-store.mjs';
@@ -4653,6 +4653,8 @@ function normalizeCodexTaskApproval(value: Partial<CodexTaskApproval> | null, ta
 }
 
 function codexTaskApprovalReasons(task: Record<string, unknown>) {
+  const connector=task.task_chat_connector ?? 'codex';
+  if (!isProviderConnectorId(connector)) return ['provider_capability_unavailable'];
   const taskType = String(task.task_type || "analysis").toLowerCase();
   // A bound factory starts with private drafts in a read-only parent. Contract
   // and Outcome are approved by the host tool before any child is scaffolded.
@@ -4666,9 +4668,8 @@ function codexTaskApprovalReasons(task: Record<string, unknown>) {
     task.expected_result,
     task.operator_confirmation,
   ].map((value) => compactText(value, 8_000).toLowerCase()).join("\n");
-  const sandbox = ["neuraldeep", "claude", "openrouter", "local"].includes(String(task.task_chat_connector || ""))
-    ? writeMode === "workspace_write" ? "workspace-write" : "read-only"
-    : codexSandboxForTask(taskType, writeMode);
+  const sandbox = connector === 'codex' ? codexSandboxForTask(taskType,writeMode)
+    : writeMode === 'workspace_write' ? 'workspace-write' : 'read-only';
   const reasons: string[] = [];
 
   if (sandbox === "danger-full-access") reasons.push("danger_full_access_sandbox");

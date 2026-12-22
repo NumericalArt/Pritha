@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import ts from '../interfaces/control-center/node_modules/typescript/lib/typescript.js';
 import * as storage from '../scripts/lib/runtime-settings-store.mjs';
+import * as assignments from '../scripts/lib/task-assignments.mjs';
 import * as policy from '../scripts/lib/provider-profile.mjs';
 
 function fixture(t){
@@ -16,6 +17,7 @@ function fixture(t){
   const probes=[],state={status:'ready',beforeReturn:()=>{}};
   const modules={
     'node:path':path,
+    '../../../../../scripts/lib/task-assignments.mjs':assignments,
     '../../../../../scripts/lib/runtime-settings-store.mjs':storage,
     './provider-profile':policy,
     '../pritha-paths':{resolvePrithaRoot:()=>root,resolvePrithaStateRoot:()=>root,resolvePrithaStatePath:()=>file,resolvePrithaSetupFile:()=>path.join(root,'setup.json'),PrithaStateFileError:class extends Error{}},
@@ -55,7 +57,7 @@ test('saving incomplete non-default presets remains possible without selecting t
   const f=fixture(t),after=await f.api.updateProviderSettings({expectedRevision:1,connectorId:'openrouter',preset:{modelId:''}});
   assert.equal(after.activeConnectorId,'codex');assert.equal(after.providerPresets.openrouter.modelId,'');assert.deepEqual(f.probes,[]);
 });
-for(const connectorId of policy.PROVIDER_CONNECTOR_IDS)test(`${connectorId}: only its checked saved model can be committed`,async t=>{
+for(const connectorId of policy.PROVIDER_CONNECTOR_IDS.filter(id=>id!=='google'))test(`${connectorId}: only its checked saved model can be committed`,async t=>{
   const f=fixture(t);storage.updateStoredProviderSettings(f.store,{expectedRevision:1,connectorId,preset:{modelId:'ready-fixture'}});
   const after=await f.api.updateProviderSettings({expectedRevision:2,activeConnectorId:connectorId});
   assert.equal(after.activeConnectorId,connectorId);assert.equal(after.providerPresets[connectorId].modelId,'ready-fixture');assert.deepEqual(f.probes,[connectorId]);
@@ -65,5 +67,11 @@ test('an empty model or a failed readiness probe cannot activate a provider or l
   await assert.rejects(f.api.updateProviderSettings({expectedRevision:1,activeConnectorId:'openrouter'}),{code:'provider_default_not_ready'});assert.deepEqual(f.probes,[]);
   f.state.beforeReturn=()=>{throw new Error('PRIVATE_PROBE_DIAGNOSTIC');};
   await assert.rejects(f.api.updateProviderSettings({expectedRevision:1,activeConnectorId:'claude'}),e=>e.code==='provider_default_not_ready' && !e.message.includes('PRIVATE_'));
+  assert.deepEqual(f.store.read(),before);
+});
+
+test('Google can be assigned to Task Chat independently of the Voice task default',async t=>{
+  const f=fixture(t),before=f.store.read();
+  await assert.rejects(f.api.updateProviderSettings({expectedRevision:f.api.getProviderSettings().revision,activeConnectorId:'google'}),{code:'provider_scope_unavailable'});
   assert.deepEqual(f.store.read(),before);
 });

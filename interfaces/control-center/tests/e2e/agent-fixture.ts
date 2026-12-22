@@ -1,9 +1,20 @@
 import { browserDetailFromAgent, browserRouteFromAgent } from "../../src/lib/agent-browser";
 import { toCardAgent } from "../../src/data/agent-card";
-import { expect, type Page } from "@playwright/test";
+import { expect, test as base, type Page } from "@playwright/test";
 import type { ControlCenterStatus, ControlCenterOverview, ControlCenterOperatorActionPlan } from "../../src/lib/control-center/types";
 
 export const agentFixtures = new WeakMap<Page, { status: ControlCenterStatus; requests: Array<{ action: string; confirmation: string }> }>();
+
+export const test = base.extend({
+  page: async ({ page }, use) => {
+    try {
+      await use(page);
+    } finally {
+      // The overview poll can still be fetching when the last assertion finishes.
+      if (agentFixtures.has(page)) await page.unrouteAll({ behavior: "wait" });
+    }
+  },
+});
 
 export async function installAgentFixture(page: Page, source: ControlCenterStatus) {
   const existing = agentFixtures.get(page);

@@ -1,3 +1,4 @@
+import {ProviderRouteError} from '../../../../../scripts/lib/provider-thread-routing.mjs';
 import { ExecutionConflict } from "../../../../../scripts/lib/execution-coordinator.mjs";
 import { HistoryError } from "./history-reader";
 import { randomUUID } from "node:crypto";
@@ -27,7 +28,7 @@ export function apiSuccess<T>(data: T, options: { status?: number; replayed?: bo
 
 export function apiError(error: unknown) {
   const requestId = randomUUID();
-  const known = error instanceof CodexChatGatewayError || error instanceof AttachmentError || error instanceof HistoryError || error instanceof ProviderTaskError || error instanceof ChatHistoryError || error instanceof ProviderConfigurationError || error instanceof ChatSubjectError || error instanceof FactoryBudgetError;
+  const known = error instanceof ProviderRouteError || error instanceof CodexChatGatewayError || error instanceof AttachmentError || error instanceof HistoryError || error instanceof ProviderTaskError || error instanceof ChatHistoryError || error instanceof ProviderConfigurationError || error instanceof ChatSubjectError || error instanceof FactoryBudgetError;
   const registryCorrupt = !known && (error as { code?: unknown } | null)?.code === "codex_chat_registry_corrupt";
   const executionConflict = error instanceof ExecutionConflict;
   const status = known ? 'status' in error && typeof error.status==='number'?error.status:400 : executionConflict ? 409 : registryCorrupt ? 503 : 500;
@@ -37,6 +38,8 @@ export function apiError(error: unknown) {
       code: known || executionConflict ? error.code : registryCorrupt ? "codex_chat_registry_corrupt" : "internal_error",
       message: known
         ? error.message
+        : executionConflict && ['workspace_handoff_read_only','workspace_handoff_unverified','workspace_handoff_unknown','workspace_handoff_busy'].includes(error.code)
+          ? error.message
         : executionConflict
           ? ({execution_draining:"New task starts are paused for a managed update. Drafts and existing task controls remain available.",execution_queue_full:"The queue is full. Cancel an unneeded queued message or wait for a slot.",approval_resources_busy:"Another task owns shared resources. Wait for it to finish before granting this request."} as Record<string,string>)[error.code] || "This operation cannot proceed with the current execution or request state. Refresh the task and try the appropriate action."
           : registryCorrupt

@@ -217,6 +217,6 @@ spoken into the Realtime session.
 ## Provider Compatibility
 
 For repository work, open Pritha in Codex and follow `AGENTS.md`. In Task Chat,
-choose Codex, Claude Code, OpenRouter, Local, or NeuralDeep. Each runtime checks
+choose Codex, Claude Code, OpenRouter, Local, DeepSeek, Google, or NeuralDeep. Each runtime checks
 its own readiness and capabilities. The finished agent can use a separate model
 selected in its contract. [Provider setup](../START_HERE.md) · [Connect Claude](claude-connection.md) · [Child model setup](../07_workflows/child-provider-setup.md)

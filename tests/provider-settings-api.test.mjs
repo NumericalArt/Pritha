@@ -12,7 +12,7 @@ function fixture(){
     snapshot:async(...args)=>{calls.push(['snapshot',...args]);return {connectorId:args[0],status:'ready'};}}};
 }
 test('provider key saving is exact, instance-scoped and never echoed; status is private and uncached',async()=>{
-  for(const connectorId of ['neuraldeep','claude','openrouter']){
+  for(const connectorId of ['neuraldeep','claude','openrouter','deepseek']){
     const f=fixture(),response=await providerSettingsRequest(post({value:key,confirmation:'save-'+connectorId+'-key'}),connectorId,f.options);
     const body=await response.text();assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');assert.doesNotMatch(body,/PRIVATE_PROVIDER_KEY_CANARY|\/instance\/state/);
     assert.equal(JSON.parse(body).stored,true);assert.deepEqual(f.calls.map(row=>row[0]),['save','snapshot','status']);

@@ -1,5 +1,5 @@
 /* Each connector keeps a preset while sharing the existing Settings theme. */
-.provider-connector-bar { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; margin:20px 0 16px; }
+.provider-connector-bar { display:grid; grid-template-columns:repeat(auto-fit,minmax(100px,1fr)); gap:8px; margin:20px 0 16px; }
 .provider-connector-pill { min-width:0; display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:12px 10px; border:1px solid var(--border-soft); border-radius:14px; color:var(--text-secondary); background:var(--surface-control); text-align:left; cursor:pointer; }
 .provider-connector-pill.active { color:var(--text-primary); background:var(--surface-selected); border-color:var(--border-strong); }
 .provider-connector-pill:focus-visible { outline:2px solid currentColor; outline-offset:3px; }

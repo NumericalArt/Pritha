@@ -25,9 +25,15 @@ function collect(rows){
     else ids.push(row);
   }
 }
-for(const file of fs.readdirSync(chunkRoot).filter(name=>name.endsWith('.js') && name!=='[turbopack]_runtime.js')){
-  collect(require(path.join(chunkRoot,file)));
-  runtime.c('server/chunks/'+file);
+// Other routes can bundle separate builds of the same module. Inspect the
+// traced dependencies of the Task Chat turn route that actually runs the factory.
+const routeDir=path.join(dist,'server/app/api/codex-chat/v1/threads/[chatId]/turns');
+const trace=JSON.parse(fs.readFileSync(path.join(routeDir,'route.js.nft.json'),'utf8'));
+for(const entry of trace.files){
+  const file=path.resolve(routeDir,entry);
+  if(path.dirname(file)!==chunkRoot || !file.endsWith('.js') || path.basename(file)==='[turbopack]_runtime.js')continue;
+  collect(require(file));
+  runtime.c('server/chunks/'+path.basename(file));
 }
 async function compiled(marker,predicate){
   const matches=[];

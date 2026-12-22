@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { ExecutionCoordinator } from '../scripts/lib/execution-coordinator.mjs';
 import { prepareAgentWorkspaceTarget, scopedAgentWorkspace, inspectTaskWorkspace, prepareTaskWorkspace, reviewTaskWorkspace, taskWorkspaceResources, applyTaskWorkspace, cleanupTaskWorkspace } from '../scripts/lib/task-workspace.mjs';
+import { createHandoffFixture, handoffSetup } from './helpers/task-chat-handoff.mjs';
 
 function fixture() {
   const tmp=realpathSync(mkdtempSync(path.join(os.tmpdir(),'pritha-workspace-test-')));
@@ -18,6 +19,49 @@ function fixture() {
   const coordinator=new ExecutionCoordinator({stateRoot:state});
   return {source,state,git,coordinator,prepare:id=>prepareTaskWorkspace({coordinator,source,directory:path.join(state,'workspaces'),id}),close(){coordinator.close();rmSync(tmp,{recursive:true,force:true});}};
 }
+
+test('Task Chat handoff fixture distinguishes the base, the operator edit and the dirty Codex worktree', t => {
+  const f = createHandoffFixture(t);
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  const commonDir = realpathSync(path.join(f.source, '.git'));
+  for (const [cwd, marker, dirty] of [
+    [f.clean, 'base', ''], [f.source, 'source-only', 'response.json'], [f.worktree, 'codex-wip', 'response.json'],
+  ]) {
+    assert.equal(realpathSync(git(cwd, 'rev-parse', '--show-toplevel')), cwd);
+    assert.equal(realpathSync(path.resolve(cwd, git(cwd, 'rev-parse', '--git-common-dir'))), commonDir);
+    assert.equal(git(cwd, 'rev-parse', 'HEAD'), f.baseRevision);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(cwd, 'response.json'), 'utf8')), { message: marker });
+    assert.equal(git(cwd, 'diff', '--name-only'), dirty);
+    assert.equal(git(cwd, 'diff', '--cached', '--name-only'), '');
+  }
+  assert.equal(git(f.source, 'branch', '--show-current'), 'main');
+  assert.equal(git(f.worktree, 'branch', '--show-current'), f.branch);
+  assert.equal(git(f.clean, 'branch', '--show-current'), '');
+});
+
+test('handoff setup reports unavailable Git and refuses the serialized workspace fallback', t => {
+  const parent = mkdtempSync(path.join(os.tmpdir(), 'pritha-handoff-git-test-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const bin = path.join(parent, 'bin'), runs = path.join(parent, 'runs');
+  mkdirSync(bin);
+  mkdirSync(runs);
+  const attempt = () => spawnSync(process.execPath, [handoffSetup, '--parent', runs], {
+    encoding: 'utf8', timeout: 45_000, env: { ...process.env, PATH: bin, FIXTURE_GIT_PATH: process.env.PATH },
+  });
+  const missing = attempt();
+  assert.equal(missing.status, 1, missing.stderr);
+  assert.match(missing.stderr, /working Git executable/);
+
+  // Git can initialize and commit here, but inspectTaskWorkspace cannot identify its root.
+  writeFileSync(path.join(bin, 'git'), [
+    '#!/bin/sh', 'if [ "$1" = rev-parse ] && [ "$2" = --show-toplevel ]; then exit 128; fi',
+    'PATH="$FIXTURE_GIT_PATH" exec git "$@"', '',
+  ].join('\n'), { mode: 0o700 });
+  const fallback = attempt();
+  assert.equal(fallback.status, 1, fallback.stderr);
+  assert.match(fallback.stderr, /Git returned a shared workspace/);
+  assert.deepEqual(readdirSync(runs), []);
+});
 
 test('agent target resumes its own logical workflow during drain and rejects another owner',()=>{
   const f=fixture();

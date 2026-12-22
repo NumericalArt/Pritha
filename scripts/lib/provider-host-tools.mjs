@@ -2,6 +2,7 @@ import {reconcileFactoryReceipt,releaseInterruptedFactoryStep} from '../agents-m
 import { createHash,randomUUID } from 'node:crypto';
 import { closeSync,constants,existsSync,fchmodSync,fstatSync,fsyncSync,lstatSync,openSync,opendirSync,readFileSync,realpathSync,renameSync,rmSync,writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { redactPrivateTranscriptText } from './redaction.mjs';
 import { privateStateFile } from './private-state-path.mjs';
 import { prepareProviderSandbox } from './provider-sandbox.mjs';
 import { providerProcessEnvironment,createProviderTemporaryDirectory } from './provider-process-environment.mjs';
@@ -39,10 +40,40 @@ export const PROVIDER_HOST_TOOL_DEFINITIONS=[
   {name:'ask_user',description:'Ask one concise task question through Pritha. Do not ask for secrets or credentials.',inputSchema:schema({operation_id:operation,question:string},['operation_id','question'])},
 ];
 
+// The durable result precedes the coordinator update. Recovery can close that
+// crash window only with the exact receipt and a separately verified parent exit.
+export function settledHandoffTool(options, row) {
+  if (!validId(row.operationId) || !validId(row.turnId) || !['edit_file','write_file','run_command'].includes(row.tool)) return null;
+  const file=privateStateFile(options.stateRoot,path.join(options.privateRoot,'tool-results',hash(row.turnId),row.operationId+'.json'),{createDirectory:false});
+  if (!file || !existsSync(file)) return null;
+  const fd=openSync(file,constants.O_RDONLY|constants.O_NOFOLLOW);
+  try {
+    const stat=fstatSync(fd);
+    if (!stat.isFile() || stat.nlink!==1 || stat.size>24*1024*1024) return null;
+    const {hostReceipt,...result}=JSON.parse(readFileSync(fd,'utf8'));
+    if (!hostReceipt || hostReceipt.requestHash!==row.hash || hostReceipt.connectorId!==options.connectorId ||
+        hostReceipt.chatId!==row.chatId || hostReceipt.turnId!==row.turnId || hostReceipt.operationId!==row.operationId ||
+        hostReceipt.tool!==row.tool || hostReceipt.exitConfirmed!==true || hostReceipt.contentHash!==hash(JSON.stringify(result)) ||
+        !['completed','declined','failed'].includes(result.status)) return null;
+    const receipt={state:result.status,resultFile:file,exitConfirmed:true,...(result.observation?{commandObservation:result.observation}:{})};
+    if (result.status==='completed' && ['edit_file','write_file'].includes(row.tool)) {
+      const change=JSON.parse(result.output);
+      const relative=path.relative(options.cwd,path.resolve(options.cwd,change.path));
+      if (!relative || relative.startsWith('..'+path.sep) || relative==='..' || !/^[a-f0-9]{64}$/.test(change.sha256)) return null;
+      receipt.recoveredFileChange={operationId:row.operationId,path:relative,sha256:change.sha256,operation:row.tool==='edit_file'?'modify':'unknown'};
+    }
+    return receipt;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  } finally { closeSync(fd); }
+}
+
 /** All model-facing tools execute in this host, with a fixed workspace and an
  * immutable receipt. Model arguments never select a credential, root or policy. */
 export class ProviderHostTools {
   constructor(options){this.options=options;this.cwd=realpathSync(options.cwd);this.workspacePath=path.resolve(options.cwd);this.pending=new Map();this.commands=new Set();this.serial=Promise.resolve();this.closed=false;this.exitConfirmed=true;this.calls=0;this.commandCount=0;
+    this.observedFiles=new Set();
     this.factory=options.factory?new ProviderFactoryTools(this):null;
     this.definitions=[...PROVIDER_HOST_TOOL_DEFINITIONS,...(options.search?.definitions || []),...(this.factory?PROVIDER_FACTORY_TOOLS:[])];
     if(options.protectedPaths!==undefined && (!Array.isArray(options.protectedPaths) || options.protectedPaths.length>256))throw fail('provider_tool_policy_invalid');
@@ -104,6 +135,7 @@ export class ProviderHostTools {
     try{return await this.callOwned(name,input);}finally{await this.options.onToolActivity?.('end');}
   }
   async callOwned(name,input){
+    if (this.options.verifyWorkspaceAccess) await this.options.verifyWorkspaceAccess();
     this.check();if(++this.calls>10000)throw fail('provider_tool_call_limit');
     if(this.factory){
       ({name,input}=normalizeFactoryToolCall(name,input));
@@ -134,7 +166,7 @@ export class ProviderHostTools {
         if(bytes)try{value=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{/* Binary files remain exact bytes; no automatic extraction or conversion. */}
         return text({attachment,sha256:attachment.sha256,...(value===null?{text:'Binary or large attachment. Use its readOnlyPath with an explicitly approved run_command if this task requires processing it.',binary:true}:this.window(value,input))});
       }
-      const bytes=this.read(this.target(input.path));let value;try{value=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw fail('provider_tool_binary_file');}
+      const target=this.target(input.path),bytes=this.read(target);this.rememberFile(target);let value;try{value=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw fail('provider_tool_binary_file');}
       return text({...this.window(value,input),sha256:hash(bytes)});
     }
     if(name==='list_files'){
@@ -211,7 +243,10 @@ export class ProviderHostTools {
           throw error;
         }
         const directory=openSync(path.dirname(target),constants.O_RDONLY);try{fsyncSync(directory);}finally{closeSync(directory);}
-        return {status:'completed',output:JSON.stringify({path:input.path,sha256:hash(content),bytes:Buffer.byteLength(content)})};
+        this.rememberFile(target);
+        const sha256=hash(content);
+        return {status:'completed',output:JSON.stringify({path:input.path,sha256,bytes:Buffer.byteLength(content)}),
+          fileObservation:{operationId:input.operation_id,path:path.relative(this.cwd,target),sha256,operation:name==='edit_file'?'modify':'unknown'}};
       };
     }else if(name==='run_command'){
       fields(input,['operation_id','argv','timeout_ms']);const argv=input.argv,timeout=input.timeout_ms ?? 60000;
@@ -235,16 +270,38 @@ export class ProviderHostTools {
       const response=workflowAuthorized?{decision:'accept'}:await this.options.approve({operationId:input.operation_id,kind,presentation,durableDocument:name==='factory_step' && ['approve_contract','approve_outcome'].includes(input.action),reason:name==='ask_user'?'The task needs your answer.':name==='factory_step' && input.action==='configure_build'?'Review the build effort for the same provider and model. Documents, budgets and recorded usage remain pinned.':name==='factory_step'?'Review this document and its limits. Contract approval, Outcome approval and final acceptance are separate decisions.':'Review the exact action before it runs in the task workspace.'});
       this.check();
       if(kind!=='user_input' && response.decision!=='accept')result={status:'declined',output:'The operator declined this action.'};
-      else{coordinator.updateIntent(key,{state:'running',...(workflowAuthorized?{authorization:alreadyApproved?'existing-document-approval':'bound-creation-workflow'}:{})});result=await perform(response);}
+      else{
+        if (this.options.verifyWorkspaceAccess) await this.options.verifyWorkspaceAccess();
+        this.check();
+        coordinator.updateIntent(key,{state:'running',...(workflowAuthorized?{authorization:alreadyApproved?'existing-document-approval':'bound-creation-workflow'}:{})});
+        result=await perform(response);
+      }
     }catch(error){result={status:'failed',output:/^[a-z_]{1,80}$/.test(error.code || '')?error.code:'provider_tool_failed'};}
     const file=this.resultPath(input.operation_id),fd=openSync(file,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
-    try{writeFileSync(fd,JSON.stringify(result));fsyncSync(fd);}finally{closeSync(fd);}
+    const hostReceipt=this.options.verifyWorkspaceAccess ? {requestHash,connectorId:this.options.connectorId,chatId:this.options.chatId,
+      turnId:this.options.turnId,operationId:input.operation_id,tool:name,exitConfirmed:this.exitConfirmed,contentHash:hash(JSON.stringify(result))} : undefined;
+    try{writeFileSync(fd,JSON.stringify({...result,hostReceipt}));fsyncSync(fd);}finally{closeSync(fd);}
+    if (hostReceipt) {
+      const directory=openSync(path.dirname(file),constants.O_RDONLY);
+      try {fsyncSync(directory);} finally {closeSync(directory);}
+    }
     let shadow;
     if(name==='factory_step' && result.status==='completed' && !this.driveEnabled()){
       try{shadow=this.factory.planContinuation({shadow:true});}catch{shadow={kind:'wait',reason:'reconcile'};}
     }
-    coordinator.updateIntent(key,{state:result.status==='completed'?'completed':result.status==='declined'?'declined':'failed',resultFile:file,exitConfirmed:this.exitConfirmed,...(shadow?{factoryShadow:shadow}:{})});
+    coordinator.updateIntent(key,{state:result.status==='completed'?'completed':result.status==='declined'?'declined':'failed',resultFile:file,exitConfirmed:this.exitConfirmed,...(result.observation?{commandObservation:result.observation}:{}),...(hostReceipt && result.fileObservation?{fileObservation:result.fileObservation}:{}),...(shadow?{factoryShadow:shadow}:{})});
     return {...text({...this.window(result.output,{}),status:result.status,exitCode:result.exitCode ?? null,operationId:input.operation_id}),isError:result.status!=='completed'};
+  }
+  rememberFile(target) {
+    if (this.options.verifyWorkspaceAccess && this.observedFiles.size < 32) this.observedFiles.add(path.relative(this.cwd,target));
+  }
+  fileVersions() {
+    const versions = new Map();
+    for (const relative of this.observedFiles) {
+      try { versions.set(relative,hash(this.read(this.target(relative)))); }
+      catch { /* Missing or no longer permitted files cannot attest a tested version. */ }
+    }
+    return versions;
   }
   async command(key,operationId,command,args,timeoutMs){
     if(++this.commandCount>128)throw fail('provider_tool_call_limit');
@@ -252,6 +309,11 @@ export class ProviderHostTools {
     const scratch=createProviderTemporaryDirectory({provider:o.connectorId,stateRoot:o.stateRoot});let plan;
     try{plan=prepareProviderSandbox({root:o.root,stateRoot:o.stateRoot,privateRoot:o.privateRoot,command,args,cwd:this.cwd,temporary:scratch,readOnlyRoots,writeRoots:o.sandbox==='workspace-write'?[this.cwd]:[],denyWriteRoots:this.protectedPaths});}catch(error){rmSync(scratch,{recursive:true,force:true});throw error;}
     const env=providerProcessEnvironment({provider:o.connectorId,root:o.root,stateRoot:o.stateRoot,temporary:scratch,env:{PATH:process.env.PATH,HOME:scratch}});env.PRITHA_PYTHON=resolvePrithaPython({root:o.root});
+    if (o.verifyWorkspaceAccess) for (const arg of args) {
+      if (arg.startsWith('-') || path.isAbsolute(arg)) continue;
+      try { this.rememberFile(this.target(arg)); } catch { /* Only existing, readable workspace files can be versioned. */ }
+    }
+    const before = this.fileVersions();
     let owned,timer,reason=null,exited=false;const stop=()=>{reason ||= 'operator_cancel';owned?.stop();};
     try{
       this.check();owned=await spawnSupervisedCli(plan.command,plan.args,{cwd:this.cwd,env,supervisorPath:path.join(o.root,'scripts','neuraldeep','process-supervisor.mjs'),beforeStart:proof=>{this.check();o.coordinator.updateIntent(key,{processProof:proof});o.onProcessEvidence?.(operationId,proof);},onEvidence:proof=>{o.coordinator.updateIntent(key,{processProof:proof});o.onProcessEvidence?.(operationId,proof);}});
@@ -259,7 +321,16 @@ export class ProviderHostTools {
       let bytes=0;const buffers=[];
       const read=async stream=>{for await(const chunk of stream){bytes+=chunk.length;if(bytes>16*1024*1024){reason='provider_output_limit';owned.stop();break;}buffers.push(Buffer.from(chunk));}};
       owned.child.stdin.end();const [done]=await Promise.all([owned.completion,read(owned.child.stdout),read(owned.child.stderr)]);exited=done.processTreeExited===true;if(!exited)this.exitConfirmed=false;
-      return {status:!reason && done.code===0 && exited?'completed':'failed',exitCode:done.code,output:Buffer.concat(buffers).toString('utf8')+(reason?'\n'+reason:'')};
+      const output=Buffer.concat(buffers).toString('utf8')+(reason?'\n'+reason:'');
+      const result={status:!reason && done.code===0 && exited?'completed':'failed',exitCode:done.code,output};
+      if (o.verifyWorkspaceAccess && !reason && exited && Number.isSafeInteger(done.code)) {
+        const after=this.fileVersions();
+        const files=[...before].filter(([name,sha])=>after.get(name)===sha).map(([name,sha256])=>({path:name,sha256}));
+        const clean=redactPrivateTranscriptText(output);
+        const excerpt=Array.from(clean.slice(0,2049)).slice(0,1024).join('');
+        result.observation={operationId,exitCode:done.code,files,output:excerpt,truncated:excerpt.length<clean.length};
+      }
+      return result;
     }catch(error){owned?.stop();if(owned)exited=(await owned.completion).processTreeExited===true;else exited=error.processTreeExited!==false;if(!exited)this.exitConfirmed=false;throw error;}
     finally{clearTimeout(timer);o.signal?.removeEventListener('abort',stop);if(owned)this.commands.delete(owned);if(exited){rmSync(scratch,{recursive:true,force:true});rmSync(plan.planPath,{force:true});}}
   }

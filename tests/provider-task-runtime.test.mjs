@@ -5,10 +5,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ProviderTaskRuntime } from '../scripts/lib/provider-task-runtime.mjs';
+import { ProviderThreadRouting } from '../scripts/lib/provider-thread-routing.mjs';
 import { executionChannelView } from '../scripts/lib/execution-channel.mjs';
 import { CompatibleProviderService } from '../scripts/openai-compatible/provider-service.mjs';
 import { ImmutableAttachmentStore } from '../scripts/lib/chat-attachment-store.mjs';
 import {hostFileAttachmentTransport} from '../scripts/lib/provider-file-attachments.mjs';
+import { apiRequirement, createHandoffFixture, recordHandoffTurn } from './helpers/task-chat-handoff.mjs';
 
 const session='11111111-2222-4333-8444-555555555555',identity='a'.repeat(64);
 const message=(id,text=id)=>({clientMessageId:id,input:[{type:'text',text}]});
@@ -36,6 +38,64 @@ function fixture(t,options={}){
   t.after(async()=>{for(const runtime of instances)await runtime.dispose();rmSync(directory,{recursive:true,force:true});});
   return {make,runs,settings,stateRoot};
 }
+
+test('creating a fresh NeuralDeep chat from the base cannot stand in for taking over the Codex worktree', async t => {
+  const handoff = createHandoffFixture(t);
+  const f = fixture(t);
+  const routing = new ProviderThreadRouting({ stateRoot: f.stateRoot });
+  t.after(() => routing.close());
+  const creation = { clientThreadId: handoff.threadId };
+  routing.resolve(creation, () => ({ connectorId: 'codex', modelId: 'fixture-codex' }));
+  assert.throws(() => routing.resolve({ ...creation, connectorId: 'neuraldeep' },
+    () => assert.fail('A creation retry must keep its original route.')), { code: 'runtime_identity_mismatch' });
+
+  f.settings.sandbox = 'workspace-write';
+  const runtime = f.make('neuraldeep', { root: handoff.source });
+  const { binding } = await runtime.create({
+    ...create(randomUUID()), workspace: { mode: 'isolated', baseRevision: handoff.baseRevision },
+  });
+  assert.equal(binding.workspace.mode, 'worktree');
+  assert.notEqual(binding.workspace.cwd, handoff.worktree);
+  assert.deepEqual(JSON.parse(readFileSync(path.join(binding.workspace.cwd, 'response.json'), 'utf8')), { message: 'base' });
+  assert.deepEqual(JSON.parse(readFileSync(path.join(handoff.worktree, 'response.json'), 'utf8')), { message: 'codex-wip' });
+  assert.equal(f.runs.length, 0);
+});
+
+test('Codex and NeuralDeep recording doubles capture supplied context, file actions and the actual check result', t => {
+  const f = createHandoffFixture(t);
+  const observations = () => readFileSync(path.join(f.directory, f.observations), 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+  const original = observations()[0].messages;
+  assert.deepEqual(original, [{ role: 'user', text: apiRequirement }]);
+  const next = [...original, f.nextMessage];
+  const turn = (connectorId, messages) => recordHandoffTurn(f.directory, {
+    connectorId, threadId: f.threadId, sessionId: f.sessions[connectorId], cwd: f.worktree, messages,
+  });
+
+  // Stage 1 drives the doubles explicitly. The switch coordinator will supply these inputs in stage 4.
+  const neuraldeep = turn('neuraldeep', next);
+  const value = neuraldeep.readResponse();
+  assert.deepEqual(value, { message: 'codex-wip' });
+  neuraldeep.writeResponse({ ...value, message: value.message + ' / reviewed' });
+  const receipt = neuraldeep.runCheck();
+  assert.equal(receipt.exitCode, 0, receipt.stderr);
+  assert.equal(receipt.stdout, 'API response verified.');
+  const delta = [{ role: 'assistant', text: 'NeuralDeep verified the edit.', result: receipt }];
+  assert.deepEqual(turn('codex', delta).readResponse(), { message: 'codex-wip / reviewed' });
+
+  const events = observations();
+  assert.deepEqual(events.map(e => [e.connectorId, e.action]), [
+    ['codex', 'receive'], ['codex', 'read'], ['codex', 'write'],
+    ['neuraldeep', 'receive'], ['neuraldeep', 'read'], ['neuraldeep', 'write'], ['neuraldeep', 'command'],
+    ['codex', 'receive'], ['codex', 'read'],
+  ]);
+  assert.notEqual(f.sessions.codex, f.sessions.neuraldeep);
+  assert.ok(events.every(e => e.threadId === f.threadId && e.sessionId === f.sessions[e.connectorId]));
+  assert.ok(events.every(e => path.resolve(f.directory, e.cwd) === f.worktree));
+  assert.deepEqual(events.filter(e => e.action === 'receive').map(e => e.messages), [original, next, delta]);
+  assert.equal(readFileSync(path.join(f.worktree, '.check-runs'), 'utf8'), 'run\n');
+  assert.deepEqual(JSON.parse(readFileSync(path.join(f.source, 'response.json'), 'utf8')), { message: 'source-only' });
+  assert.deepEqual(JSON.parse(readFileSync(path.join(f.clean, 'response.json'), 'utf8')), { message: 'base' });
+});
 
 test('compatible metadata preflight accepts the real host execution binding and preserves its model and sandbox',async t=>{
   const f=fixture(t);Object.assign(f.settings,{modelId:'vendor/model',reasoningEffort:'default'});
@@ -229,6 +289,25 @@ test('recovery proves process exit before freeing a stale claim and never restar
   assert.equal(b.registry.turn(chat,first.accepted.turn.turnId).status,'interrupted');
   assert.equal((await b.start(chat,message('recovery_message_1'))).replayed,true);
   await b.drainQueue(chat);assert.equal(f.runs.length,1);assert.equal((await b.queued(chat)).length,1);
+});
+
+test('a confirmed ACP process exit preserves an unconfirmed turn across Task Chat workers',async t=>{
+  const f=fixture(t,{proveExit:()=>true});
+  f.settings.transport='deepseek-harness';
+  const owner=f.make('deepseek'),other=f.make('deepseek');
+  const chat=(await owner.create(create())).binding.chatId;
+  const input=message('acp_missing_turn_receipt');
+  const first=await owner.start(chat,input);
+  await until(()=>f.runs.length===1);
+  f.runs[0].resolve({ok:false,processTreeExited:true,deliveryUnconfirmed:true,errorCode:'acp_reconciliation_required'});
+  await until(()=>owner.active.size===0);
+  await other.reconcile(chat);
+  const held=other.activeIntent(chat);
+  assert.equal(held.state,'unknown');assert.equal(held.exitConfirmed,true);
+  assert.equal(other.registry.turn(chat,first.accepted.turn.turnId).error.code,'acp_reconciliation_required');
+  assert.throws(()=>other.workspaceForHandoff(chat),{code:'workspace_handoff_unknown'});
+  assert.equal((await other.start(chat,input)).replayed,true);
+  assert.equal(other.execution.claims().length,0);assert.equal(f.runs.length,1);
 });
 
 test('host approvals survive a different HTTP worker, expire on Stop and cannot leak across provider chats',async t=>{

@@ -8,9 +8,11 @@ export type ProviderChatBinding = {
   chatId:string;clientThreadId:string;createHash:string;connectorId:Exclude<ProviderConnectorId,'codex'>;providerId:ExternalRuntimeProviderId;
   modelId:string;effortId:string|null;timeoutMs:number;workspacePath:string;workspace:TaskWorkspace;nativeThreadId:string;profileIdentity:string|null;stateIdentityHash:string;
   title:string;preview:string;createdAt:string;updatedAt:string;group:ThreadGroup;origin:ThreadOrigin;continuationEnabled:boolean;pinned:boolean;archived:boolean;lastStatus:ThreadStatus;taskLinks:TaskLinkView[];
-  capabilitySnapshot:Record<string,unknown>|null;executionConfig:ProviderPreset & {sandbox:string};messageReceipts:Record<string,unknown>;turns:TurnView[];
+  capabilitySnapshot:Record<string,unknown>|null;executionConfig:ProviderPreset & {sandbox:string;transport?:'codex-cli'|'deepseek-harness'|'antigravity-cli'|'chat-completions'|'chat-completions-tools';directConnection?:string;credentialIdentity?:string};messageReceipts:Record<string,unknown>;turns:TurnView[];
 };
 export type StoredProviderTurn = Omit<TurnView,'history'> & {history?:{activityState:string;itemCount:number;itemsCursor:string|null};factoryDraftReceipt?:{draftCreated:boolean;errorCode:string|null}};
+export function isWorkspaceSessionClient(id:unknown):boolean;
+export function providerChatId(connector:ProviderConnectorId,clientId:string):string;
 export class ProviderChatRegistry {
   readonly scope:string;
   constructor(options:{stateRoot:string;privateRoot:string;connectorId:Exclude<ProviderConnectorId,'codex'>});
@@ -21,6 +23,7 @@ export class ProviderChatRegistry {
   attachmentReference(chatId:string,id:string):(AttachmentView & {sha256:string})|null;
   imageReference(chatId:string,sha256:string,mediaType:string,size:number):(AttachmentView & {sha256:string})|null;
   require(chatId:string):ProviderChatBinding;
+  verifiedSession(chatId:string):ProviderChatBinding;
   get(chatId:string):ProviderChatBinding|null;
   findByClient(clientThreadId:string):ProviderChatBinding|null;
   mutate(chatId:string,update:(binding:ProviderChatBinding)=>ProviderChatBinding):ProviderChatBinding;

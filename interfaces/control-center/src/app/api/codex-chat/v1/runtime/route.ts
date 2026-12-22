@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
     const params=new URL(request.url).searchParams;
-    const selection=Object.fromEntries(['connectorId','modelId','effortId','serviceTierId'].filter(key=>params.has(key)).map(key=>[key,params.get(key)!])) as RuntimePreviewSelection;
+    const selection=Object.fromEntries(['connectorId','modelId','transport','effortId','serviceTierId'].filter(key=>params.has(key)).map(key=>[key,params.get(key)!])) as RuntimePreviewSelection;
     return apiSuccess(await getCodexChatGateway().runtimeStatus(params.get("chatId") || undefined,Object.keys(selection).length?selection:undefined));
   } catch (error) {
     return apiError(error);

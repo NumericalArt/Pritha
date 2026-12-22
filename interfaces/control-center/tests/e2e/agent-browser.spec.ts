@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { expandAgent, installAgentFixture, openAgents } from "./agent-fixture";
+import { expandAgent, installAgentFixture, openAgents, test } from "./agent-fixture";
 
 async function withAgentManifest(agent: "fixture-managed" | "stupid-joke", manifest: Record<string, unknown>, run: () => Promise<void>) {
   const parent = process.env.PRITHA_AGENT_PARENT;

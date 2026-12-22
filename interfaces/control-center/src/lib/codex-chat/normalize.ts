@@ -136,14 +136,24 @@ function itemStatus(value: unknown): ChatItemView["status"] {
   return "completed";
 }
 
-function userText(item: Record<string, unknown> | undefined) {
+function userInput(item: Record<string, unknown> | undefined, digests?:Record<string,string>) {
   const content = Array.isArray(item?.content) ? item.content : [];
-  return content
+  const text = content
     .map((entry) => asObject(entry))
     .filter((entry): entry is Record<string, unknown> => Boolean(entry && entry.type === "text"))
     .map((entry) => String(entry.text || ""))
     .filter(Boolean)
     .join("\n\n");
+  const start = digests ? text.lastIndexOf('Pritha Task Chat handoff v1\n') : -1;
+  if (digests && start >= 0) {
+    const hash = createHash('sha256').update(text.slice(start)).digest('hex');
+    // A native reader may coalesce text blocks or omit clientId. Only a digest
+    // reserved for this exact session can identify the host-authored suffix.
+    const client = item?.clientId ? (digests[String(item.clientId)] === hash ? String(item.clientId) : null)
+      : Object.entries(digests).find(([,value])=>value === hash)?.[0];
+    if (client) return {text:text.slice(0,start).replace(/\n{1,2}$/, ''),client};
+  }
+  return {text,client:null};
 }
 
 function fileOperation(value: unknown): "add" | "modify" | "delete" | "rename" | "unknown" {
@@ -171,6 +181,7 @@ export function normalizeNativeItem(
   raw: unknown,
   root: string,
   createdAt: string,
+  handoffDigests?:Record<string,string>,
 ): ChatItemView | null {
   const item = asObject(raw);
   if (!item) return null;
@@ -186,7 +197,7 @@ export function normalizeNativeItem(
 
   if (type === "hookPrompt") return null;
   if (type === "userMessage") {
-    const markdown=userText(item);
+    const markdown=userInput(item,handoffDigests).text;
     return markdown ? { ...base, kind:"user_message", message:{id,role:"user",markdown,status:"completed",createdAt} } : null;
   }
   if (type === "agentMessage") {
@@ -303,14 +314,15 @@ export function normalizeNativeTurn(
   const nativeClientMessageId = /^[A-Za-z0-9_-]{8,128}$/.test(String(userItem?.clientId || ""))
     ? String(userItem?.clientId)
     : null;
-  const clientMessageId = active?.clientMessageId || storedReceipt?.clientMessageId || nativeClientMessageId;
+  const original = userInput(userItem,binding.handoffDigests);
+  const clientMessageId = active?.clientMessageId || storedReceipt?.clientMessageId || nativeClientMessageId || original.client;
   const attachmentMessage = active?.attachmentMessage || (clientMessageId ? binding.attachmentMessages?.[clientMessageId] : undefined);
-  let text = active ? active.userText : userText(userItem);
+  let text = active ? active.userText : original.text;
   if (!active && attachmentMessage?.manifest && text.endsWith(attachmentMessage.manifest)) text = text.slice(0, -attachmentMessage.manifest.length).trimEnd();
   if (!text && !attachmentMessage?.attachments.length) text = "Codex request";
   const items = nativeItems
     .filter((item) => item !== userItem)
-    .map((item) => normalizeNativeItem(binding.chatId, item, root, startedAt))
+    .map((item) => normalizeNativeItem(binding.chatId, item, root, startedAt,binding.handoffDigests))
     .filter((item): item is ChatItemView => Boolean(item));
 
   if (active?.assistantText && !items.some((item) => item.kind === "assistant_message")) {

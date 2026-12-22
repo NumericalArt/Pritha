@@ -34,6 +34,72 @@ test('capabilities reject browser origins, alternate routes, foreign models and 
   await assert.rejects(listenCompatibleAdapter({connectorId:'openrouter',model,localToken:token,apiKey:'key',baseUrl:'https://evil.invalid/v1'}),{code:'provider_adapter_configuration_invalid'});
 });
 
+const directModel='deepseek-flash';
+const directInput={...input,model:directModel};
+const directOptions={connectorId:'deepseek',model:directModel,contextTokens:32768,maxOutputTokens:1024};
+const eventStream=events=>new Response(events.map(event=>'event: '+event.type+'\ndata: '+JSON.stringify(event)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
+
+test('direct DeepSeek uses stateless requests, pinned effort and a terminal SSE event without a DONE sentinel',async t=>{
+  const receipts=[];
+  const adapter=await fixture(t,{...directOptions,effort:'max',onRequest:event=>receipts.push(event),fetchImpl:async(url,request)=>{
+    assert.equal(url,'https://api.deepseek.com/responses');assert.equal(request.redirect,'error');
+    assert.deepEqual([...request.headers.keys()].sort(),['accept','authorization','content-type']);
+    assert.equal(request.headers.get('authorization'),'Bearer REAL_KEY_FIXTURE');
+    const payload=JSON.parse(request.body);
+    assert.deepEqual(payload.reasoning,{effort:'max'});assert.equal(payload.include,undefined);
+    assert.equal(payload.store,false);assert.equal(payload.max_output_tokens,1024);assert.deepEqual(payload.tools,[]);
+    return eventStream([{type:'response.completed',response:terminal({model:directModel})}]);
+  }});
+  const reply=await post(adapter,{...directInput,max_output_tokens:20000,include:['reasoning.encrypted_content']});
+  assert.equal(reply.status,200);assert.match(await reply.text(),/Готово/);assert.equal(receipts[0].usage.totalTokens,15);
+});
+test('direct DeepSeek refuses oversized UTF-8 input, stateful references, foreign endpoints and unverified attachments before dispatch',async t=>{
+  let calls=0;
+  assert.throws(()=>compatibleRequest(directInput,{...directOptions,allowedTools:null}),{code:'provider_tools_unsupported'});
+  const adapter=await fixture(t,{...directOptions,fetchImpl:async()=>{calls++;return upstream(terminal());}});
+  for(const [patch,code] of [
+    [{input:'🐉'.repeat(8000)},'provider_context_limit'],
+    [{conversation:'previous-remote-thread'},'provider_stateful_request_unsupported'],
+    [{previous_response_id:'response_unrelated'},'provider_stateful_request_unsupported'],
+    [{provider:{order:['deepseek']}},'provider_routing_disallowed'],
+    [{model:'deepseek-v4-pro'},'provider_model_identity_mismatch'],
+    [{tools:[{type:'web_search'}]},'provider_tools_unsupported'],
+    [{input:[{type:'function_call_output',call_id:'previous',output:[{type:'input_image',image_url:'https://fixture.invalid/photo'}]}]},'provider_attachment_unverified'],
+  ]){
+    const reply=await post(adapter,{...directInput,...patch});assert.equal((await reply.json()).error.code,code);
+  }
+  assert.equal(calls,0);
+  await assert.rejects(listenCompatibleAdapter({...directOptions,apiKey:'FIXTURE',localToken:token,baseUrl:'https://openrouter.ai/api/v1'}),{code:'provider_adapter_configuration_invalid'});
+});
+test('direct DeepSeek withholds unverified output and tools on absent or wrong model and refuses a replay',async t=>{
+  for(const model of [undefined,'deepseek-v4-pro',directModel]){
+    const receipts=[];
+    const wrongTool=model===directModel;
+    const output=wrongTool?[{type:'function_call',name:'unapproved',id:'call',call_id:'one',arguments:'{}',status:'completed'}]:[];
+    const adapter=await fixture(t,{...directOptions,onRequest:event=>receipts.push(event),fetchImpl:async()=>eventStream([
+      {type:'response.created',response:{id:'response_fixture',model:directModel}},
+      {type:'response.output_item.added',output_index:0,item:{type:'message',role:'assistant',id:'msg',content:[]}},
+      {type:'response.output_text.delta',output_index:0,content_index:0,item_id:'msg',delta:'UNVERIFIED_CONTENT'},
+      {type:'response.completed',response:terminal({model,output})},
+    ])});
+    const body=await (await post(adapter,directInput)).text();
+    const code=wrongTool?'provider_tool_identity_mismatch':'provider_model_identity_mismatch';
+    assert.match(body,new RegExp(code));assert.doesNotMatch(body,/UNVERIFIED_CONTENT|"type":"function_call"/);
+    assert.equal(receipts.length,1);assert.equal(receipts[0].error.code,code);
+    assert.equal((await post(adapter,directInput)).status,409);
+  }
+});
+test('stopping a direct DeepSeek request cancels the upstream and records one attempt',async t=>{
+  let dispatch,requests=0;
+  const started=new Promise(resolve=>dispatch=resolve),receipts=[];
+  const adapter=await fixture(t,{...directOptions,onRequest:event=>receipts.push(event),fetchImpl:async(_url,{signal})=>{
+    requests++;dispatch();return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+  }});
+  const call=post(adapter,directInput);await started;adapter.abort();
+  const reply=await call;assert.match(await reply.text(),/provider_cancelled/);
+  assert.equal(requests,1);assert.equal(receipts.length,1);assert.equal(receipts[0].upstreamAttempted,true);assert.equal(receipts[0].usageKnown,false);
+});
+
 test('Local adapter sends no credential to IPv6 loopback and cannot accept a cloud key or redirected upstream',async t=>{
   let calls=0;const adapter=await listenCompatibleAdapter({connectorId:'local',model,localToken:token,baseUrl:'http://[::1]:11434',timeoutMs:5000,fetchImpl:async(url,request)=>{calls++;assert.equal(url,'http://[::1]:11434/v1/responses');assert.equal(request.headers.get('authorization'),null);assert.equal(request.redirect,'error');return upstream(terminal());}});t.after(()=>adapter.close());
   assert.equal((await post(adapter)).status,200);assert.equal(calls,1);

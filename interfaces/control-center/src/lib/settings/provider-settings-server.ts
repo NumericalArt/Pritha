@@ -1,4 +1,5 @@
 import path from "node:path";
+import {taskAssignment} from "../../../../../scripts/lib/task-assignments.mjs";
 import { RuntimeSettingsStore, providerSettingsSnapshot, updateStoredProviderSettings, type ProviderSettingsPatch } from "../../../../../scripts/lib/runtime-settings-store.mjs";
 import { ProviderConfigurationError, isProviderConnectorId, resolveProviderSelection } from "./provider-profile";
 import { PrithaStateFileError, resolvePrithaSetupFile, resolvePrithaStatePath, resolvePrithaStateRoot, resolvePrithaRoot } from "../pritha-paths";
@@ -16,13 +17,17 @@ function options() {
   return { defaultConnector: resolveProviderSelection({ env: process.env, instance, setup }).connectorId, legacy: getPrithaRuntimeSettings() };
 }
 export function getProviderSettingsDocument() { const document=providerSettingsStore().read();return {settings:providerSettingsSnapshot(document,options()),document}; }
-export function getProviderSettings() { return getProviderSettingsDocument().settings; }
+export function getProviderSettings() {
+  const {document,settings}=getProviderSettingsDocument();
+  return {...settings,taskChat:taskAssignment(document.taskChatRoute)};
+}
 export async function updateProviderSettings(patch: ProviderSettingsPatch) {
   if (patch?.activeConnectorId !== undefined) {
     if (!isProviderConnectorId(patch.activeConnectorId)) throw new ProviderConfigurationError("provider_profile_invalid", "Choose an available task provider.");
     if (patch.preset !== undefined || patch.connectorId !== undefined) throw new ProviderConfigurationError("provider_default_requires_saved_preset", "Save the provider preset first, then set it as the default for new tasks and Voice Control.");
     const saved = getProviderSettings();
     if (patch.expectedRevision !== saved.revision) throw new ProviderConfigurationError("provider_settings_revision_conflict", "Settings changed in another window. Reload before saving.");
+    if (patch.activeConnectorId === "google") throw new ProviderConfigurationError("provider_scope_unavailable", "Choose Google in the default route for new Task Chats. This connection currently supports Task Chat workspaces.");
     let ready = false;
     if (saved.providerPresets[patch.activeConnectorId].modelId) {
       try {
@@ -46,7 +51,8 @@ export async function updateProviderSettings(patch: ProviderSettingsPatch) {
     }, (await getCodexModelCatalog()).models, { model: current.codexModel, effort: current.codexReasoningEffort, serviceTier: current.codexServiceTier });
     if (!validation.ok || (patch.preset.reasoningEffort === "ultra" && current.codexExecutionMode !== "inline_only")) throw new ProviderConfigurationError("provider_model_invalid", "Choose a supported native model and reasoning effort in Settings.");
   }
-  return updateStoredProviderSettings(providerSettingsStore(), patch, options());
+  updateStoredProviderSettings(providerSettingsStore(), patch, options());
+  return getProviderSettings();
 }
 export function providerSettingsErrorResponse(error: unknown) {
   const known = error instanceof ProviderConfigurationError || error instanceof PrithaStateFileError;

@@ -1,6 +1,6 @@
 "use client";
 import {useCallback,useEffect,useState} from 'react';
-import {PROVIDER_CONNECTOR_IDS,PROVIDER_LABELS,type ProviderConnectorId,type ProviderSettings} from '@/lib/settings/provider-profile';
+import {DIRECT_AGENT_TRANSPORT,DIRECT_CHAT_TRANSPORT,supportsDirectChat,TASK_TRANSPORTS,PROVIDER_CONNECTOR_IDS,PROVIDER_LABELS,type ProviderConnectorId,type ProviderSettings} from '@/lib/settings/provider-profile';
 import type {DraftProviderSelection} from '@/lib/codex-chat/draft-session';
 import type {RuntimeStatus} from '@/lib/codex-chat/types';
 
@@ -19,17 +19,24 @@ export function supportedEffort(effortIds:string[],current:string|undefined,mode
  * settings or changes the binding of an existing chat. */
 export function NewChatProviderSelector({value,runtime,runtimeCurrent=false,disabled,onChange}:{value?:DraftProviderSelection;runtime:RuntimeStatus|null;runtimeCurrent?:boolean;disabled:boolean;onChange:(value:DraftProviderSelection)=>void}){
   const [settings,setSettings]=useState<ProviderSettings|null>(null),[ready,setReady]=useState<ProviderConnectorId[]>([]),[checked,setChecked]=useState(false);
+  const [textOnly,setTextOnly]=useState<ProviderConnectorId[]>([]);
+  const [directOnly,setDirectOnly]=useState<ProviderConnectorId[]>([]);
   const [parallelLimits,setParallelLimits]=useState<Partial<Record<ProviderConnectorId,number>>>({});
   const load=useCallback(async(signal:AbortSignal)=>{try{
     const [configuration,health]=await Promise.all([fetch('/api/task-runtime/settings',{cache:'no-store',signal}),fetch('/api/task-runtime/providers',{cache:'no-store',signal})]);
     const [saved,status]=await Promise.all([configuration.json(),health.json()]);if(!configuration.ok || !health.ok || !saved.ok || !status.ok || !Array.isArray(status.providers))throw new Error();
-    if(signal.aborted)return;setSettings(saved.settings);setReady(PROVIDER_CONNECTOR_IDS.filter(id=>status.providers.some((row:{connectorId:string;status:string})=>row.connectorId===id && row.status==='ready')));setChecked(true);
+    if(signal.aborted)return;
+    const alternate=PROVIDER_CONNECTOR_IDS.filter(id=>status.providers.some((row:{connectorId:string;status:string;readyTransports?:string[]})=>row.connectorId===id && row.status!=='ready' && row.readyTransports?.includes(DIRECT_CHAT_TRANSPORT)));
+    setSettings(saved.settings);setDirectOnly(alternate);
+    setTextOnly(alternate.filter(id=>!status.providers.find((row:{connectorId:string})=>row.connectorId===id)?.readyTransports.includes(DIRECT_AGENT_TRANSPORT)));
+    setReady(PROVIDER_CONNECTOR_IDS.filter(id=>alternate.includes(id) || status.providers.some((row:{connectorId:string;status:string})=>row.connectorId===id && row.status==='ready')));setChecked(true);
     setParallelLimits(Object.fromEntries(status.providers.filter((row:{connectorId:string;capabilities?:{parallelLimit?:number}})=>PROVIDER_CONNECTOR_IDS.includes(row.connectorId as ProviderConnectorId) && Number.isSafeInteger(row.capabilities?.parallelLimit) && Number(row.capabilities?.parallelLimit)>0).map((row:{connectorId:string;capabilities:{parallelLimit:number}})=>[row.connectorId,row.capabilities.parallelLimit])));
   }catch{if(!signal.aborted){setReady([]);setParallelLimits({});setChecked(true);}}},[]);
   useEffect(()=>{let controller=new AbortController();void load(controller.signal);const focus=()=>{controller.abort();controller=new AbortController();void load(controller.signal);};window.addEventListener('focus',focus);return()=>{controller.abort();window.removeEventListener('focus',focus);};},[load]);
-  const connectorId=value?.connectorId || runtime?.connectorId || settings?.activeConnectorId || 'codex';
+  const connectorId=value?.connectorId || runtime?.connectorId || settings?.taskChat?.connectorId || settings?.activeConnectorId || 'codex';
+  const transport=value?.transport || (runtime?.connectorId===connectorId?runtime.selected.transport:undefined) || (settings?.taskChat?.connectorId===connectorId?settings.taskChat.transport:TASK_TRANSPORTS[connectorId]);
+  const requestedSelection:DraftProviderSelection={connectorId,...(supportsDirectChat(connectorId)?{transport}:{}),...(runtime?.selected?.modelId?{modelId:runtime.selected.modelId}:{}),...(runtime?.selected?.effortId?{effortId:runtime.selected.effortId}:{}),...(connectorId==='codex' && runtime?.selected?.serviceTierId?{serviceTierId:runtime.selected.serviceTierId}:{}),...value};
   const visibleProviders = PROVIDER_CONNECTOR_IDS.filter(id => id === connectorId || ready.includes(id));
-  const requestedSelection:DraftProviderSelection={connectorId,...(runtime?.selected?.modelId?{modelId:runtime.selected.modelId}:{}),...(runtime?.selected?.effortId?{effortId:runtime.selected.effortId}:{}),...(connectorId==='codex' && runtime?.selected?.serviceTierId?{serviceTierId:runtime.selected.serviceTierId}:{}),...value};
   const models=Array.isArray(runtime?.models)?runtime.models.filter(row=>row.id):[];
   // A ready preview belongs to this draft selection (the parent rejects stale
   // responses). Its canonical model can resolve a saved alias such as sonnet.
@@ -50,14 +57,37 @@ export function NewChatProviderSelector({value,runtime,runtimeCurrent=false,disa
   // offered level once the model's capabilities are known.
   const offeredEffort=model && effortIds.length?supportedEffort(effortIds,selection.effortId,model.defaultEffortId):selection.effortId;
   useEffect(()=>{if(!disabled && model && offeredEffort && offeredEffort!==selection.effortId)onChange({...selection,effortId:offeredEffort});},[disabled,model,offeredEffort,selection,onChange]);
+  function chooseProvider(next:ProviderConnectorId){
+    if(!ready.includes(next) || !settings)return;
+    const preset=settings.providerPresets[next];
+    const nextSelection:DraftProviderSelection={connectorId:next,...(preset.modelId?{modelId:preset.modelId}:{}),effortId:preset.reasoningEffort};
+    if(supportsDirectChat(next)){
+      const assigned=settings.taskChat?.connectorId===next?settings.taskChat.transport:undefined;
+      const recommended=next==='local' || directOnly.includes(next)?DIRECT_AGENT_TRANSPORT:TASK_TRANSPORTS[next];
+      nextSelection.transport=textOnly.includes(next)?DIRECT_CHAT_TRANSPORT:assigned || recommended;
+      if(directOnly.includes(next) && nextSelection.transport===TASK_TRANSPORTS[next])nextSelection.transport=recommended;
+    }
+    onChange(nextSelection);
+  }
+  useEffect(()=>{
+    if(!value && !disabled && settings && !settings.taskChat && connectorId==='local' && ready.includes('local')){
+      onChange({connectorId:'local',modelId:settings.providerPresets.local.modelId,effortId:settings.providerPresets.local.reasoningEffort,
+        transport:textOnly.includes('local')?DIRECT_CHAT_TRANSPORT:DIRECT_AGENT_TRANSPORT});
+    }
+  },[value,disabled,settings,connectorId,ready,textOnly,onChange]);
   return <div className="new-chat-provider-selector" aria-label="New chat provider settings">
-    <label>Provider<select aria-label="New chat provider" value={connectorId} disabled={disabled || !settings || !checked} onChange={event=>{const next=event.currentTarget.value as ProviderConnectorId;if(!ready.includes(next) || !settings)return;const preset=settings.providerPresets[next];onChange({connectorId:next,...(preset.modelId?{modelId:preset.modelId}:{}),effortId:preset.reasoningEffort});}}>
+    <label>Provider<select aria-label="New chat provider" value={connectorId} disabled={disabled || !settings || !checked} onChange={event=>chooseProvider(event.currentTarget.value as ProviderConnectorId)}>
       {visibleProviders.map(id => (
         <option key={id} value={id} disabled={!ready.includes(id)}>
           {PROVIDER_LABELS[id]}{!ready.includes(id) && (checked ? ' · not ready' : ' · checking')}
         </option>
       ))}
     </select></label>
+    {supportsDirectChat(connectorId)?<label>Transport<select aria-label="New chat transport" value={transport} disabled={disabled} onChange={event=>onChange({...selection,transport:event.currentTarget.value})}>
+      <option value={DIRECT_AGENT_TRANSPORT} disabled={textOnly.includes(connectorId)}>Lightweight agent · Files and commands</option>
+      <option value={DIRECT_CHAT_TRANSPORT}>Lightweight chat · Text only</option>
+      <option value={TASK_TRANSPORTS[connectorId]} disabled={directOnly.includes(connectorId)}>Codex CLI · Agent tools</option>
+    </select></label>:null}
     <label>Model<select aria-label="New chat model" value={selection.modelId || ''} disabled={disabled || !runtime || !models.length} onChange={event=>onChange({...selection,modelId:event.currentTarget.value})}>
       {!model?<option value={selection.modelId || ''} disabled>{selection.modelId || 'Choose in Settings'}</option>:null}{models.map(row=><option key={row.id} value={row.id}>{row.label}</option>)}
     </select></label>

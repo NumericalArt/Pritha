@@ -6,7 +6,7 @@ import { isProviderConnectorId } from './provider-profile.mjs';
 
 /** Only process necessities cross into a provider CLI, never the host's credential bag. */
 export function providerProcessEnvironment({provider,root,stateRoot,codexHome,claudeConfigDir,temporary,env=process.env}) {
-  if(!isProviderConnectorId(provider))throw new Error('provider_profile_invalid');
+  if(provider!=='acp' && !isProviderConnectorId(provider))throw new Error('provider_profile_invalid');
   const result={};
   for(const key of ['PATH','HOME','USER','LOGNAME','SHELL','SystemRoot','WINDIR'])if(typeof env[key]==='string')result[key]=env[key];
   const locale=String(env.LC_ALL || env.LANG || '');
@@ -15,14 +15,14 @@ export function providerProcessEnvironment({provider,root,stateRoot,codexHome,cl
   result.PRITHA_ROOT=path.resolve(root);result.TECHSCOPE_ROOT=result.PRITHA_ROOT;
   result.PRITHA_STATE_ROOT=path.resolve(stateRoot);
   if(temporary)result.TMPDIR=path.resolve(temporary);
-  if(codexHome && ['neuraldeep','openrouter','local'].includes(provider))result.CODEX_HOME=path.resolve(codexHome);
+  if(codexHome && ['neuraldeep','openrouter','local','deepseek'].includes(provider))result.CODEX_HOME=path.resolve(codexHome);
   if(claudeConfigDir && provider==='claude')result.CLAUDE_CONFIG_DIR=path.resolve(claudeConfigDir);
   return result;
 }
 
 /** ASCII-only private scratch directory for CLIs with filesystem encoding assumptions. */
 export function createProviderTemporaryDirectory({provider,stateRoot,temporaryRoot=process.platform==='darwin'?'/tmp':os.tmpdir()}) {
-  if(!isProviderConnectorId(provider))throw new Error('provider_profile_invalid');
+  if(provider!=='acp' && !isProviderConnectorId(provider))throw new Error('provider_profile_invalid');
   const parent=path.resolve(temporaryRoot);
   if(!/^[\x20-\x7e]+$/.test(parent))throw new Error('provider_temporary_root_non_ascii');
   const identity=createHash('sha256').update(path.resolve(stateRoot)).digest('hex').slice(0,20);

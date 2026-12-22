@@ -6,6 +6,7 @@ export class RuntimeSettingsStore {
   constructor(file: string, options?: { allowedRoot?: string });
   read(): RuntimeSettingsDocument;
   mutate(change: (current: RuntimeSettingsDocument) => RuntimeSettingsDocument, options?: {expectedRevision?: number}): RuntimeSettingsDocument;
+  inspectLocked<T>(check: (document: RuntimeSettingsDocument) => T): T;
   recoveryStatus(): { fingerprint: string; previousAvailable: boolean };
   restorePrevious(fingerprint: string, validate?: (value: RuntimeSettingsDocument) => unknown): RuntimeSettingsDocument;
 }

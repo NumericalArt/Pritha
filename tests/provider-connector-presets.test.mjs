@@ -16,7 +16,7 @@ test("provider precedence is strict and bootstrap local still selects native Cod
   }
 });
 
-test("all five presets survive switches and edits without mutating one another", () => {
+test("provider presets survive switches and edits without mutating one another", () => {
   const legacy={codexModel:"pinned-native-model",codexReasoningEffort:"high",codexTimeoutMs:120_000};
   let settings=normalizeProviderSettings({}, {legacy});
   assert.equal(settings.providerPresets.codex.modelId,legacy.codexModel);

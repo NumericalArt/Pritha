@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { agentFixtures, expandAgent, installAgentFixture, openAgents } from "./agent-fixture";
+import { expect, type Page } from "@playwright/test";
+import { agentFixtures, expandAgent, installAgentFixture, openAgents, test } from "./agent-fixture";
 import type { ControlCenterStatus } from "../../src/lib/control-center/types";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";

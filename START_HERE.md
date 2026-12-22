@@ -5,7 +5,7 @@ status: active
 created: 2026-11-01
 updated: 2026-12-17
 topics: [pritha, setup, providers, distribution]
-tools: [Pritha, Node.js, Python, Codex, Claude Code, OpenRouter, Local, NeuralDeep]
+tools: [Pritha, Node.js, Python, Codex, Claude Code, OpenRouter, Local, DeepSeek, Google, NeuralDeep]
 sources:
   - https://github.com/NumericalArt/Pritha-NeuralDeep/blob/2ab22aeff5f1c167c86e925ec30311942b76023b/START_HERE.md
 related:
@@ -21,7 +21,7 @@ confidence: medium
 
 # Start Pritha
 
-One checkout supports Codex, Claude Code, OpenRouter, Local, and NeuralDeep.
+One checkout supports Codex, Claude Code, OpenRouter, Local, DeepSeek, Google, and NeuralDeep.
 The Local connector runs an offline model process managed by this installation. Provider selection does not move existing task
 history or change the provider/model of an existing conversation.
 
@@ -48,8 +48,7 @@ available for import. [Download ZIP](https://github.com/NumericalArt/Pritha/arch
 
 For the larger profiles, install Node.js 24+, Git, the SQLite CLI and Python
 3.10+ (`PRITHA_PYTHON` can select an interpreter). The reviewed external CLI isolation currently
-requires macOS. Claude uses a compatible Claude Code CLI. OpenRouter, Local,
-and NeuralDeep use a compatible Codex CLI. Settings checks the runtime before
+requires macOS. Claude uses a compatible Claude Code CLI. NeuralDeep uses a compatible Codex CLI. OpenRouter and Local can also stream Chat Completions directly. Choose **Lightweight agent** for workspace tools or **Lightweight chat** for text. Settings checks the runtime before
 admitting tool-enabled tasks.
 
 From the repository root, inspect the plan for the profile you want before preparing it. For example, to prepare the Control Center, run
@@ -119,6 +118,8 @@ Choose a provider and supported model in **Settings** for this installation.
 - **Claude Code** accepts an Anthropic API key or a native Claude CLI session. For account sign-in, save **Local CLI session**, copy the complete terminal command and finish the browser flow. Wait for `authenticated: true`, refresh the status, and start a task. The Claude CLI handles authentication in its own private configuration. The factory’s budgeted API requests require a separately configured key. [Connect Claude](docs/claude-connection.md)
 - **OpenRouter** uses your OpenRouter key and an exact model ID.
 - **Local** uses an installed model in a process owned by Pritha. Discovering an Ollama or LM Studio listener is only the first step. Offline tasks require verified process isolation and disable cloud speech and Search. [Local offline setup](07_workflows/local-provider-offline.md)
+- **DeepSeek** uses the DeepSeek API key and a model selected in Settings.
+- **Google** uses the Antigravity CLI and the Google account in its isolated executor.
 - **NeuralDeep** uses its own API key and a supported model selected in Settings.
 
 For online providers, choose Voice Auto or configure a voice engine in Settings.

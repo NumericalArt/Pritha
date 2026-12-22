@@ -34,9 +34,9 @@ function responsesReply(model,id,tool){
   const response={id:'response_'+id,model,status:'completed',output,usage:{input_tokens:4,output_tokens:2,total_tokens:6}};
   return new Response('data: '+JSON.stringify({type:'response.completed',response})+'\n\ndata: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}});
 }
-for(const connectorId of ['neuraldeep','claude','openrouter','local'])test(`${connectorId}: installed CLI reads chat files and exact binary copies on initial and resumed turns`,{timeout:120000},async t=>{
+for(const connectorId of ['neuraldeep','claude','openrouter','local','deepseek'])test(`${connectorId}: installed CLI reads chat files and exact binary copies on initial and resumed turns`,{timeout:120000},async t=>{
   const directory=mkdtempSync(path.join(os.tmpdir(),'pritha-attachment-cli-')),cwd=path.join(directory,'workspace'),stateRoot=path.join(directory,'state');mkdirSync(cwd);mkdirSync(stateRoot);
-  const privateRoot=path.join(stateRoot,'task-chat'),providerRoot=path.join(privateRoot,connectorId),model=connectorId==='claude'?'claude-sonnet-5-5':connectorId==='neuraldeep'?'qwen3.8-27b':connectorId==='local'?'fixture-local':'vendor/model';
+  const privateRoot=path.join(stateRoot,'task-chat'),providerRoot=path.join(privateRoot,connectorId),model=connectorId==='claude'?'claude-sonnet-5-5':connectorId==='neuraldeep'?'qwen3.8-27b':connectorId==='local'?'fixture-local':connectorId==='deepseek'?'deepseek-flash':'vendor/model';
   if(connectorId==='local'){
     const assets=path.join(directory,'model');mkdirSync(assets);const script=path.join(assets,'server.mjs');
     writeFileSync(script,"import {createServer} from 'node:http';createServer((req,res)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify({data:[{id:'fixture-local'}]}));}).listen(Number(process.argv[2]),'127.0.0.1');");
@@ -60,7 +60,7 @@ for(const connectorId of ['neuraldeep','claude','openrouter','local'])test(`${co
     let step=0,fixtureError=null;const events=[];
     const fetchImpl=async(url,init)=>{
       try{
-        if(connectorId==='local')assert.match(String(url),/^http:\/\/127\.0\.0\.1:\d+\/v1\/responses$/);else assert.equal(String(url).startsWith(connectorId==='claude'?'https://api.anthropic.com/v1/messages':connectorId==='neuraldeep'?'https://api.neuraldeep.ru/v1/responses':'https://openrouter.ai/api/v1/responses'),true);
+        if(connectorId==='deepseek')assert.equal(String(url),'https://api.deepseek.com/responses');else if(connectorId==='local')assert.match(String(url),/^http:\/\/127\.0\.0\.1:\d+\/v1\/responses$/);else assert.equal(String(url).startsWith(connectorId==='claude'?'https://api.anthropic.com/v1/messages':connectorId==='neuraldeep'?'https://api.neuraldeep.ru/v1/responses':'https://openrouter.ai/api/v1/responses'),true);
         if(String(url).includes('/count_tokens'))return Response.json({input_tokens:10});
         requests++;step++;const payload=JSON.parse(init.body),encoded=JSON.stringify(payload);assert.equal(payload.model,model);assert.equal(payload.tools.length,connectorId==='neuraldeep'?9:7);
         if(step===2){assert.match(encoded,/ATTACHMENT_UTF8_Привет/);assert.ok(encoded.includes(hash(text)));}
@@ -76,6 +76,7 @@ for(const connectorId of ['neuraldeep','claude','openrouter','local'])test(`${co
       }catch(error){fixtureError=error.message;throw error;}
     };
     const options={root,cwd,stateRoot,privateRoot:providerRoot,connectorId,model,effort:connectorId==='claude'?'medium':connectorId==='local'?'default':'none',authMode:'api-key',sandbox:'workspace-write',timeoutMs:45000,resume:session,maxTurns:6,
+      ...(connectorId==='deepseek'?{modelContextTokens:1048576}:{}),
       ...(connectorId==='local'?{baseUrl:'http://127.0.0.1:1234/v1',modelContextTokens:32768}:{}),onEvidence:value=>{proof=value;},
       prompt:'Read attachment:'+ids[0]+' and attachment:'+ids[1]+' with the Pritha tools. Run the supplied approved binary check, then report FILE_FIXTURE_OK.',hostAttachments:scope,
       hostExecutionContext:{coordinator,lease,chatId:binding.chatId,turnId:turn.turnId},approve:async request=>{assert.equal(request.kind,'command_approval');approvals++;return {decision:'accept'};},onEvent:event=>events.push(event)};

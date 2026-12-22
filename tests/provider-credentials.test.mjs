@@ -19,6 +19,9 @@ test('provider credential services isolate instances and status does not retriev
 test('environment lookup uses only the requested provider and never extracts OAuth',()=>{
   const options={stateRoot:'/fixture',platform:'linux',env:{ANTHROPIC_API_KEY:'ANTHROPIC_CANARY',OPENAI_API_KEY:'OPENAI_CANARY',OPENROUTER_API_KEY:'OPENROUTER_CANARY',CLAUDE_CODE_OAUTH_TOKEN:'OAUTH_CANARY'}};
   assert.equal(readProviderCredential('neuraldeep',options),'');
+  assert.equal(readProviderCredential('deepseek',{...options,env:{...options.env,NEURALDEEP_API_KEY:'NEURALDEEP_CANARY'}}),'');
+  assert.equal(readProviderCredential('deepseek',{...options,env:{...options.env,DEEPSEEK_API_KEY:'DEEPSEEK_CANARY'}}),'DEEPSEEK_CANARY');
+  assert.notEqual(providerCredentialService('deepseek',options),providerCredentialService('neuraldeep',options));
   assert.equal(readProviderCredential('claude',options),'ANTHROPIC_CANARY');
   assert.equal(readProviderCredential('openrouter',options),'OPENROUTER_CANARY');
   assert.equal(readProviderCredential('claude',{...options,env:{CLAUDE_CODE_OAUTH_TOKEN:'OAUTH_CANARY'}}),'');

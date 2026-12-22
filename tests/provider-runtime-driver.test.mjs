@@ -1,28 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import ts from "../interfaces/control-center/node_modules/typescript/lib/typescript.js";
+import {CodexChatGateway,FakeRoutes,GatewayError,load,pages,activity,gatewayWithSettings} from "./helpers/task-chat-gateway.mjs";
 import * as profile from "../scripts/lib/provider-profile.mjs";
-import * as subject from '../scripts/lib/chat-subject.mjs';
 
-const require = createRequire(import.meta.url);
-class GatewayError extends Error {
-  constructor(code, message, status, retryable = false) { super(message); Object.assign(this, {code,status,retryable}); }
-}
-function load(name, dependencies = {}) {
-  const source=readFileSync(`interfaces/control-center/src/lib/codex-chat/${name}.ts`,"utf8");
-  const output=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-  const module={exports:{}};
-  new Function("require","module","exports",output)(id=>{
-    if(id.startsWith("node:"))return require(id);
-    if(id==="./native-gateway")return {CodexChatGatewayError:GatewayError};
-    if(Object.hasOwn(dependencies,id))return dependencies[id];
-    throw new Error(`Unexpected driver test dependency: ${id}`);
-  },module,module.exports);
-  return module.exports;
-}
-const pages=load("provider-thread-pages"),activity=load("provider-activity");
 const cli=load('normalize-cli',{'./normalize':load('normalize')});
 test('CLI tool Details retain the actual factory error and omit reasoning or non-text payloads',()=>{
   const raw={id:'factory-failure',type:'mcp_tool_call',tool:'factory_step',status:'failed',result:{content:[{type:'text',text:'factory_input_invalid'},{type:'image',data:'not-tool-text'}]},reasoning:'not-a-tool-result'};
@@ -30,19 +10,6 @@ test('CLI tool Details retain the actual factory error and omit reasoning or non
   assert.equal(item.kind,'tool');assert.equal(item.status,'failed');assert.equal(cli.cliItemOriginalText(raw,item),'factory_input_invalid');
   assert.equal(cli.cliItemOriginalText({...raw,result:null,error:{message:'MCP connection closed'}},item),'MCP connection closed');
   assert.equal(cli.cliItemOriginalText({...raw,result:null,error:null},item),undefined);
-});
-class FakeRoutes {
-  constructor(){this.rows=new Map();}
-  resolve(input,choose){if(!this.rows.has(input.clientThreadId))this.rows.set(input.clientThreadId,choose());return this.rows.get(input.clientThreadId);}
-  close(){}
-}
-const {CodexChatGateway}=load("gateway",{
-  '../../../../../scripts/lib/chat-subject.mjs':subject,
-  "./drivers/codex-app-server-driver":{},"./drivers/neuraldeep-driver":{},"./drivers/claude-driver":{},"./drivers/compatible-driver":{},"../settings/provider-profile":profile,
-  "../settings/provider-settings-server":{getProviderSettings:()=>({activeConnectorId:"codex",providerPresets:Object.fromEntries(profile.PROVIDER_CONNECTOR_IDS.map(id=>[id,{...profile.defaultProviderPreset(id),modelId:`${id}-model`}] ))})},
-  "./provider-thread-pages":pages,"./provider-activity":activity,
-  "../../../../../scripts/lib/provider-thread-routing.mjs":{ProviderThreadRouting:FakeRoutes,ProviderRouteError:class extends Error{}},
-  "../pritha-paths":{resolvePrithaStateRoot:()=>"fixture",resolvePrithaStatePath:()=>"fixture"},
 });
 function driver(connectorId) {
   const calls=[];
@@ -52,7 +19,28 @@ function driver(connectorId) {
   return {connectorId,backend,calls,listThreads:(...args)=>backend.listThreads(...args),getRuntimeHealth:async()=>({connectorId,status:"ready"})};
 }
 
-test("all five drivers route existing threads independently of the current default", () => {
+test('new tasks use their separate exact assignment and a creation retry keeps its original route',async()=>{
+  const saved={activeConnectorId:'codex',providerPresets:Object.fromEntries(profile.PROVIDER_CONNECTOR_IDS.map(id=>[id,profile.defaultProviderPreset(id)]))};
+  const Gateway=gatewayWithSettings(()=>saved);
+  const native=driver('codex'),claude=driver('claude'),nd=driver('neuraldeep');
+  claude.previewRuntime=async preset=>({connectorId:'claude',selected:{modelId:preset.modelId}});
+  const gateway=new Gateway([native,claude,nd],undefined,new FakeRoutes());
+  assert.equal(gateway.createThread({clientThreadId:'legacy_default',source:'chat'}).connectorId,'codex');
+  saved.taskChat={connectorId:'claude',transport:'claude-code',modelId:'claude-exact'};
+  assert.equal((await gateway.runtimeStatus()).selected.modelId,'claude-exact');
+  const input={clientThreadId:'assigned_creation',source:'chat'};
+  const first=gateway.createThread(input);
+  assert.equal(first.connectorId,'claude');assert.equal(first.args[0].settings.modelId,'claude-exact');
+  saved.taskChat={connectorId:'neuraldeep',transport:'codex-cli',modelId:'nd-exact'};
+  const retry=gateway.createThread(input);
+  assert.deepEqual(retry,first);
+  assert.equal(gateway.createThreadWithFirstTurn({clientThreadId:'later_creation',source:'chat',initialTurn:{}}).args[0].settings.modelId,'nd-exact');
+  assert.equal(gateway.startTurn('chat_claude_existing',{clientMessageId:'reply'}).connectorId,'claude');
+  assert.equal(gateway.startTurn('chat_legacy',{clientMessageId:'reply'}).connectorId,'codex');
+  assert.equal(saved.activeConnectorId,'codex');
+});
+
+test("registered drivers route existing threads independently of the current default", () => {
   const drivers=profile.PROVIDER_CONNECTOR_IDS.map(driver);let selected="neuraldeep";
   const gateway=new CodexChatGateway(drivers,()=>selected);
   assert.equal(gateway.createThread({clientThreadId:"first",source:"chat"}).connectorId,"neuraldeep");
@@ -60,7 +48,7 @@ test("all five drivers route existing threads independently of the current defau
   assert.equal(gateway.startTurn("chat_legacy",{clientMessageId:"one"}).connectorId,"codex");
   for(const connectorId of profile.PROVIDER_CONNECTOR_IDS) {
     const chatId=`chat_${connectorId}_pinned`;
-    for(const method of ["startTurn","enqueueMessage","cancelQueued","historyPage","controlTurn","answerRequest","subscribe","eventsAfter"])
+    for(const method of ["startTurn","enqueueMessage","cancelQueued","historyPage","controlTurn","answerRequest","eventsAfter"])
       assert.equal(gateway[method](chatId,{original:true}).connectorId,connectorId);
   }
   assert.equal(gateway.createThread({clientThreadId:"explicit",source:"chat",connectorId:"openrouter"}).connectorId,"openrouter");
@@ -85,7 +73,7 @@ test("missing and failed providers never dispatch through an available native pr
   assert.throws(()=>gateway.startTurn("chat_claude_saved",{}),{code:"provider_pending_auth"});
   assert.equal(native.calls.length,0);
   const health=await gateway.providerHealth();
-  assert.equal(health.length,5);assert.equal(health.find(row=>row.connectorId==="neuraldeep").status,"unavailable");
+  assert.equal(health.length,profile.PROVIDER_CONNECTOR_IDS.length);assert.equal(health.find(row=>row.connectorId==='deepseek').status,'unavailable');assert.equal(health.find(row=>row.connectorId==="neuraldeep").status,"unavailable");
   assert.throws(()=>new CodexChatGateway([native,native]),{code:"provider_registry_invalid"});
 });
 test('an unavailable provider probe cannot hide the health of its siblings',async()=>{

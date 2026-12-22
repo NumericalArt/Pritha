@@ -27,6 +27,7 @@ import { selectTheme, type ControlCenterTheme } from "@/lib/theme";
 import { useControlCenterTheme } from "@/components/shell/ThemeSync";
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/shell/PageHeader";
+import { FunctionAssignments } from "@/components/settings/FunctionAssignments";
 import { PrithaUpdateSettings } from "@/components/shell/PrithaReleaseUpdates";
 import { ProviderSettingsSection } from "@/components/settings/ProviderSettingsSection";
 import { LimitsSettingsSection } from "@/components/settings/LimitsSettingsSection";
@@ -1063,6 +1064,7 @@ function SettingsContent({ prefix, access, status }: AccessProps & { prefix: str
         <AccessSection access={access} />
       </SettingsAnchorSection>
       <SettingsAnchorSection prefix={prefix} section="codex">
+        <FunctionAssignments />
         <ProviderSettingsSection id={`${prefix}-providers`} />
       </SettingsAnchorSection>
       <SettingsAnchorSection prefix={prefix} section="voice">

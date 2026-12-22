@@ -27,6 +27,14 @@ export function normalizeNeuralDeepModels(payload){
   });
 }
 
+function billingAccess(account,model) {
+  const limits=account.limits, price=account.walletPrices.find(row=>row.model===model.id);
+  if (!model.requiresWallet && !price?.premium && !price?.openRouter) return 'included';
+  const allowance=limits.specialAllowances?.some(row=>row.name===model.id && row.active && row.remaining>0);
+  if (allowance) return 'allowance';
+  return limits.billingMode==='wallet' && limits.wallet?.balanceRub>0 ? 'wallet' : null;
+}
+
 /** Only read-only account/catalog calls run here. No completion, subscription or payment mutation. */
 export class NeuralDeepProviderService {
   constructor(options){this.options=options;this.cache=new Map();this.pending=new Map();}
@@ -52,7 +60,7 @@ export class NeuralDeepProviderService {
     catch(error){return this.result('error',null,null,{error:providerCredentialError(error)});}
     if(!key)return this.result('not-configured','provider_pending_auth',null);
     const identity=createHash('sha256').update(key+'\0'+modelId).digest('hex'),cached=this.cache.get(identity);
-    if(cached && Date.now()-cached.at<15000)return cached.result;
+    if(!this.options.verifyBilling && cached && Date.now()-cached.at<15000)return cached.result;
     if(this.pending.has(identity))return this.pending.get(identity);
     const pending=this.probe(key,modelId).then(result=>{this.cache.clear();this.cache.set(identity,{at:Date.now(),result});return result;}).finally(()=>this.pending.delete(identity));
     this.pending.set(identity,pending);return pending;
@@ -62,7 +70,7 @@ export class NeuralDeepProviderService {
     let version=null;
     try{
       const [installed,account,payload]=await Promise.all([
-        this.cli(),loadNeuralDeepAccountSnapshot({stateRoot:this.options.stateRoot,privateRoot:this.options.privateRoot,token:key,fetchImpl:this.options.fetchImpl}),
+        this.cli(),loadNeuralDeepAccountSnapshot({stateRoot:this.options.stateRoot,privateRoot:this.options.privateRoot,token:key,fetchImpl:this.options.fetchImpl,verifyBilling:this.options.verifyBilling}),
         providerJson('https://api.neuraldeep.ru/v1/models',{headers:{authorization:'Bearer '+key},fetchImpl:this.options.fetchImpl}),
       ]);
       version=installed;const models=normalizeNeuralDeepModels(payload),model=models.find(row=>row.id===modelId),limits=account.limits;
@@ -73,11 +81,18 @@ export class NeuralDeepProviderService {
       if(!limits || account.sections.limits.stale || limits.decision.canRequest===null || !Number.isSafeInteger(limits.parallelLimit) || limits.parallelLimit<1 || limits.parallelLimit>64)return this.result('configured','provider_limits_unknown',version,extra);
       if(limits.keyStatus!=='ok')return this.result('pending-auth','provider_pending_auth',version,extra);
       if(limits.decision.canRequest!==true)return this.result('rate-limited','provider_rate_limited',version,extra);
+      if (this.options.verifyBilling && !account.billingVerified) return this.result('configured','provider_limits_unknown',version,extra);
+      if (this.options.textOnly && account.sections.public.available && !account.sections.public.stale && ['subscription','wallet'].includes(limits.billingMode))
+        extra.textModels=models.filter(row=>row.available!==false && (!row.inputModalities || row.inputModalities.includes('text')) && billingAccess(account,row));
       if(!model || model.available===false)return this.result('configured','provider_model_unavailable',version,extra);
       if(!account.sections.public.available || account.sections.public.stale || !['subscription','wallet'].includes(limits.billingMode))return this.result('configured','provider_limits_unknown',version,extra);
-      const price=account.walletPrices.find(row=>row.model===modelId),walletOnly=model.requiresWallet || price?.premium===true || price?.openRouter===true;
-      const allowance=limits.specialAllowances?.some(row=>row.name===modelId && row.active && typeof row.remaining==='number' && row.remaining>0);
-      if(walletOnly && !allowance && (limits.billingMode!=='wallet' || !(limits.wallet?.balanceRub>0)))return this.result('billing-required','provider_billing_required',version,extra);
+      const access=billingAccess(account,model);
+      if (!access) return this.result('billing-required','provider_billing_required',version,extra);
+      if (this.options.textOnly) {
+        if (!extra.textModels?.some(row=>row.id===modelId)) return this.result('configured','provider_model_unavailable',version,extra);
+        return this.result('ready',null,version,{...extra,billing:{...extra.billing,access},
+          capabilities:{...capabilities(),resume:false,sandbox:'unavailable',contextTokens:model.contextTokens,outputTokens:model.outputTokens}});
+      }
       if(!model.tools)return this.result('configured','provider_tools_unverified',version,extra);
       let transport=null;
       if(this.options.requireCli!==false)try{transport=readAttachmentTransport({...this.options,cliVersion:version});}catch{/* A damaged image proof does not disable text tasks. */}

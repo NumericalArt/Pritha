@@ -1,15 +1,19 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, constants, openSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { ProviderChatRegistry } from './provider-chat-registry.mjs';
+import { isWorkspaceSessionClient, ProviderChatRegistry } from './provider-chat-registry.mjs';
 import {normalizeChatSubject,normalizeFactoryIntent} from './chat-subject.mjs';
 import { ExecutionCoordinator } from './execution-coordinator.mjs';
 import { callExecutionChannel, executionChannelView, registerExecutionChannel } from './execution-channel.mjs';
-import { inspectTaskWorkspace, prepareTaskWorkspace, taskWorkspaceResources, verifyTaskWorkspace } from './task-workspace.mjs';
+import { assertHandoffTurnSettled, inspectTaskWorkspace, prepareTaskWorkspace, taskWorkspaceResources, verifyHandoffWorkspace, verifyTaskWorkspace } from './task-workspace.mjs';
 import { privateStateDirectory, privateStateFile } from './private-state-path.mjs';
 import { providerProcessTreesExited } from './provider-process-proof.mjs';
+import {directToolSchemas} from '../openai-compatible/direct-tools.mjs';
+import { neuralDeepExecutionProfile } from '../neuraldeep/model-execution-profile.mjs';
+import { PROVIDER_HOST_TOOL_DEFINITIONS, settledHandoffTool } from './provider-host-tools.mjs';
+import { readAcpTurn } from './acp/client.mjs';
 import { ProviderApprovalBroker,answerProviderRequest,pendingProviderRequests,expireProviderRequests } from './provider-approvals.mjs';
-import { normalizeProviderPreset } from './provider-profile.mjs';
+import { DIRECT_CHAT_TRANSPORT, DIRECT_AGENT_TRANSPORT, isLightweightTransport, isTaskChatTransport, normalizeProviderPreset } from './provider-profile.mjs';
 import { VoiceTopicBindings } from './voice-topic-bindings.mjs';
 import {resolveProviderAgentWorkspace} from './provider-agent-workspace.mjs';
 import {voiceFactoryPaths,prepareFactoryBinding,factoryDraftReceipt,readFactoryConversation} from '../agents-mother/voice-factory-state.mjs';
@@ -107,12 +111,75 @@ export class ProviderTaskRuntime {
     if(JSON.stringify(links)!==JSON.stringify(binding.taskLinks))this.registry.mutate(chat,current=>({...current,taskLinks:links}));
     return links;
   }
+  workspaceObservations(chat,turnId) {
+    if (!isWorkspaceSessionClient(this.require(chat).clientThreadId)) return {commands:[],recoveredFiles:[]};
+    const receipts=this.execution.listIntents({kind:'provider-tool',chatId:chat,turnId,limit:1000});
+    if (receipts.length===1000) throw failure('conversation_history_gap','The tool receipts must be reconciled before the history can be sealed.');
+    const commands=receipts.filter(row=>row.tool==='run_command' && row.exitConfirmed===true && ['completed','failed'].includes(row.state)
+      && row.commandObservation && row.commandObservation.operationId===row.operationId).map(row=>row.commandObservation);
+    const recoveredFiles=receipts.filter(row=>row.recoveredFileChange && row.state==='completed' && row.recoveredFileChange.operationId===row.operationId).map(row=>row.recoveredFileChange);
+    const observations=receipts.flatMap(row=>{
+      if (row.state==='declined' && row.exitConfirmed===true && ['edit_file','write_file','run_command'].includes(row.tool))
+        return [{kind:'declined_operation',operationId:row.operationId,tool:row.tool}];
+      const change=row.fileObservation ?? row.recoveredFileChange;
+      return change && row.state==='completed' && change.operationId===row.operationId ?
+        [{kind:'verified_file_change',...change}] : [];
+    });
+    return {commands,recoveredFiles,observations};
+  }
   activeIntent(chat){return this.execution.listIntents({kind:'turn',states:activeStates,limit:1000}).find(row=>row.chatId===chat) || null;}
   async workspacePreview(){return inspectTaskWorkspace(this.root);}
+  workspaceForHandoff(chatId) {
+    const binding = this.require(chatId);
+    assertHandoffTurnSettled(this.execution, chatId);
+    if (binding.origin !== 'chat' || binding.workspacePath !== binding.workspace?.cwd) throw failure('conversation_scope_unavailable');
+    return verifyHandoffWorkspace(this.execution, binding.workspace, this.root, binding.executionConfig.sandbox);
+  }
+  checkHandoffTools(capabilities) {
+    if (!['neuraldeep','claude','deepseek','google'].includes(this.connectorId) || this.options.configuration().sandbox !== 'workspace-write') {
+      throw failure('workspace_handoff_read_only', 'The destination needs workspace-write access to edit files in this thread.', 422);
+    }
+    if (capabilities && (capabilities.tools !== true || capabilities.approvals !== true || capabilities.sandbox !== 'host-enforced')) {
+      throw failure('workspace_handoff_tools_unavailable', 'The destination needs host-enforced tools and approval requests for this workspace.', 422);
+    }
+  }
+  async workspaceHandoffProfile(pinned, route) {
+    this.checkHandoffTools();
+    if (route && !(this.connectorId==='deepseek' && ['deepseek-harness','codex-cli'].includes(route.transport) || this.connectorId==='google' && route.transport==='antigravity-cli'))
+      throw failure('provider_transport_unavailable');
+    const config = {...this.options.configuration(), ...(route ? {transport:route.transport} : {}), ...(route?.modelId ? {modelId:route.modelId} : {})};
+    const executionConfig = pinned || (this.options.resolveConfiguration ? await this.options.resolveConfiguration(config) : config);
+    if (route && ((executionConfig.transport ?? 'codex-cli') !== route.transport ||
+        route.modelId && executionConfig.modelId !== route.modelId ||
+        route.connectionIdentity && executionConfig.credentialIdentity !== route.connectionIdentity))
+      throw failure('runtime_identity_mismatch','The saved provider account or model has changed.');
+    const capabilities = await this.options.preflight({connectorId:this.connectorId, modelId:executionConfig.modelId, executionConfig}, {phase:'create'});
+    this.checkHandoffTools(capabilities || {});
+    return {executionConfig, capabilities};
+  }
+  /** Host-only destination creation. The ordinary create API always allocates its own workspace. */
+  async prepareWorkspaceSession(clientId, workspace, route) {
+    if (!isWorkspaceSessionClient(clientId)) throw failure('invalid_request');
+    return this.execution.withMutation('provider-create:' + this.connectorId + ':' + clientId, async () => {
+      await verifyHandoffWorkspace(this.execution, workspace, this.root, 'workspace-write');
+      const request = {source:'workspace-handoff', workspaceId:workspace.id, ...(route ? {route} : {})};
+      const existing = this.registry.findByClient(clientId);
+      if (existing && (existing.createHash !== hash(request) || existing.workspacePath !== workspace.cwd)) throw failure('idempotency_conflict');
+      const {executionConfig, capabilities} = await this.workspaceHandoffProfile(existing?.executionConfig,route);
+      if (existing) return existing.chatId;
+      return this.registry.create({clientThreadId:clientId, request, modelId:executionConfig.modelId,
+        effortId:executionConfig.reasoningEffort, timeoutMs:executionConfig.timeoutMs, workspace, workspacePath:workspace.cwd,
+        capabilitySnapshot:capabilities, executionConfig}).binding.chatId;
+    });
+  }
   setFactoryTokenLimit(chat,change){
     return setBoundFactoryTokenLimit({root:this.root,stateRoot:this.stateRoot,connectorId:this.connectorId,coordinator:this.execution,agentParent:this.options.agentParent},this.require(chat),change);
   }
   async create(input,{voice}={}){
+    const direct=isLightweightTransport(input?.transport);
+    if(input?.transport!==undefined && !isTaskChatTransport(this.connectorId,input.transport))throw failure('provider_transport_unavailable','Choose a supported Task Chat transport.',422);
+    if(direct && (voice || input.factoryIntent || input.subject || input.workspace?.agentId || input.workspace?.factorySlug))
+      throw failure('provider_scope_unavailable','Use an agent harness for a factory or child workspace.',422);
     const intent=normalizeFactoryIntent(input?.factoryIntent);
     if(intent && (Object.keys(input).some(key=>!['factoryIntent','clientThreadId','source','title','settings','workspace','subject','initialTurn'].includes(key)) || voice || input.subject!=null || input.workspace && (Object.keys(input.workspace).some(key=>key!=='mode') || input.workspace.mode!=='read-only')))
       throw failure('factory_intent_invalid','Create a new agent separately from subject context and workspace settings.',400);
@@ -120,6 +187,7 @@ export class ProviderTaskRuntime {
     const factorySlug=input?.workspace?.factorySlug;
     if(factorySlug!==undefined && (!voice || subject?.slug!==factorySlug || subject.phase!=='interview' || input.workspace.mode!=='read-only' || input.workspace.agentId || input.workspace.baseRevision))throw failure('voice_factory_subject_binding_required');
     const requestedFactorySlug=intent?.slug || factorySlug;
+    if(this.connectorId==='google' && (voice || requestedFactorySlug))throw failure('provider_scope_unavailable','Google Antigravity currently supports Task Chat workspaces.',422);
     const child=input?.workspace?.agentId===undefined?null:resolveProviderAgentWorkspace({root:this.root,stateRoot:this.stateRoot,agentParent:this.options.agentParent},input.workspace.agentId);
     if(child && child.agentId!==input.workspace.agentId)throw failure('provider_agent_workspace_identity');
     if(!validClient(input?.clientThreadId) || input.source!=='chat' || (input.workspace?.mode!==undefined && !['isolated','configured','read-only'].includes(input.workspace.mode)))throw failure('invalid_request','A valid chat request is required.',400);
@@ -137,9 +205,9 @@ export class ProviderTaskRuntime {
       const current=this.options.configuration(),config=voicePreset?{...voicePreset,sandbox:current.sandbox}:current;
       if(voice && input.workspace?.mode==='isolated' && config.sandbox!=='workspace-write')throw failure('voice_workspace_write_unavailable');
       const modelId=input.settings?.modelId || config.modelId;
-      const sandbox=factory || input.workspace?.mode==='read-only' ? 'read-only' : config.sandbox || 'read-only';
+      const sandbox=input.transport===DIRECT_CHAT_TRANSPORT || factory || input.workspace?.mode==='read-only' ? 'read-only' : config.sandbox || 'read-only';
       if(!['read-only','workspace-write'].includes(sandbox))throw failure('provider_sandbox_invalid','This provider requires a bounded workspace sandbox.');
-      let executionConfig={...config,modelId,sandbox,reasoningEffort:input.settings?.effortId || config.reasoningEffort};
+      let executionConfig={...config,...(direct?{transport:input.transport}:{}),modelId,sandbox,reasoningEffort:input.settings?.effortId || config.reasoningEffort};
       if(this.options.resolveConfiguration)executionConfig=await this.options.resolveConfiguration(executionConfig);
       const capabilities=await this.options.preflight({connectorId:this.connectorId,modelId:executionConfig.modelId,executionConfig},{phase:'create'});
       if(factory && (capabilities.approvals!==true || capabilities.tools!==true))throw failure('voice_factory_tools_unavailable');
@@ -186,6 +254,8 @@ export class ProviderTaskRuntime {
   }
   validateTurn(binding,input){
     if(input && ['subject','factoryIntent','workspace'].some(key=>Object.hasOwn(input,key)))throw failure('runtime_identity_mismatch','This chat retains its original subject and factory phase.');
+    if(input?.transport!==undefined || input?.settings?.transport!==undefined)throw failure('runtime_identity_mismatch','Transport is bound when this chat is created.');
+    if(isLightweightTransport(binding.executionConfig.transport) && input?.attachments?.length)throw failure('provider_attachments_unverified','Paste attachment text into this chat or use a file in its workspace.',422);
     const text=providerTurnText(input);
     factoryControlInput(binding,input);
     if(binding.archived)throw failure('chat_archived','Restore this chat before sending a message.');
@@ -203,7 +273,7 @@ export class ProviderTaskRuntime {
     if(expected && JSON.stringify(expected)!==JSON.stringify(receipt))throw failure('attachment_integrity_failed','The accepted attachment references changed. Your message and originals have been kept.');
     await transport.validate({binding,files,historicalImages,historicalAttachments,path:binding.nativeThreadId?'resume':'initial',phase});
     if(retain && ids.length)await store.retain(ids);
-    return {files,receipt};
+    return {files,receipt,promptBytes:phase==='turn' && transport.prompt ? Buffer.byteLength(transport.prompt(files,historicalImages)) : 0};
   }
   async start(chat,input,{fromQueue}={}){
     return this.execution.withMutation('provider-admission:'+chat,async()=>{
@@ -219,14 +289,23 @@ export class ProviderTaskRuntime {
       let intent=this.execution.reserveIntent(key,requestHash,{kind:'turn',connectorId:this.connectorId,chatId:chat,clientMessageId:input.clientMessageId}).intent;
       if(!['reserved','not_dispatched'].includes(intent.state))throw failure('fallback_confirmation_required','The original dispatch is unconfirmed and will not be repeated.');
       if(queue?.attachmentReceipt && intent.attachmentReceipt && JSON.stringify(queue.attachmentReceipt)!==JSON.stringify(intent.attachmentReceipt))throw failure('attachment_integrity_failed');
-      await verifyTaskWorkspace(binding.workspace);
+      const handedOff = isWorkspaceSessionClient(binding.clientThreadId);
+      if (handedOff) await this.workspaceForHandoff(chat);
+      else await verifyTaskWorkspace(binding.workspace);
       if(binding.workspace.agentId){
         const child=resolveProviderAgentWorkspace({root:this.root,stateRoot:this.stateRoot,agentParent:this.options.agentParent},binding.workspace.agentId);
         if(child.agentId!==binding.workspace.agentId || child.source!==binding.workspace.source)throw failure('provider_agent_workspace_identity');
       }
       const capabilities=await this.options.preflight(binding,{phase:'turn'});
+      if (handedOff) this.checkHandoffTools(capabilities || {});
       if(binding.workspace.factorySlug && (capabilities.approvals!==true || capabilities.tools!==true))throw failure('voice_factory_tools_unavailable');
       const attachments=await this.attachmentInput(binding,input,{phase:'turn',expected:queue?.attachmentReceipt || intent.attachmentReceipt,retain:true});
+      const profile=this.connectorId==='neuraldeep' ? neuralDeepExecutionProfile(binding.modelId) : null;
+      const contextCosts={inputBytes:Buffer.byteLength(text),contextTokens:capabilities.contextTokens || profile?.declaredContextTokens,
+        outputTokens:Math.min(capabilities.outputTokens || profile?.applicationOutputCap || 8192,profile?.applicationOutputCap || Infinity),
+        toolBytes:binding.executionConfig.transport===DIRECT_CHAT_TRANSPORT?0:binding.executionConfig.transport===DIRECT_AGENT_TRANSPORT?Buffer.byteLength(JSON.stringify(directToolSchemas(binding.executionConfig.sandbox))):Buffer.byteLength(JSON.stringify(PROVIDER_HOST_TOOL_DEFINITIONS))+2048,attachmentBytes:attachments.files.reduce((sum,file)=>sum+file.view.size,0)};
+      const manifestBytes=attachments.promptBytes || 0;
+      await this.handoffs?.preflight(chat,input.clientMessageId,{...contextCosts,inputBytes:contextCosts.inputBytes+manifestBytes+(manifestBytes ? 4 : 2)});
       if(attachments.files.length && !intent.attachmentReceipt)intent=this.execution.updateIntent(key,{attachmentReceipt:attachments.receipt},intent.revision);
       const lease=this.execution.claim(['provider-thread:'+this.registry.scope+':'+chat,'chat-binding:'+chat],key,{kind:'turn',capacity:this.execution.admission().capacity,detail:{chatId:chat,connectorId:this.connectorId,intentKey:key}});
       // All slots taken is a wait, not a conflict: the caller queues the message for a free slot.
@@ -251,7 +330,7 @@ export class ProviderTaskRuntime {
         const {turn,created}=this.registry.reserveTurn(chat,{clientMessageId:input.clientMessageId,text,request:input,attachments:attachments.receipt.originals});
         if(!created){lease.release();return {accepted:{turn:providerTurnView(turn),streamUrl:streamUrl(chat)},replayed:true};}
         this.execution.updateIntent(key,{state:'dispatching',turnId:turn.turnId,owner:lease.owner,generation:lease.generation},intent.revision);
-        const active={chat,turnId:turn.turnId,clientMessageId:input.clientMessageId,key,lease,capabilities,controller:new AbortController(),run:null,identity:null,started:false,stopping:false,finished:false};
+        const active={chat,turnId:turn.turnId,clientMessageId:input.clientMessageId,key,lease,capabilities,contextCosts,controller:new AbortController(),run:null,identity:null,started:false,stopping:false,finished:false};
         this.active.set(chat,active);
         if(capabilities.approvals===true)active.approvals=new ProviderApprovalBroker({coordinator:this.execution,chatId:chat,turnId:turn.turnId,lease,signal:active.controller.signal,emit:()=>this.emit(chat,'history.changed',{})});
         active.cleanup=registerExecutionChannel(this.execution,channelKey(chat),{view:()=>active.finished?null:{turnId:active.turnId,steer:capabilities.steer===true,interrupt:true},call:request=>this.controlOwned(active,request)});
@@ -265,6 +344,11 @@ export class ProviderTaskRuntime {
     });
   }
   async launch(binding,active,text,attachments){
+    const verifyWorkspaceAccess = isWorkspaceSessionClient(binding.clientThreadId) ? async () => {
+      this.checkHandoffTools(active.capabilities);
+      await verifyHandoffWorkspace(this.execution,binding.workspace,this.root,binding.executionConfig.sandbox);
+      active.lease.assertOwned();
+    } : undefined;
     let journal,delivery,completedResult;
     try{
       const factoryBudget=binding.workspace.factorySlug?new FactoryBudget({root:this.root,stateRoot:this.stateRoot,agentParent:this.options.agentParent,
@@ -300,6 +384,9 @@ export class ProviderTaskRuntime {
       const deadline=Date.now()+binding.timeoutMs;
       const portSelection=this.connectorId==='local' && binding.origin==='chat' && binding.workspace.factorySlug
         ?{readRequestedFactoryPort:()=>this.registry.requestedFactoryPort(binding,active.turnId)}:{};
+      const handoff=this.handoffs?.prepare(active.chat,active.clientMessageId,{...active.contextCosts,
+        inputBytes:active.contextCosts.inputBytes+Buffer.byteLength(delivery.prompt || '')+(delivery.prompt ? 4 : 2)});
+      active.handoff=Boolean(handoff);
       let recovery=0,result;
       for(;;){
       const attempt=recovery;
@@ -308,6 +395,7 @@ export class ProviderTaskRuntime {
       active.run=await this.options.launch({...binding.executionConfig,root:this.root,stateRoot:this.stateRoot,privateRoot:path.join(this.privateRoot,this.connectorId),cwd:binding.workspacePath,
         ...(reservedAccounting?{tokenBudget:factoryBudget.check().remainingTokens,onBudgetCheckpoint:snapshot=>factoryBudget.checkpoint(accountingId,'preparation',snapshot)}:{}),
         ...(!reservedAccounting && factoryBudget?{onNativeUsage:nativeUsage}:{}),
+        ...(isLightweightTransport(binding.executionConfig.transport)?{chatId:binding.chatId,loadHistory:budget=>this.registry.history.directChatHistory(binding.chatId,active.turnId,budget)}:{}),
         modelContextTokens:active.capabilities.contextTokens,maxOutputTokens:active.capabilities.outputTokens,
         reasoningControl:active.capabilities.reasoningControl,
         model:binding.modelId,effort:binding.effortId,timeoutMs:recovery?Math.max(1,deadline-Date.now()):binding.timeoutMs,resume:(recovery?this.require(active.chat).nativeThreadId:binding.nativeThreadId) || undefined,prompt:recovery
@@ -315,15 +403,16 @@ export class ProviderTaskRuntime {
             ?'the last completed response requested an undeclared tool. The host rejected that call without executing it and recorded the response usage. Use only tools actually declared in this session; do not invent tool names or namespaces. '
             :'the last completed provider response contained no usable answer or tool call. ')
             +'Continue the saved factory in this same session. Read factory status first, keep the original brief and selected child model, and take the next valid step. Copy explicit requested port, child model and response limits into the proposal. Before scaffold, correct Pritha-owned preparation with factory_propose when status.proposalRevision.available is true; the host retains prior versions and usage. Preserve user-reviewed documents, completed operations and protected evidence; do not restart creation.'
-          :[text,delivery.prompt,binding.workspace.factorySlug?'Use factory_step for this exact child. Read status first and resume the saved phase; never restart or ask again to approve an accepted document. Read workflowBudget and recommendedBuildBudget from status. Size the build to the work and the available shared allowance. When the host needs an operator decision, end the turn. Progress is available in Task Chat without another model request. For a new local API agent use factory_propose with a complete brief, proposed build limits and product examples; each example.functions lists one-based brief.coreFunctions indexes. The host records Contract and Outcome as Pritha decisions under this creation request; no extra user votes for the standard local proposal. Legacy/custom workflows retain their existing decisions. Use factory_continue for a saved structured proposal. Custom non-API workflows retain init and the low-level tools. Review the saved memory research, call research_decide with your implementation rationale, then scaffold, build and repair. External source checks are optional for the supported local profile: consult primary documentation when it resolves a concrete uncertainty, not a mandatory topic checklist. For a deterministic local HTTP/CLI product set childModelProvider and childModelId to none with no repository adoption. The host supplies operation IDs. Consult continued results before selecting the next step. If you choose external research, read its relevant pages and cite actual passages; never claim an unavailable source was verified. A failed optional source does not prevent research_decide and implementation. Give the verified directory, first-use command and observed output. General workspace tools cannot write factory state. Final operator acceptance remains separate.':''].filter(Boolean).join('\n\n'),
+          :[handoff?.text,text,delivery.prompt,binding.workspace.factorySlug?'Use factory_step for this exact child. Read status first and resume the saved phase; never restart or ask again to approve an accepted document. Read workflowBudget and recommendedBuildBudget from status. Size the build to the work and the available shared allowance. When the host needs an operator decision, end the turn. Progress is available in Task Chat without another model request. For a new local API agent use factory_propose with a complete brief, proposed build limits and product examples; each example.functions lists one-based brief.coreFunctions indexes. The host records Contract and Outcome as Pritha decisions under this creation request; no extra user votes for the standard local proposal. Legacy/custom workflows retain their existing decisions. Use factory_continue for a saved structured proposal. Custom non-API workflows retain init and the low-level tools. Review the saved memory research, call research_decide with your implementation rationale, then scaffold, build and repair. External source checks are optional for the supported local profile: consult primary documentation when it resolves a concrete uncertainty, not a mandatory topic checklist. For a deterministic local HTTP/CLI product set childModelProvider and childModelId to none with no repository adoption. The host supplies operation IDs. Consult continued results before selecting the next step. If you choose external research, read its relevant pages and cite actual passages; never claim an unavailable source was verified. A failed optional source does not prevent research_decide and implementation. Give the verified directory, first-use command and observed output. General workspace tools cannot write factory state. Final operator acceptance remains separate.':''].filter(Boolean).join('\n\n'),
         // The host pins the Voice search intent in this turn's hashed request,
         // including queued/resumed delivery. Never infer it from an assembled prompt.
         searchUserText:binding.origin==='voice'?(typeof attachments.input.voiceSearchText==='string'?attachments.input.voiceSearchText.slice(0,16000):'Do not browse.'):text,
         ...(binding.subject?{factorySubject:binding.subject}:{}),
         images:delivery.images || [],...(delivery.attachmentManifest?{attachmentManifest:delivery.attachmentManifest}:{}),signal:active.controller.signal,
         ...(delivery.hostAttachments?{hostAttachments:delivery.hostAttachments}:{}),
-        ...(active.approvals?{hostExecutionContext:{coordinator:this.execution,chatId:active.chat,turnId:active.turnId,lease:active.lease,...portSelection,...(!reservedAccounting && factoryBudget?{onToolActivity:toolActivity}:{}),...(binding.workspace.factorySlug?{factory:{creationMode:'model-led',slug:binding.workspace.factorySlug,target:binding.workspace.factoryTarget,agentParent:this.options.agentParent,preset:binding.executionConfig,model:binding.modelId,effort:binding.effortId}}:{})},approve:request=>active.approvals.ask(request),cancelPendingApprovals:()=>active.approvals.close()}:{}),
+        ...(active.approvals?{hostExecutionContext:{coordinator:this.execution,chatId:active.chat,turnId:active.turnId,lease:active.lease,verifyWorkspaceAccess,...portSelection,...(!reservedAccounting && factoryBudget?{onToolActivity:toolActivity}:{}),...(binding.workspace.factorySlug?{factory:{creationMode:'model-led',slug:binding.workspace.factorySlug,target:binding.workspace.factoryTarget,agentParent:this.options.agentParent,preset:binding.executionConfig,model:binding.modelId,effort:binding.effortId}}:{})},approve:request=>active.approvals.ask(request),cancelPendingApprovals:()=>active.approvals.close()}:{}),
         beforeStart:async proof=>{
+          if (verifyWorkspaceAccess) await verifyWorkspaceAccess();
           active.lease.assertOwned();
           if(binding.profileIdentity && binding.profileIdentity!==proof.identity || recovery && active.identity!==proof.identity)throw failure('runtime_identity_mismatch');
           active.identity=proof.identity;
@@ -335,7 +424,7 @@ export class ProviderTaskRuntime {
         onEvent:event=>this.handleEvent(binding,active,event,attempt),
         beforeRequest:()=>{active.lease.assertOwned();if(active.controller.signal.aborted)throw failure('operator_cancel');factoryBudget?.check();return this.options.beforeRequest?.(binding,active);},
         onProviderRequest:event=>{
-          if(event.method==='POST' && event.path==='/v1/responses'){
+          if(event.method==='POST' && (event.path==='/v1/responses' || isLightweightTransport(binding.executionConfig.transport) && event.path==='/v1/chat/completions' || binding.executionConfig.transport==='deepseek-harness' && event.path==='/v1/messages')){
             const row=this.execution.getIntent(active.key),count=(row.providerRequests || 0)+1;
             const observed=event.upstreamAttempted===false || event.usage && event.usageKnown!==false && Number.isSafeInteger(event.usage.inputTokens) && Number.isSafeInteger(event.usage.outputTokens);
             const total={...(row.providerUsage || {inputTokens:0,outputTokens:0,cachedInputTokens:0,reasoningTokens:0,totalTokens:0})};
@@ -381,6 +470,8 @@ export class ProviderTaskRuntime {
     }catch(error){
       const exited=completedResult?.processTreeExited===true || error?.processTreeExited===true || (error?.processTreeExited!==false && !active.started && !active.run);
       await delivery?.hostAttachments?.close();await this.cleanupAttachmentDelivery(active.key,exited);
+      if (active.handoff && exited && (!active.started && !active.run ||
+          ['deepseek-harness','antigravity-cli'].includes(binding.executionConfig?.transport) && error.promptNotSent===true)) this.handoffs.notSent(active.chat,active.clientMessageId);
       this.finish(active,{ok:false,errorCode:safeCode(error),processTreeExited:exited});
     }finally{if(journal!==undefined)closeSync(journal);}
   }
@@ -400,9 +491,22 @@ export class ProviderTaskRuntime {
       this.registry.pinSession(active.chat,event.thread_id,active.identity);
       this.execution.updateIntent(active.key,{state:'running',nativeThreadId:event.thread_id});
     }
+    if (active.handoff && this.require(active.chat).nativeThreadId && ['item.started','item.completed'].includes(event.type)
+        && ['agent_message','mcp_tool_call'].includes(event.item?.type)) this.handoffs.confirm(active.chat,active.clientMessageId);
     if(['item.started','item.updated','item.completed'].includes(event.type)){
       const normalized=this.options.normalizeEvent?.(active,event,binding);
       if(normalized){
+        // The CLI reports a rejected MCP request as a failed tool call. Use the
+        // host decision for the exact operation when displaying this handoff.
+        const call = event.item;
+        if (isWorkspaceSessionClient(binding.clientThreadId) && event.type === 'item.completed' && normalized.item.kind === 'tool'
+            && call.server === 'pritha' && validClient(call.arguments?.operation_id)) {
+          const receipt = this.execution.getIntent('provider-tool:'+active.turnId+':'+call.arguments.operation_id);
+          if (receipt?.chatId === active.chat && receipt.tool === call.tool && receipt.state === 'declined' && receipt.hash === hash([call.tool,call.arguments])) {
+            normalized.item = {...normalized.item,status:'declined',summary:'Declined by the operator.'};
+            normalized.originalText = 'The operator declined this action.';
+          }
+        }
         // Native CLI item numbers may restart at zero when the same session is
         // resumed. Keep earlier output instead of overwriting its history item.
         if(recovery){const id='continuation_'+recovery+'_'+normalized.item.id;
@@ -417,11 +521,33 @@ export class ProviderTaskRuntime {
     if(active.finished)return;
     active.finished=true;
     const exited=result.processTreeExited===true;
+    if (active.handoff && exited && result.sessionId && result.sessionId===this.require(active.chat).nativeThreadId) {
+      if (result.ok) this.handoffs.confirm(active.chat,active.clientMessageId);
+      else if (['deepseek-harness','antigravity-cli'].includes(this.require(active.chat).executionConfig?.transport) && result.promptNotSent===true)
+        this.handoffs.notSent(active.chat,active.clientMessageId);
+      else if (this.connectorId==='deepseek') {
+        // Settle only a single attempt with a matching durable host receipt.
+        // A timeout, broken stream or ambiguous process still needs reconciliation.
+        const row=this.execution.getIntent(active.key),receipt=row.lastProviderRequest;
+        if (row.providerRequests===1 && receipt?.errorCode===result.errorCode) {
+          if (receipt.upstreamAttempted===false) this.handoffs.notSent(active.chat,active.clientMessageId);
+          else if (['provider_model_identity_mismatch','provider_pending_auth','provider_billing_required','provider_rate_limited'].includes(receipt.errorCode))
+            this.handoffs.rejectDelivery(active.chat,active.clientMessageId);
+        }
+      }
+    }
     const status=!exited?'failed':active.stopping || result.errorCode==='operator_cancel'?'interrupted':result.ok?'completed':'failed';
     const code=exited ? result.errorCode || 'provider_runtime_failed' : 'provider_process_exit_unconfirmed';
     // A turn that used up its time is not a provider error (2026-11-16).
     const timeLimit='This turn reached its time limit (Task timeout in Settings) and stopped before its next model request. Everything done so far is saved, including completed factory steps. Send a message in this chat to continue from where it stopped.';
     const factoryMessages={
+      provider_input_limit:'This request exceeds the available model context. Use a smaller message or a shorter file window.',
+      provider_tool_call_limit:'This turn reached its workspace tool limit. Review its results and send another message to continue.',
+      provider_tool_duplicate_call:'The model repeated a tool call ID. The host stopped the turn to keep its operations distinct.',
+      provider_response_incomplete:'The model stream ended before it confirmed a complete answer. The received text is saved.',
+      provider_output_limit:'The model reached its response limit. The received text is saved.',
+      acp_reconciliation_required:'The harness did not confirm the end of this turn. Its history and host tool receipts are available for reconciliation.',
+      acp_handoff_required:'The saved harness session could not be restored. Return to the previous session or start a new segment with selected context.',
       provider_iteration_deadline:timeLimit,iteration_deadline:timeLimit,job_deadline:timeLimit,
       factory_attempt_active:'An earlier creation attempt is still running or awaiting reconciliation. Open its chat and stop or finish that attempt before continuing here.',
       factory_attempt_moved:'This unfinished creation has continued in a newer chat. Open that chat to continue; its history and total usage are preserved.',
@@ -442,8 +568,10 @@ export class ProviderTaskRuntime {
     const factory=status==='completed' && binding.workspace.factorySlug
       ? factoryDraftReceipt({root:this.root,stateRoot:this.stateRoot,agentParent:this.options.agentParent,slug:binding.workspace.factorySlug,chatId:binding.chatId,connectorId:this.connectorId}) : undefined;
     this.registry.updateTurn(active.chat,active.turnId,row=>({...row,status,error,completedAt:stamp(),usage:result.usage || null,...(factory?{factoryDraftReceipt:factory}:{})}));
-    this.registry.mutate(active.chat,row=>({...row,lastStatus:exited?'idle':'system_error',updatedAt:stamp()}));
-    this.execution.updateIntent(active.key,{state:exited?status:'unknown',exitConfirmed:exited,errorCode:error?.code || null});
+    const settled=exited && !result.deliveryUnconfirmed;
+    this.registry.mutate(active.chat,row=>({...row,lastStatus:settled?'idle':'system_error',updatedAt:stamp()}));
+    this.execution.updateIntent(active.key,{state:settled?status:'unknown',exitConfirmed:exited,errorCode:error?.code || null,
+      ...(result.deliveryUnconfirmed?{acpTurnUnconfirmed:true}:{})});
     active.approvals?.close();active.cleanup?.();this.active.delete(active.chat);
     if(exited)active.lease.release();
     this.emit(active.chat,'turn.'+status,{turn:providerTurnView(this.registry.turn(active.chat,active.turnId))},{turnId:active.turnId});
@@ -472,15 +600,42 @@ export class ProviderTaskRuntime {
       catch(error){this.execution.updateIntent(key,{state:'unknown'});throw failure('control_delivery_unknown','The owner did not confirm this control. It will not be repeated.');}
     });
   }
+  reconcileHandoffTools(chat) {
+    if (!isWorkspaceSessionClient(this.require(chat).clientThreadId)) return;
+    const rows=this.execution.listIntents({kind:'provider-tool',chatId:chat,states:['unknown','running'],limit:1000});
+    for (const row of rows) {
+      const [parent]=this.execution.listIntents({kind:'turn',chatId:chat,turnId:row.turnId,states:['completed','interrupted','failed'],limit:1});
+      if (parent?.exitConfirmed!==true) continue;
+      const receipt=settledHandoffTool({stateRoot:this.stateRoot,privateRoot:path.join(this.privateRoot,this.connectorId),connectorId:this.connectorId,cwd:this.require(chat).workspacePath},row);
+      if (receipt) {
+        this.execution.updateIntent('provider-tool:'+row.turnId+':'+row.operationId,receipt,row.revision);
+        this.handoffs?.confirm(chat,parent.clientMessageId);
+      }
+    }
+  }
   async reconcile(chat){
     this.require(chat);if(this.active.has(chat))return;
     return this.execution.withMutation('provider-reconcile:'+chat,async()=>{
-    const row=this.activeIntent(chat);if(!row)return;
+    const row=this.activeIntent(chat);if(!row){this.reconcileHandoffTools(chat);return;}
     let exited=false;
     try{exited=Boolean(row.processProof && (this.options.proveExit || providerProcessTreesExited)(row.processProof));}catch{/* Unknown coverage cannot release resources. */}
     if(!exited){
       if(!executionChannelView(this.execution,channelKey(chat)) && Date.now()-Date.parse(row.updatedAt)>5000){expireProviderRequests(this.execution,chat,row.turnId);if(row.state!=='unknown')this.execution.updateIntent(turnKey(chat,row.clientMessageId),{state:'unknown'});}
       return;
+    }
+    const acpTransport=this.require(chat).executionConfig?.transport;
+    if(['deepseek-harness','antigravity-cli'].includes(acpTransport)) {
+      if(row.acpTurnUnconfirmed && row.exitConfirmed) { this.execution.reconcileRelease(row.owner,row.generation); return; }
+      const saved=readAcpTurn({root:this.root,stateRoot:this.stateRoot,chatId:chat,segmentId:acpTransport,turnId:row.turnId});
+      if(row.acpTurnUnconfirmed || saved?.state==='awaiting_receipt'){
+        expireProviderRequests(this.execution,chat,row.turnId);
+        this.registry.updateTurn(chat,row.turnId,turn=>({...turn,status:'failed',completedAt:stamp(),
+          error:{code:'acp_reconciliation_required',message:'The harness ended before its turn receipt was confirmed.'}}));
+        this.registry.mutate(chat,binding=>({...binding,lastStatus:'system_error',updatedAt:stamp()}));
+        this.execution.updateIntent(turnKey(chat,row.clientMessageId),{state:'unknown',acpTurnUnconfirmed:true,exitConfirmed:true});
+        this.execution.reconcileRelease(row.owner,row.generation);
+        return;
+      }
     }
     await this.cleanupAttachmentDelivery(turnKey(chat,row.clientMessageId),true);
     expireProviderRequests(this.execution,chat,row.turnId);
@@ -488,6 +643,7 @@ export class ProviderTaskRuntime {
     this.registry.mutate(chat,binding=>({...binding,lastStatus:'idle',updatedAt:stamp()}));
     this.execution.updateIntent(turnKey(chat,row.clientMessageId),{state:'interrupted',exitConfirmed:true,recoveredAt:stamp()});
     this.execution.reconcileRelease(row.owner,row.generation);
+    this.reconcileHandoffTools(chat);
     this.emit(chat,'turn.interrupted',{turn:providerTurnView(this.registry.turn(chat,row.turnId))},{turnId:row.turnId});
     });
   }
@@ -529,8 +685,9 @@ export class ProviderTaskRuntime {
     if(row.state!=='cancelled'){
       if(!['queued','blocked'].includes(row.state))throw failure('queue_already_dispatching','This message has reached dispatch. Stop its exact turn instead.');
       this.execution.updateIntent(queueKey(chat,row.input.clientMessageId),{state:'cancelled'},revision);
+      this.emit(chat,'history.changed',{cancelledClientMessageId:row.input.clientMessageId});
     }
-    this.changed(chat);return this.queued(chat);
+    return this.queued(chat);
   }
   scheduleQueues(){
     if(this.stopped || this.queueTimer)return;

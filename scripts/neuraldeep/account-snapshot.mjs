@@ -318,7 +318,8 @@ export async function loadNeuralDeepAccountSnapshot(options = {}) {
   const failures = [];
 
   let limitsEntry = cached.credentialIdentity===credentialIdentity && credential ? cached.limits || null : null;
-  if (!fresh(limitsEntry?.fetchedAt, LIMITS_TTL_MS, nowMs)) {
+  let verifiedLimits=false, verifiedPrices=false;
+  if (options.verifyBilling || !fresh(limitsEntry?.fetchedAt, LIMITS_TTL_MS, nowMs)) {
     if (!credential) {
       failures.push({ class: "credentials", code: "neuraldeep_key_missing", status: null, retryAfter: null });
     } else {
@@ -327,6 +328,7 @@ export async function loadNeuralDeepAccountSnapshot(options = {}) {
           fetchedAt: nowIso,
           value: sanitizeNeuralDeepLimits(await fetchJson(new URL("/v1/limits", apiOrigin), { ...options, token: credential })),
         };
+        verifiedLimits=true;
       } catch (error) {
         failures.push(safeFailure(error));
       }
@@ -335,12 +337,14 @@ export async function loadNeuralDeepAccountSnapshot(options = {}) {
 
   const publicEntries = publicCacheEntries(cached.public);
   await Promise.all(Object.entries(PUBLIC_RESOURCES).map(async ([key, resource]) => {
-    if (fresh(publicEntries[key]?.fetchedAt, PUBLIC_ACCOUNT_TTL_MS, nowMs)) return;
+    const verifyPrices=options.verifyBilling && key==='walletPrices';
+    if (!verifyPrices && fresh(publicEntries[key]?.fetchedAt, PUBLIC_ACCOUNT_TTL_MS, nowMs)) return;
     try {
       publicEntries[key] = {
         fetchedAt: nowIso,
         value: resource.normalize(await fetchJson(new URL(resource.pathname, publicOrigin), { ...options, token: undefined })),
       };
+      if (verifyPrices) verifiedPrices=true;
     } catch (error) {
       failures.push(safeFailure(error));
     }
@@ -376,6 +380,7 @@ export async function loadNeuralDeepAccountSnapshot(options = {}) {
   return {
     schema: "pritha-neuraldeep-account-snapshot-v1",
     checkedAt: nowIso,
+    ...(options.verifyBilling ? {billingVerified:verifiedLimits && verifiedPrices} : {}),
     source: hasLiveLimits && hasLivePublic ? "live" : limitsEntry?.value || publicAvailable ? "mixed_or_cache" : "unavailable",
     stale: limitsStale || publicStale,
     sections: {

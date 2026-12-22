@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { ExecutionConflict } from './execution-coordinator.mjs';
@@ -111,6 +111,42 @@ export async function verifyTaskWorkspace(workspace) {
   if(sourceCommon!==workCommon)throw new ExecutionConflict('workspace_repository_changed');
   await git(workspace.cwd,['merge-base','--is-ancestor',workspace.baseRevision,'HEAD']);
   return workspace;
+}
+
+/** Reopen the exact worktree recorded by this instance. Never provision a replacement. */
+export async function verifyHandoffWorkspace(coordinator, workspace, project, sandbox) {
+  if (sandbox === 'read-only' || workspace?.mode === 'read-only') {
+    throw new ExecutionConflict('workspace_handoff_read_only', 'This task has read-only workspace access.');
+  }
+  const saved = workspace?.id && coordinator.getIntent('task-workspace:' + workspace.id);
+  if (sandbox !== 'workspace-write' || workspace?.mode !== 'worktree' || workspace.agentId || workspace.factorySlug
+      || saved?.kind !== 'task-workspace' || saved.state !== 'ready' || workspace.source !== canonical(project)
+      || workspace.cwd === workspace.source || !['id','mode','source','cwd','baseRevision','branch'].every(key => saved.workspace?.[key] === workspace[key])) {
+    throw new ExecutionConflict('workspace_handoff_unverified', 'This thread needs a verified isolated Git worktree for a writable handoff.');
+  }
+  try {
+    await verifyTaskWorkspace(workspace);
+    if (canonical(await git(workspace.cwd, ['rev-parse','--show-toplevel'])) !== workspace.cwd) throw new Error();
+  } catch {
+    throw new ExecutionConflict('workspace_handoff_unverified', 'The original task worktree, branch and repository could not be verified.');
+  }
+  try { accessSync(workspace.cwd, constants.R_OK | constants.W_OK | constants.X_OK); }
+  catch { throw new ExecutionConflict('workspace_handoff_read_only', 'The task worktree does not grant filesystem write access.'); }
+  return workspace;
+}
+
+export function assertHandoffTurnSettled(coordinator, chatId) {
+  const unknown = () => new ExecutionConflict('workspace_handoff_unknown', 'The previous workspace operation has an unconfirmed outcome. Reconcile it before switching executors.');
+  if (coordinator.listIntents({kind:'turn',chatId,states:['unknown'],limit:1}).length ||
+      coordinator.listIntents({kind:'provider-tool',chatId,states:['unknown'],limit:1}).length) throw unknown();
+  const [tool] = coordinator.listIntents({kind:'provider-tool',chatId,states:['running'],limit:1});
+  if (tool) {
+    if (coordinator.listIntents({kind:'turn',chatId,turnId:tool.turnId,states:['running','dispatching'],limit:1}).length)
+      throw new ExecutionConflict('workspace_handoff_busy', 'A workspace tool is still running. Wait for it to finish before switching.');
+    // A confirmed process exit settles the parent turn, but cannot prove the
+    // outcome of a file rename or command that preceded its missing receipt.
+    throw unknown();
+  }
 }
 
 export function taskWorkspaceResources(workspace, sandbox) {

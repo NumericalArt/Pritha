@@ -25,18 +25,26 @@ export function prepareProviderSandbox({root,stateRoot,privateRoot,command,args,
   const dependency=providerSandboxDependency(root);
   if(typeof command!=='string' || !path.isAbsolute(command) || !Array.isArray(args) || args.some(arg=>typeof arg!=='string' || arg.includes('\0'))
       || Buffer.byteLength(JSON.stringify(args))>128000 || readRoots.length>32 || readOnlyRoots.length>10 || writeRoots.length>16 || denyWriteRoots.length>256 || loopbackPorts.length>2
-      || loopbackPorts.some(port=>!Number.isSafeInteger(port) || port<1 || port>65535) || runtime!==undefined && !['codex','claude-native'].includes(runtime))failure();
+      || loopbackPorts.some(port=>!Number.isSafeInteger(port) || port<1 || port>65535) || runtime!==undefined && !['codex','claude-native','google-acp','omlx-metal'].includes(runtime))failure();
   const binary=realpathSync(command),working=realpathSync(cwd),scratch=realpathSync(temporary);
+  if(runtime==='omlx-metal'){
+    const [bundle,model]=readOnlyRoots;
+    if(readRoots.length!==2 || readOnlyRoots.length!==2 || readRoots[0]!==bundle || readRoots[1]!==model ||
+        path.basename(bundle)!=='oMLX.app' || path.dirname(binary)!==path.join(bundle,'Contents','MacOS') ||
+        !['omlx-cli','omlx-cluster-python'].includes(path.basename(binary)) ||
+        working!==scratch || writeRoots.length || loopbackPorts.length!==1)failure();
+  }
   const protectedFiles=denyWriteRoots.map(value=>{const target=realpathSync(value);if(!target.startsWith(working+path.sep))failure();return target;});
   const system=['/usr','/bin','/sbin','/System','/Library/Apple','/private/etc/ssl','/private/etc/localtime','/private/etc/hosts','/dev/null','/dev/random','/dev/urandom'].filter(existsSync);
   const immutable=readOnlyRoots.map(literal);
-  const read=[...system,binary,realpathSync(process.execPath),working,scratch,...readRoots,...readOnlyRoots];
+  // Google receives the worktree identity over ACP. Reads, writes and commands use the host MCP server.
+  const read=[...system,binary,realpathSync(process.execPath),...(runtime==='google-acp'?[]:[working]),scratch,...readRoots,...readOnlyRoots];
   const config={network:{allowedDomains:[],deniedDomains:[],strictAllowlist:true,allowLocalBinding:false,allowUnixSockets:[],allowAllUnixSockets:false,
       ...(loopbackPorts[0]?{httpProxyPort:loopbackPorts[0],socksProxyPort:loopbackPorts[1] || loopbackPorts[0]}:{})},
     filesystem:{denyRead:[{path:'/',literal:true},...protectedNames],allowRead:[...[...new Set(read)].map(literal),...(runtime==='codex'?['/etc/codex/requirements.toml','/private/etc/codex/requirements.toml','/etc/codex/config.toml','/private/etc/codex/config.toml'].map(value=>({path:value,literal:true})):[])],allowWrite:[scratch,...writeRoots].map(literal),denyWrite:[...protectedNames,...protectedFiles.map(literal),...immutable]},
     enableWeakerNetworkIsolation:false,enableWeakerNestedSandbox:false,allowAppleEvents:false,allowPty:false};
   // External proxy slots open only these exact loopback ports in Seatbelt.
-  // They point to capability endpoints, or the native Claude opaque TLS tunnel
+  // They point to capability endpoints, or a native provider's opaque TLS tunnel
   // with its fixed first-party destination allowlist. Host commands get neither.
   // With no slots srt supplies a proxy whose empty strict allowlist denies all.
   const plan={version:1,dependency,command:binary,args,cwd:working,config,...(runtime?{runtime,temporary:scratch}:{})};

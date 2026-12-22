@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { expandAgent, installAgentFixture, openAgents } from "./agent-fixture";
+import { expect } from "@playwright/test";
+import { expandAgent, installAgentFixture, openAgents, test } from "./agent-fixture";
 import type { ControlCenterStatus } from "../../src/lib/control-center/types";
 
 // Removing an agent is a typed, reviewed decision: the panel says what moves

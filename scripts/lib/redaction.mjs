@@ -416,9 +416,9 @@ function containsDirectSecretPattern(value) {
   return redactDirectSecretPatterns(source) !== source;
 }
 
-function containsSensitiveDecodedVariant(value) {
+function containsSensitiveDecodedVariant(value, limit = MAX_SECURITY_SCAN_CHARS) {
   const source = String(value || "");
-  if (source.length > MAX_SECURITY_SCAN_CHARS) return true;
+  if (source.length > limit) return true;
   return securityScanWindows(source).some((window) => {
     if (isExcessivelyEncoded(window)) return true;
     const sourceContainsUrl = (window.match(URL_PATTERN) || []).length > 0;
@@ -432,8 +432,18 @@ function containsSensitiveDecodedVariant(value) {
 }
 
 export function redactSensitiveText(value) {
+  return redactText(value, MAX_SECURITY_SCAN_CHARS);
+}
+
+// Private history reads one verified original at a time. Scan the entire original before
+// chunking it for storage so credentials spanning content-page boundaries stay redacted.
+export function redactPrivateTranscriptText(value) {
+  return redactText(value, 64 * 1024 * 1024);
+}
+
+function redactText(value, limit) {
   const source = String(value || "");
-  if (source.length > MAX_SECURITY_SCAN_CHARS) return "[REDACTED_OVERSIZED_INPUT]";
+  if (source.length > limit) return "[REDACTED_OVERSIZED_INPUT]";
   const withoutTerminalControls = source
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "")
     .replace(/(^|[\s{[(,;])(Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1$2: [REDACTED]")
@@ -441,7 +451,7 @@ export function redactSensitiveText(value) {
   const redacted = redactBarePrivateAddresses(redactDirectSecretPatterns(withoutTerminalControls)
     .replace(URL_PATTERN, sanitizeUrl)
     .replace(/\b(?:[A-Za-z0-9-]+\.)*ts\.net\b/gi, "[REDACTED_TAILSCALE_HOST]"));
-  if (containsSensitiveDecodedVariant(redacted)) return "[REDACTED_ENCODED_SECRET]";
+  if (containsSensitiveDecodedVariant(redacted, limit)) return "[REDACTED_ENCODED_SECRET]";
   return redacted;
 }
 

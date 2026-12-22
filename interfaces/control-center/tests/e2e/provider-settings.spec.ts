@@ -1,7 +1,7 @@
 import {test,expect,type Page} from '@playwright/test';
 
-const ids=['codex','claude','openrouter','local','neuraldeep'] as const;
-const labels={codex:'Codex',neuraldeep:'NeuralDeep',claude:'Claude Code',openrouter:'OpenRouter',local:'Local'};
+const ids=['codex','claude','openrouter','local','deepseek','google','neuraldeep'] as const;
+const labels={codex:'Codex',neuraldeep:'NeuralDeep',claude:'Claude Code',openrouter:'OpenRouter',local:'Local',deepseek:'DeepSeek',google:'Google'};
 const health=(connectorId:string)=>({connectorId,status:connectorId==='local'?'configured':'ready',version:'fixture',checkedAt:new Date().toISOString(),error:connectorId==='local'?{code:'provider_offline_unverified',message:'Network isolation has not been verified.'}:null,capabilities:{steer:false,interrupt:true,approvals:true,tools:true,attachments:{files:false,images:false},usage:'observed',resume:true,sandbox:'host-enforced',offline:false}});
 const panel=(page:Page)=>page.locator('[data-testid="provider-settings"]:visible');
 const select=async(page:Page,id:keyof typeof labels)=>{await panel(page).getByRole('tab',{name:new RegExp('^'+labels[id])}).click();};
@@ -45,8 +45,8 @@ async function fixtures(page:Page){
   await page.route(/\/api\/task-runtime\/providers\/[^/?]+$/,async route=>{
     const id=new URL(route.request().url()).pathname.split('/').at(-1)!;
     if(route.request().method()==='POST')return route.fulfill({json:{ok:true,stored:true}});
-    const models=(id==='openrouter'?['vendor/alpha','vendor/beta']:id==='claude'?['claude-fixture']:id==='local'?['local-fixture']:['nd-fixture']).map(id=>({id,efforts:['default','none','low','medium','high','xhigh'],contextTokens:32768,outputTokens:8192,tools:true,thinkingBudget:true}));
-    return route.fulfill({json:{ok:true,credentials:{configured:false,status:'missing',source:'macos_keychain',maskedValue:''},provider:{...health(id),models,shortlist:id==='openrouter'?models.map(({id})=>({id,available:true})):[],account:id==='openrouter'?{usageUsd:4,limitUsd:null,remainingUsd:null,isFreeTier:false}:id==='neuraldeep'?{limits:{billingMode:'subscription',parallelLimit:2,wallet:{balanceRub:10}}}:null,discovery:id==='local'?[{endpoint:'http://127.0.0.1:11434/v1',status:'reachable',models}]:[]}}});
+    const models=(id==='openrouter'?['vendor/alpha','vendor/beta']:id==='claude'?['claude-fixture']:id==='local'?['local-fixture']:id==='deepseek'?['deepseek-flash','deepseek-v4-pro']:id==='google'?['gemini-fixture']:['nd-fixture']).map(id=>({id,efforts:['default','none','low','medium','high','xhigh'],contextTokens:32768,outputTokens:8192,tools:true,thinkingBudget:true}));
+    return route.fulfill({json:{ok:true,credentials:{configured:false,status:'missing',source:'macos_keychain',maskedValue:''},provider:{...health(id),...(id==='google'?{executor:'linux'}:{}),models,shortlist:id==='openrouter'?models.map(({id})=>({id,available:true})):[],account:id==='openrouter'?{usageUsd:4,limitUsd:null,remainingUsd:null,isFreeTier:false}:id==='deepseek'?{isAvailable:true,balances:{USD:3.25,CNY:9}}:id==='neuraldeep'?{limits:{billingMode:'subscription',parallelLimit:2,wallet:{balanceRub:10}}}:null,discovery:id==='local'?[{endpoint:'http://127.0.0.1:11434/v1',status:'reachable',models}]:[]}}});
   });
 }
 test.beforeEach(async({page,request})=>{
@@ -75,7 +75,7 @@ for(const width of [390,1440])test(`Claude native session keeps API keys separat
   await expect(surface).toContainText('claude-auth.mjs');expect(credentialWrites).toBe(0);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await surface.getByLabel('Claude authentication').selectOption('api-key');await expect(surface.getByLabel('Claude Code API key',{exact:true})).toBeVisible();await expect(surface.getByRole('button',{name:'Copy sign-in command'})).toHaveCount(0);
 });
-for(const width of [1440,390])test(`five provider panels preserve independent drafts and keys stay out of storage at ${width}px`,async({page,request})=>{
+for(const width of [1440,390])test(`provider panels preserve independent drafts and keys stay out of storage at ${width}px`,async({page,request})=>{
   await page.setViewportSize({width,height:960});await page.goto('/settings');const surface=panel(page);
   await expect(surface.getByRole('tab').locator('strong')).toHaveText(ids.map(id => labels[id]));
   await expect(surface.getByRole('tabpanel')).toHaveCount(1);
@@ -93,6 +93,16 @@ for(const width of [1440,390])test(`five provider panels preserve independent dr
   expect(await page.evaluate(()=>JSON.stringify([Object.entries(localStorage),Object.entries(sessionStorage)]))).not.toContain('PRIVATE_BROWSER_KEY_CANARY');await expect(surface).not.toContainText('PRIVATE_BROWSER_KEY_CANARY');
   await select(page,'local');await expect(surface.getByRole('button',{name:'Set default for tasks + Voice'})).toBeDisabled();await expect(surface.locator('input[type=password]')).toHaveCount(0);
   await select(page,'codex');await surface.getByRole('tab',{name:/^Codex/}).focus();await page.keyboard.press('End');await expect(surface.getByRole('tab',{name:/^NeuralDeep/})).toBeFocused();await expect(surface.getByRole('tab',{name:/^NeuralDeep/})).toHaveAttribute('aria-selected','true');
+  await select(page,'google');
+  await expect(surface).toContainText('node scripts/google-antigravity/linux-setup.mjs login');
+  await expect(surface.locator('input[type=password]')).toHaveCount(0);
+  await expect(surface.getByLabel('Google model',{exact:true}).getByRole('option',{name:'gemini-fixture'})).toBeAttached();
+  await select(page,'deepseek');
+  await expect(surface.getByLabel('DeepSeek model',{exact:true})).toHaveValue('deepseek-flash');
+  await expect(surface.getByLabel('DeepSeek API key',{exact:true})).toHaveValue('');
+  await expect(surface.getByLabel('DeepSeek account')).toContainText('api.deepseek.com');
+  await expect(surface.getByLabel('DeepSeek account')).toContainText('3.25 USD');
+  await expect(surface.getByLabel('DeepSeek account')).toContainText('9 CNY');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await select(page,'openrouter');await surface.screenshot({path:`test-results/provider-settings-${width}.png`});
 });

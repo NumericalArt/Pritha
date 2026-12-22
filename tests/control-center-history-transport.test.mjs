@@ -24,14 +24,33 @@ chmodSync(binary, 0o700);
 const source = readFileSync("interfaces/control-center/src/lib/codex-chat/app-server.ts", "utf8");
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
 const module = { exports: {} };
+const storage = {exports:{}};
+const storageSource = readFileSync("interfaces/control-center/src/lib/codex-chat/storage-identity.ts","utf8");
+new Function("require","module","exports",ts.transpileModule(storageSource,{
+  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true},
+}).outputText)(require,storage,storage.exports);
 new Function("require", "module", "exports", output)(id => {
  if (id.startsWith("node:")) return require(id);
  if (id === '@/lib/pritha-env') return prithaEnvironment;
- if (id === "./storage-identity") return { effectiveCodexHome: () => directory, storageIdentity: () => "fixture" };
+ if (id === "./storage-identity") return { ...storage.exports,effectiveCodexHome: () => directory, storageIdentity: () => "fixture" };
  return {};
 }, module, module.exports);
 const { AppServerConnection, CodexRuntimeManager } = module.exports;
 test.after(() => rmSync(directory, { recursive: true, force: true }));
+
+test("returning to a worktree verifies a fresh Codex resume response even for a loaded session",async()=>{
+ const connection = new AppServerConnection("desktop_bundled",binary,directory,()=>{});
+ connection.markThreadLoaded("original","cached-model");
+ let response;
+ connection.request=async(method,params)=>{assert.equal(method,"thread/resume");assert.deepEqual(params,{threadId:"original"});return response;};
+ for (response of [{thread:{id:"other",cwd:directory},model:"cached-model"},
+                   {thread:{id:"original",cwd:os.tmpdir()},model:"cached-model"},
+                   {thread:{id:"original",cwd:directory}}]) {
+   await assert.rejects(connection.ensureThreadLoaded("original",directory),/Unverified/);
+ }
+ response={thread:{id:"original",cwd:directory},model:"observed-model"};
+ assert.equal(await connection.ensureThreadLoaded("original",directory),"observed-model");
+});
 
 test("history transport opts into experimental reads and rejects turn/resume before sending", async () => {
  const connection = new AppServerConnection("desktop_bundled", binary, directory, () => {}, undefined, true);

@@ -11,6 +11,9 @@ const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('h
 const now=()=>new Date().toISOString();
 const model=/^[A-Za-z0-9][A-Za-z0-9._:/+\-]{0,199}$/;
 const client=/^[A-Za-z0-9_-]{8,128}$/;
+// This namespace cannot be supplied as a public clientThreadId.
+export const isWorkspaceSessionClient = id => typeof id === 'string' && /^handoff:[a-f0-9]{64}$/.test(id);
+export const providerChatId = (connector, clientId) => `chat_${connector}_${digest(clientId).slice(0,32)}`;
 const immutable=['chatId','connectorId','providerId','modelId','effortId','timeoutMs','workspacePath','workspace','capabilitySnapshot','executionConfig','stateIdentityHash','clientThreadId','createHash','subject','voiceTopicId','voiceTopicGeneration','origin','group'];
 const fail=(code,message='The saved task identity does not match this request.')=>new ChatHistoryError(code,message);
 
@@ -41,6 +44,10 @@ function declaredFactoryPort(text,slug){
   }
   if(ports.size>1)throw fail('factory_requested_port_invalid');
   return ports.values().next().value ?? null;
+}
+
+function verifyPinnedSession(sessionId,profileIdentity) {
+  if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(sessionId || '') || !/^[a-f0-9]{64}$/.test(profileIdentity || ''))throw fail('runtime_identity_mismatch');
 }
 
 /** Provider-owned transcripts share the reviewed bounded history engine, never native Codex history. */
@@ -92,8 +99,8 @@ export class ProviderChatRegistry {
   create(input){
     const subject=normalizeChatSubject(input.subject);
     if(input.voice && (!/^topic_[a-f0-9]{40}$/.test(input.voice.topicId) || !Number.isSafeInteger(input.voice.generation) || input.voice.generation<1 || input.voice.generation>999))throw fail('voice_topic_identity_invalid');
-    if(!client.test(input.clientThreadId || '') || !model.test(input.modelId || '') || !Number.isSafeInteger(input.timeoutMs) || input.timeoutMs<1000 || input.timeoutMs>3600000)throw fail('provider_binding_invalid');
-    const requestHash=digest(input.request),chatId=`chat_${this.connectorId}_${digest(input.clientThreadId).slice(0,32)}`;
+    if(!(client.test(input.clientThreadId || '') || isWorkspaceSessionClient(input.clientThreadId)) || !model.test(input.modelId || '') || !Number.isSafeInteger(input.timeoutMs) || input.timeoutMs<1000 || input.timeoutMs>3600000)throw fail('provider_binding_invalid');
+    const requestHash=digest(input.request),chatId=providerChatId(this.connectorId,input.clientThreadId);
     const stamp=now();
     return this.history.transaction(()=>{
       const prior=this.findByClient(input.clientThreadId);
@@ -119,8 +126,13 @@ export class ProviderChatRegistry {
       return next;
     })?.binding || null;
   }
+  verifiedSession(chatId) {
+    const binding=this.require(chatId);
+    if (binding.nativeThreadId || binding.profileIdentity) verifyPinnedSession(binding.nativeThreadId,binding.profileIdentity);
+    return binding;
+  }
   pinSession(chatId,sessionId,profileIdentity){
-    if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(sessionId || '') || !/^[a-f0-9]{64}$/.test(profileIdentity || ''))throw fail('runtime_identity_mismatch');
+    verifyPinnedSession(sessionId,profileIdentity);
     return this.mutate(chatId,current=>({...current,nativeThreadId:sessionId,profileIdentity}));
   }
   reserveTurn(chatId,input){

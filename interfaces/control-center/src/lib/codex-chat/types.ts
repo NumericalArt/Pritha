@@ -1,7 +1,8 @@
+import type {ProviderConnectorId} from '../settings/provider-profile';
 import type {ChatSubject} from '../../../../../scripts/lib/chat-subject.mjs';
 export type RuntimeProviderId = "desktop_bundled" | "standalone_cli";
-export type ExternalRuntimeProviderId = "neuraldeep_runtime" | "claude_runtime" | "openrouter_runtime" | "local_runtime";
-export type RuntimeProtocol = "app_server" | "exec_resume" | "queue";
+export type ExternalRuntimeProviderId = "neuraldeep_runtime" | "claude_runtime" | "openrouter_runtime" | "local_runtime" | "deepseek_runtime" | "google_runtime";
+export type RuntimeProtocol = "app_server" | "exec_resume" | "queue" | "acp" | "chat_completions";
 export type Availability = "ready" | "degraded" | "unavailable";
 
 export type RuntimeCapabilityMap = {
@@ -51,7 +52,7 @@ export type RuntimeProviderView = {
 
 export type RuntimeStatus = {
   desktopCodexAccount?: import("./desktop-account").DesktopCodexAccount;
-  connectorId?: "codex" | "neuraldeep" | "claude" | "openrouter" | "local";
+  connectorId?: ProviderConnectorId;
   preferredProvider: "auto" | RuntimeProviderId | ExternalRuntimeProviderId;
   effectiveProvider: RuntimeProviderId | ExternalRuntimeProviderId | null;
   effectiveProtocol: RuntimeProtocol | null;
@@ -60,6 +61,7 @@ export type RuntimeStatus = {
   providers: Array<RuntimeProviderView | (Omit<RuntimeProviderView,"providerId" | "locationLabel"> & {providerId: ExternalRuntimeProviderId; locationLabel: string})>;
   models: RuntimeModelOption[];
   selected: {
+    transport?:string;
     modelId: string | null;
     effortId: string | null;
     serviceTierId: string | null;
@@ -81,7 +83,7 @@ export type ThreadContinuationState =
   | "blocked_history_unavailable";
 
 export type RuntimeBindingView = {
-  connectorId?: "codex" | "neuraldeep" | "claude" | "openrouter" | "local";
+  connectorId?: ProviderConnectorId;
   modelId?: string;
   providerId: RuntimeProviderId | ExternalRuntimeProviderId | null;
   version: string | null;
@@ -181,6 +183,7 @@ export type ChatItemView =
   | (BaseItemView & { kind: "unsupported"; label: string });
 
 export type TurnView = {
+  conversation?: {order:number;revision:number;connectorId:string;earlierMessages:string|null};
   history?: { itemsRef: string; itemsState: "not_loaded" | "partial" | "complete"; sourceMode: "native" | "compatibility" };
   turnId: string;
   clientMessageId?: string | null;
@@ -208,6 +211,7 @@ export type PendingRequestView = {
 
 export type FactoryMilestone={kind:string;label:string;summary:string};
 export type ThreadDetail = {
+  conversation?: {revision:number; segmentCount:number; connectorId:string};
   factoryControl?:{available:false;errorCode:string}|{available:true;slug:string;phase:string;running:boolean;documentsApproved:boolean;workflowBudget?:import("../../../../../scripts/agents-mother/factory-budget.mjs").FactoryBudgetView;milestone:FactoryMilestone;builder:{provider:string;modelId:string;effort:string};delivery:null|import('../../../../../scripts/agents-mother/task-delivery.mjs').DeliveryExplanation;firstUse?:null|{unverifiedRequirements?:string[];directory:string;commit:string;interactionHref?:string;modelVerification?:'protected-local-responder';liveModelVerified?:false;disposition?:'verified-worktree'|'applied-local-project';commands:{cli?:string;server:string;http:string};observed:{cli?:unknown;http:unknown}}};
   voiceWorkflow?: {taskId:string;state:string;revision:number;question:string|null;questionId:string|null} | null;
   queued?: Array<{id:string;revision:number;state:string;text:string;clientMessageId:string;createdAt:string;reason:string|null;attachments?:AttachmentView[];attachmentsUnavailable?:boolean}>;
@@ -253,6 +257,7 @@ export type ThreadPage = {
 };
 
 export type TurnPage = {
+  recovery?: {state:"saved"; code:string};
   sourceMode?: "native" | "compatibility";
   imageInputsState?: "present" | "unknown";
   hasImageInputs?: boolean;

@@ -277,3 +277,18 @@ test('headless audit uses a read-only snapshot, bounded source pages, complete d
   assert.equal(auditChatHistory(f.options).counts.turns, 10002);
   assert.throws(() => new NeuralDeepChatHistoryStore({ ...f.options, databasePath: path.join(f.root, 'absent.sqlite'), readOnly: true }), { code: 'history_storage_missing' });
 });
+
+test('lightweight chat restores only complete, bounded user and answer pairs in the same chat after reload',t=>{
+  const f=fixture(t);f.store.put(binding());f.store.put(binding('chat_other'));
+  for(let i=1;i<=12;i++){
+    const a=message('answer_'+i,'A'+i),comment=message('progress_'+i,'private-progress');comment.message.phase='commentary';
+    const row=turn(i,[comment,a]);if(i===11)row.status='failed';if(i===12)row.status='in_progress';
+    f.store.putTurn('chat_test',row);
+  }
+  f.store.putTurn('chat_other',turn(1,[message('elsewhere','other conversation')]));
+  f.reopen();
+  const recent=f.store.directChatHistory('chat_test','turn_12',10000);
+  assert.equal(recent.length,16);assert.equal(recent[0].content,'Request 3');assert.equal(recent.at(-1).content,'A10');
+  assert.deepEqual(f.store.directChatHistory('chat_test','turn_12',50),[{role:'user',content:'Request 10'},{role:'assistant',content:'A10'}]);
+  assert.deepEqual(f.store.directChatHistory('chat_test','turn_12',12),[]);
+});

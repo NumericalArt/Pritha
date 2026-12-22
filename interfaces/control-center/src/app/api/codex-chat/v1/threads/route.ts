@@ -43,6 +43,7 @@ export async function POST(request: Request) {
       title?: string;
       source: "chat";
       connectorId?:ProviderConnectorId;
+      transport?:string;
       subject?:ChatSubject|null;
       factoryIntent?:import('../../../../../../../../scripts/lib/chat-subject.mjs').FactoryIntent;
       workspace?: {baseRevision?:string;mode?:"isolated"|"configured"|"read-only"};

@@ -97,7 +97,7 @@ export async function listClaudeModels({apiKey,fetchImpl=globalThis.fetch}={}){
       const capability=row.capabilities || {},efforts=['low','medium','high','xhigh','max'].filter(level=>capability.effort?.[level]?.supported===true);
       rows.push({id:row.id,label:typeof row.display_name==='string'?row.display_name.slice(0,200):row.id,line:['sonnet','opus','haiku','fable'].includes(row.line)?row.line:null,
         lifecycle:['active','deprecated','retired'].includes(row.lifecycle)?row.lifecycle:'unknown',createdAt:typeof row.created_at==='string'?row.created_at:null,efforts,
-        imageInput:capability.image_input?.supported===true,maxOutputTokens:Number.isSafeInteger(row.max_tokens)&&row.max_tokens>0?row.max_tokens:null});
+        imageInput:capability.image_input?.supported===true,...(Number.isSafeInteger(row.max_input_tokens) && row.max_input_tokens>0?{contextTokens:row.max_input_tokens}:{}),maxOutputTokens:Number.isSafeInteger(row.max_tokens)&&row.max_tokens>0?row.max_tokens:null});
     }
     if(!value.has_more)return rows;
     if(!value.data.length || value.last_id!==value.data.at(-1).id || after===value.last_id)throw new ProviderHttpError(502,'provider_metadata_invalid');after=value.last_id;

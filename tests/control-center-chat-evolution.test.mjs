@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, readdirSync, symlinkSync, rmSync } from "node:fs";
-import os from "node:os";
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
@@ -10,34 +9,8 @@ import { once } from "node:events";
 import ts from "../interfaces/control-center/node_modules/typescript/lib/typescript.js";
 import {voiceFactoryPaths} from '../scripts/agents-mother/voice-factory-state.mjs';
 
-export async function fixtureModules() {
-  const tmp = mkdtempSync(path.join(os.tmpdir(), "pritha-chat-evolution-"));
-  const root = path.join(tmp, "project");
-  const state = path.join(tmp, "state");
-  mkdirSync(root); mkdirSync(state);
-  writeFileSync(path.join(tmp, "paths.mjs"), `export const resolvePrithaRoot=()=>${JSON.stringify(root)}; export const resolvePrithaStateRoot=()=>${JSON.stringify(state)};`);
-  writeFileSync(path.join(tmp, "app-server.mjs"), "export class AppServerConnection {} export class CodexRuntimeManager {}");
-  writeFileSync(path.join(tmp, "voice-links.mjs"), "export const queueVoiceTaskChatIndexRefresh=()=>{}; export const reconcileVoiceTaskChatLink=async()=>{}; export const voiceTaskChatIndexStatus=()=>({state:'ready'});");
-  for (const name of ["history-reader", "attachment-policy", "attachment-store", "copy-response", "storage-identity", "native-thread-errors", "normalize", "desktop-account", "native-turn-coordinator", "native-control", "native-requests", "private-store", "goal-control", "budget-intent", "operation-runtime", "native-factory", "native-voice-backend", "gateway", "../private-json"]) {
-    const source = readFileSync(`interfaces/control-center/src/lib/codex-chat/${name === "gateway" ? "native-gateway" : name}.ts`, "utf8");
-    const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText
-      .replaceAll('"@/lib/pritha-paths"', '"./paths.mjs"')
-      .replaceAll('"@/lib/private-json"', '"./private-json.mjs"')
-      .replaceAll('"../../../../../scripts/lib/chat-attachment-store.mjs"', JSON.stringify(pathToFileURL(path.resolve("scripts/lib/chat-attachment-store.mjs")).href))
-      .replaceAll('"../../../../../scripts/lib/task-workspace.mjs"', JSON.stringify(pathToFileURL(path.resolve("scripts/lib/task-workspace.mjs")).href))
-    .replaceAll('"../../../../../scripts/lib/execution-channel.mjs"', JSON.stringify(pathToFileURL(path.resolve("scripts/lib/execution-channel.mjs")).href))
-      .replaceAll('"../../../../../scripts/lib/execution-coordinator.mjs"', JSON.stringify(pathToFileURL(path.resolve("scripts/lib/execution-coordinator.mjs")).href))
-      .replace(/["']\.\.\/\.\.\/\.\.\/\.\.\/\.\.\/scripts\/lib\/chat-subject\.mjs["']/g, JSON.stringify(pathToFileURL(path.resolve("scripts/lib/chat-subject.mjs")).href))
-      .replaceAll('"../../../../../scripts/agents-mother/task-delivery.mjs"', JSON.stringify(pathToFileURL(path.resolve("scripts/agents-mother/task-delivery.mjs")).href))
-      .replaceAll('"../../../../../scripts/agents-mother/phase-usage.mjs"', JSON.stringify(pathToFileURL(path.resolve("scripts/agents-mother/phase-usage.mjs")).href))
-      .replaceAll('"../../../../../scripts/agents-mother/operation-decisions.mjs"', JSON.stringify(pathToFileURL(path.resolve("scripts/agents-mother/operation-decisions.mjs")).href))
-      .replaceAll('"../../../../../scripts/agents-mother/execution-backends.mjs"', JSON.stringify(pathToFileURL(path.resolve("scripts/agents-mother/execution-backends.mjs")).href))
-      .replace(/["']\.\.\/\.\.\/\.\.\/\.\.\/\.\.\/(scripts\/[^"']+\.mjs)["']/g,(_,file)=>JSON.stringify(pathToFileURL(path.resolve(file)).href))
-      .replace(/from ["']\.\/(.*?)["']/g, (_, file) => `from "./${file.endsWith('.mjs') ? file : file + '.mjs'}"`);
-    writeFileSync(path.join(tmp, `${path.basename(name)}.mjs`), output);
-  }
-  return { tmp, root, state, load: (name) => import(pathToFileURL(path.join(tmp, `${name}.mjs`)).href), cleanup: () => rmSync(tmp, { recursive: true, force: true }) };
-}
+import { fixtureModules } from "./helpers/native-chat-gateway.mjs";
+export { fixtureModules };
 
 test('native creation pins a real factory target and persists its dynamic tool across empty-thread recovery',async()=>{
   const f=await fixtureModules();
@@ -898,4 +871,21 @@ test('native factory restart releases its slot only after host-worker exit is pr
   assert.equal(gateway.store.execution.claims().filter(row=>row.kind!=='metadata').length,0);
   assert.equal(gateway.store.execution.getIntent('turn:'+chatId+':'+clientMessageId).state,'completed');
  }finally{if(gateway){gateway.queueStopped=true;clearTimeout(gateway.queueTimer);}f.cleanup();}
+});
+
+test('the native conversation adapter verifies the session ID, model and working directory before binding a segment',async t=>{
+  const f=await fixtureModules();t.after(f.cleanup);
+  const {CodexChatGateway}=await f.load('gateway');
+  const gateway=Object.create(CodexChatGateway.prototype);
+  const binding={chatId:'chat_123',clientThreadId:'original_request',nativeThreadId:'runtime-specific-id',providerId:'desktop_bundled',
+    modelId:'chosen-model',stateIdentityHash:'storage-v2:fixture',workspace:{source:f.root,cwd:f.root}};
+  let thread={id:binding.nativeThreadId,cwd:f.root,model:binding.modelId};
+  Object.assign(gateway,{root:f.root,requireBinding:async()=>binding,readNativeThread:async()=>thread,store:{all:async()=>[binding]}});
+  const session=await gateway.taskSession(binding.chatId);
+  assert.equal(session.nativeId,binding.nativeThreadId);assert.equal(session.transport,'app_server');assert.equal(session.account,null);
+  assert.doesNotMatch(JSON.stringify(session),new RegExp(f.root.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));
+  for (const change of [{id:'different-session'},{cwd:f.state},{model:'other-model'}]) {
+    thread={id:binding.nativeThreadId,cwd:f.root,model:binding.modelId,...change};
+    await assert.rejects(gateway.taskSession(binding.chatId),{code:'conversation_session_mismatch'});
+  }
 });

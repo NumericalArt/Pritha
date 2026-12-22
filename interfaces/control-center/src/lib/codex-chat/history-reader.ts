@@ -251,7 +251,7 @@ export class HistoryReader {
     for (let i = 0; i < 40; i++) {
       const batch = await this.itemBatch(c, t, deadline, 1);
       for (const raw of batch.data) {
-        const item = normalizeNativeItem(c.binding.chatId, raw, c.root, new Date(0).toISOString());
+        const item = normalizeNativeItem(c.binding.chatId, raw, c.root, new Date(0).toISOString(),c.binding.handoffDigests);
         if (!item || (t.activity && ((item.kind === "assistant_message" && item.message.phase !== "commentary") || item.kind === "user_message" || raw.type === "userMessage"))) continue;
         const field = item.kind === "assistant_message" ? "message" : item.kind === "command" ? "output" : item.kind === "file_change" ? "diff" : item.kind === "reasoning_summary" ? "reasoning" : raw.type === "userMessage" ? "user" : item.kind === "tool" ? "tool" : item.kind === "plan" ? "plan" : item.kind === "web_search" ? "search" : null;
         if (field) {

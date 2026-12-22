@@ -348,7 +348,8 @@ export class ExecutionCoordinator {
     return this.claims().some(row=> {
       if ((row.owner===owner && row.generation===generation) || (row.mode==="read" && mode==="read"))return false;
       const held=row.detail.workspacePath;
-      return typeof held==="string" && paths.some(candidate=>candidate===held || candidate.startsWith(held+path.sep) || held.startsWith(candidate+path.sep));
+      return typeof held==="string" && paths.some(candidate=>candidate===held || candidate.startsWith(held+path.sep) || held.startsWith(candidate+path.sep))
+        && !(row.kind==="metadata" && metadataOwnerGone(row));
     });
   }
 

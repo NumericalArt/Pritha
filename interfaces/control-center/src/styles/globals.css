@@ -7612,6 +7612,22 @@ button:active,
 
 /* Task controls stay within the conversation on narrow screens. */
 .codex-task-controls { min-width: 0; max-width: 100%; max-height: 32vh; overflow: auto; }
+.function-assignments fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  min-width: 0;
+  margin: 14px 0;
+  padding: 12px;
+  border: 1px solid var(--border, #b6bbc3);
+  border-radius: 8px;
+}
+.function-assignments fieldset > p, .function-assignments fieldset > small { flex-basis: 100%; margin: 0; }
+.function-assignments label { display: grid; gap: 4px; min-width: 0; }
+.function-assignments input, .function-assignments select,
+.codex-task-controls details select { max-width: 100%; min-width: 0; font: inherit; }
+.codex-task-controls details > summary { cursor: pointer; }
 .codex-task-controls fieldset { min-width: 0; margin: 8px 0; }
 .codex-task-controls label { display: grid; gap: 8px; min-width: 0; }
 .codex-task-controls input, .codex-task-controls textarea { box-sizing: border-box; min-width: 0; width: 100%; font: inherit; }

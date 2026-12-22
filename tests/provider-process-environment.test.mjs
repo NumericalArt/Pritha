@@ -8,8 +8,8 @@ import { providerProcessEnvironment, createProviderTemporaryDirectory } from '..
 import {processSnapshot} from '../scripts/neuraldeep/process-snapshot.mjs';
 
 test('provider CLIs inherit a minimal environment with no foreign secrets or shell injection hooks',()=>{
-  const env={PATH:'/usr/bin:/bin',HOME:'/fixture/home',LANG:'C',NODE_OPTIONS:'--require private',NODE_PATH:'/private',BASH_ENV:'/private',OPENAI_API_KEY:'SECRET_CANARY',ANTHROPIC_API_KEY:'SECRET_CANARY',PRITHA_NEURALDEEP_API_KEY:'SECRET_CANARY',OPENROUTER_API_KEY:'SECRET_CANARY',AWS_SECRET_ACCESS_KEY:'SECRET_CANARY',HTTP_PROXY:'http://secret',PRITHA_PROVIDER_PROFILE:'claude',CODEX_HOME:'/foreign',CLAUDE_CONFIG_DIR:'/foreign'};
-  for(const provider of ['neuraldeep','claude','openrouter','local']) {
+  const env={PATH:'/usr/bin:/bin',HOME:'/fixture/home',LANG:'C',NODE_OPTIONS:'--require private',NODE_PATH:'/private',BASH_ENV:'/private',OPENAI_API_KEY:'SECRET_CANARY',ANTHROPIC_API_KEY:'SECRET_CANARY',PRITHA_NEURALDEEP_API_KEY:'SECRET_CANARY',OPENROUTER_API_KEY:'SECRET_CANARY',PRITHA_DEEPSEEK_API_KEY:'SECRET_CANARY',DEEPSEEK_API_KEY:'SECRET_CANARY',AWS_SECRET_ACCESS_KEY:'SECRET_CANARY',HTTP_PROXY:'http://secret',PRITHA_PROVIDER_PROFILE:'claude',CODEX_HOME:'/foreign',CLAUDE_CONFIG_DIR:'/foreign'};
+  for(const provider of ['neuraldeep','claude','openrouter','local','deepseek']) {
     const result=providerProcessEnvironment({provider,root:'/fixture/code',stateRoot:'/fixture/state',temporary:'/fixture/tmp',codexHome:'/fixture/codex',claudeConfigDir:'/fixture/claude',env});
     assert.doesNotMatch(JSON.stringify(result),/SECRET_CANARY|--require|foreign|HTTP_PROXY|BASH_ENV/);
     assert.equal(result.LC_ALL,'en_US.UTF-8');assert.equal(result.PRITHA_ROOT,result.TECHSCOPE_ROOT);

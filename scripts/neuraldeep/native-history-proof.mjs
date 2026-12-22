@@ -8,7 +8,7 @@ import { privateStateFile } from '../lib/private-state-path.mjs';
 // The host checks the exact private home, provider, workspace and session before resume.
 export function inspectProviderCliSession({stateRoot,codexHome,cwd,provider,sessionId,model}){
   const unavailable=code=>({available:false,code});
-  if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(sessionId || '') || !['neuraldeep','openrouter','local'].includes(provider))return unavailable('runtime_identity_mismatch');
+  if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(sessionId || '') || !['neuraldeep','openrouter','local','deepseek'].includes(provider))return unavailable('runtime_identity_mismatch');
   try{
     if(!existsSync(codexHome))return unavailable('provider_session_missing');
     const home=realpathSync(codexHome),expected=realpathSync(cwd);

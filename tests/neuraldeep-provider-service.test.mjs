@@ -71,6 +71,22 @@ test('a listed premium model cannot bypass Wallet gating, tool metadata or curre
   f.setModel({id:'qwen3.8-27b',type:'chat'});assert.equal((await new NeuralDeepProviderService(f.options).snapshot('qwen3.8-27b')).error.code,'provider_tools_unverified');
 });
 
+test('summary admission rechecks current billing even with a warm cache and permits text-only models',async t=>{
+  const f=fixture(t),id='qwen3.8-27b';
+  f.setModel({id,type:'chat',capabilities:{tools:false},modalities:{input:['text']},limit:{context:65536,output:8192}});
+  const service=new NeuralDeepProviderService({...f.options,requireCli:false,textOnly:true,verifyBilling:true});
+  const first=await service.snapshot(id);
+  assert.equal(first.status,'ready');assert.equal(first.capabilities.tools,false);
+  assert.deepEqual(first.textModels.map(row=>row.id),[id]);
+  f.setPrice({model:id,premium:true,in_rub_1m:2,out_rub_1m:3});
+  const changed=await service.snapshot(id);
+  assert.equal(changed.error.code,'provider_billing_required');assert.deepEqual(changed.textModels,[]);
+  const fetchImpl=f.options.fetchImpl;
+  const unavailable=new NeuralDeepProviderService({...f.options,requireCli:false,textOnly:true,verifyBilling:true,
+    fetchImpl:(url,init)=>String(url).endsWith('wallet-prices')?Response.error():fetchImpl(url,init)});
+  assert.equal((await unavailable.snapshot(id)).error.code,'provider_limits_unknown');
+});
+
 test('metadata responses are bounded and provider errors, redirects and auth headers cannot leak into public views',async t=>{
   await assert.rejects(providerJson('https://api.neuraldeep.ru/v1/limits',{maxBytes:32,fetchImpl:async()=>new Response('x'.repeat(100))}),{code:'provider_metadata_too_large'});
   await assert.rejects(providerJson('https://api.neuraldeep.ru/v1/limits',{fetchImpl:async()=>new Response('PRIVATE_PROVIDER_ERROR',{status:429,headers:{'retry-after':'PRIVATE_KEY_CANARY'}})}),error=>error.code==='provider_rate_limited' && error.retryAfter===null && !JSON.stringify(error).includes('PRIVATE'));

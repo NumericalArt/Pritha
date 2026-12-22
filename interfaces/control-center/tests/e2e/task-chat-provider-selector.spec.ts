@@ -1,8 +1,8 @@
 import {test,expect,type Page,type Route} from '@playwright/test';
 
-async function fixture(page:Page,claudeAlias=false,nativeFactoryReady=false,neuraldeepReady=false){
+async function fixture(page:Page,claudeAlias=false,nativeFactoryReady=false,neuraldeepReady=false,localDirectReady=false){
   const now=new Date().toISOString(),requests:Array<{route:Route;body:any;chatId?:string}>=[],previews:Array<{route:Route;url:URL}>=[];let holdPreview=false,defaultProvider='codex',settingsWrites=0,approvalReady=true;
-  const presets={codex:{modelId:'native-model',reasoningEffort:'medium',timeoutMs:30000},openrouter:{modelId:'vendor/alpha',reasoningEffort:'default',timeoutMs:30000},claude:{modelId:'claude-fixture',reasoningEffort:'high',timeoutMs:30000},neuraldeep:{modelId:'nd-fixture',reasoningEffort:'xhigh',timeoutMs:30000},local:{modelId:'local-fixture',reasoningEffort:'default',timeoutMs:30000}};
+  const presets={deepseek:{modelId:'deepseek-flash',reasoningEffort:'default',timeoutMs:30000},codex:{modelId:'native-model',reasoningEffort:'medium',timeoutMs:30000},openrouter:{modelId:'vendor/alpha',reasoningEffort:'default',timeoutMs:30000},claude:{modelId:'claude-fixture',reasoningEffort:'high',timeoutMs:30000},neuraldeep:{modelId:'nd-fixture',reasoningEffort:'xhigh',timeoutMs:30000},local:{modelId:'local-fixture',reasoningEffort:'default',timeoutMs:30000}};
   if(claudeAlias)presets.claude.modelId='sonnet';
   const row=(chatId:string,connectorId='codex',modelId='native-model',effortId='medium')=>({chatId,title:chatId==='chat_native_saved'?'Native saved':`${connectorId} saved`,preview:'',group:'my_chats',origin:'chat',status:'idle',activeFlags:[],taskLinks:[],archived:false,historyKind:connectorId==='codex'?'native':'mirrored',createdAt:now,updatedAt:now,runtime:{connectorId,modelId,providerId:connectorId==='codex'?'desktop_bundled':connectorId+'_runtime',compatibility:'bound'},continuationState:'continuation_enabled',effortId});
   const rows=[row('chat_native_saved')];
@@ -10,12 +10,13 @@ async function fixture(page:Page,claudeAlias=false,nativeFactoryReady=false,neur
   const runtime=(url:URL)=>{
     const saved=rows.find(row=>row.chatId===url.searchParams.get('chatId')),connectorId=(saved?.runtime.connectorId || url.searchParams.get('connectorId') || defaultProvider) as keyof typeof presets,preset=presets[connectorId];
     const requestedModelId=saved?.runtime.modelId || url.searchParams.get('modelId') || preset.modelId,images=claudeAlias && connectorId==='claude',modelId=images && requestedModelId==='sonnet'?'claude-sonnet-5-5':requestedModelId,effortId=saved?.effortId || url.searchParams.get('effortId') || preset.reasoningEffort,providerId=connectorId==='codex'?'desktop_bundled':connectorId+'_runtime';
-    const models=(connectorId==='openrouter'?['vendor/alpha','vendor/beta']:connectorId==='neuraldeep'?[preset.modelId,'gpt-oss-120b']:[images?'claude-sonnet-5-5':preset.modelId]).map(id=>({id,label:id,effortIds:connectorId==='openrouter'?['default','high']:['medium','high'],defaultEffortId:preset.reasoningEffort,serviceTierIds:connectorId==='codex'?['standard','fast']:[],inputModalities:images?['text','image']:['text']}));
-    return {connectorId,availability:'ready',preferredProvider:providerId,effectiveProvider:providerId,effectiveProtocol:connectorId==='codex'?'app_server':'exec_resume',fallbackEnabled:false,probedAt:now,models,selected:{modelId,effortId,serviceTierId:connectorId==='codex'?url.searchParams.get('serviceTierId') || 'standard':null,sandboxMode:'read_only',approvalMode:'on_request'},providers:[{providerId,label:connectorId,locationLabel:connectorId,protocol:'app_server',availability:'ready',capabilities:{fullChat:true,factoryTools:connectorId==='codex' && nativeFactoryReady,commandApprovals:approvalReady,fileMetadata:connectorId==='codex' || images,imageInput:images,steerTurn:false,interruptTurn:true}}]};
+    const models=(connectorId==='openrouter'?['vendor/alpha','vendor/beta']:connectorId==='deepseek'?['deepseek-flash','deepseek-v4-pro']:connectorId==='neuraldeep'?[preset.modelId,'gpt-oss-120b']:[images?'claude-sonnet-5-5':preset.modelId]).map(id=>({id,label:id,effortIds:connectorId==='deepseek'?['default','none','low','high','max']:connectorId==='openrouter'?['default','high']:['medium','high'],defaultEffortId:preset.reasoningEffort,serviceTierIds:connectorId==='codex'?['standard','fast']:[],inputModalities:images?['text','image']:['text']}));
+    const transport=url.searchParams.get('transport'),direct=transport==='chat-completions' || transport==='chat-completions-tools';
+    return {connectorId,availability:'ready',preferredProvider:providerId,effectiveProvider:providerId,effectiveProtocol:direct?'chat_completions':connectorId==='codex'?'app_server':'exec_resume',fallbackEnabled:false,probedAt:now,models,selected:{...(transport?{transport}:{}),modelId,effortId,serviceTierId:connectorId==='codex'?url.searchParams.get('serviceTierId') || 'standard':null,sandboxMode:'read_only',approvalMode:'on_request'},providers:[{providerId,label:connectorId,locationLabel:connectorId,protocol:'app_server',availability:'ready',capabilities:{fullChat:true,factoryTools:connectorId==='codex' && nativeFactoryReady,commandApprovals:transport!=='chat-completions' && approvalReady,fileMetadata:connectorId==='codex' || images,imageInput:images,steerTurn:false,interruptTurn:true}}]};
   };
   const envelope=(data:any)=>({apiVersion:'1',requestId:'fixture',data});
   await page.route('**/api/task-runtime/settings',route=>{if(route.request().method()==='POST')settingsWrites++;return route.fulfill({json:{ok:true,settings:{version:1,revision:0,activeConnectorId:defaultProvider,providerPresets:presets}}});});
-  await page.route('**/api/task-runtime/providers',route=>route.fulfill({json:{ok:true,providers:Object.keys(presets).map(connectorId=>({connectorId,status:['codex','claude','openrouter',...(neuraldeepReady?['neuraldeep']:[])].includes(connectorId)?'ready':'configured',capabilities:connectorId==='openrouter'?{parallelLimit:2}:{}}))}}));
+  await page.route('**/api/task-runtime/providers',route=>route.fulfill({json:{ok:true,providers:Object.keys(presets).map(connectorId=>({connectorId,...(connectorId==='local' && localDirectReady?{readyTransports:['chat-completions']}:{}),status:['codex','claude','openrouter','deepseek',...(neuraldeepReady?['neuraldeep']:[])].includes(connectorId)?'ready':'configured',capabilities:connectorId==='openrouter'?{parallelLimit:2}:{}}))}}));
   await page.route('**/api/codex-chat/v1/**',async route=>{
     const request=route.request(),url=new URL(request.url()),parts=url.pathname.split('/'),chatId=parts[5];
     if(url.pathname.includes('/attachments/'))return route.fallback();
@@ -38,6 +39,36 @@ async function newDraft(page:Page,width=1440){
   await page.locator('button.codex-new-chat:visible',{hasText:'New chat'}).first().click();
   await expect(page.getByLabel('New chat provider',{exact:true})).toBeEnabled();
 }
+test('a local text model can be selected without a ready Codex CLI',async({page})=>{
+  const f=await fixture(page,false,false,false,true);
+  await page.goto('/task-chat?group=my_chats&chat=chat_native_saved');await newDraft(page);
+  await page.getByLabel('New chat provider',{exact:true}).selectOption('local');
+  const transport=page.getByLabel('New chat transport');
+  await expect(transport).toHaveValue('chat-completions');
+  await expect(transport.locator('option[value="codex-cli"]')).toHaveJSProperty('disabled',true);
+  await expect(page.getByLabel('New chat workspace')).toHaveCount(0);
+  await page.locator('.codex-composer textarea').fill('23 + 31?');
+  await page.getByRole('button',{name:'Send',exact:true}).click();
+  await expect.poll(()=>f.requests.length).toBe(1);
+  expect(f.requests[0].body).toMatchObject({connectorId:'local',transport:'chat-completions',initialTurn:{input:[{type:'text',text:'23 + 31?'}]}});
+  expect(f.writes()).toBe(0);
+  await f.finish(0,'chat_local_direct');
+});
+
+test('a weak model can use the lightweight workspace agent or choose pure dialogue',async({page})=>{
+  const f=await fixture(page);await page.goto('/task-chat?group=my_chats&chat=chat_native_saved');await newDraft(page);
+  await page.getByLabel('New chat provider',{exact:true}).selectOption('openrouter');
+  const transport=page.getByLabel('New chat transport');await transport.selectOption('chat-completions');
+  await expect(page.getByLabel('New chat workspace')).toHaveCount(0);
+  await transport.selectOption('chat-completions-tools');await expect(page.getByLabel('New chat workspace')).toBeVisible();
+  await page.locator('.codex-composer textarea').fill('Read the project README.');
+  await page.getByRole('button',{name:'Send',exact:true}).click();
+  await expect.poll(()=>f.requests.length).toBe(1);
+  expect(f.requests[0].body.transport).toBe('chat-completions-tools');
+  await f.finish(0,'chat_openrouter_agent');
+});
+
+
 test('a restored Connect & chat draft sends the reviewed context and file to the selected task provider', async ({page}) => {
   const f = await fixture(page);
   f.changeDefault('openrouter');
@@ -103,12 +134,23 @@ test('new chat keeps NeuralDeep last when the selected provider loses readiness'
 
 for(const width of [1440,390])test(`new-chat provider/model/effort is explicit and ready-only at ${width}px`,async({page})=>{
   const f=await fixture(page);await page.setViewportSize({width,height:960});await page.goto('/task-chat?group=my_chats&chat=chat_native_saved');await newDraft(page,width);
-  const provider=page.getByLabel('New chat provider',{exact:true});expect(await provider.locator('option').evaluateAll(options=>options.map(option=>(option as HTMLOptionElement).value))).toEqual(['codex','claude','openrouter']);
+  const provider=page.getByLabel('New chat provider',{exact:true});expect(await provider.locator('option').evaluateAll(options=>options.map(option=>(option as HTMLOptionElement).value))).toEqual(['codex','claude','openrouter','deepseek']);
   await provider.selectOption('openrouter');await page.getByLabel('New chat model',{exact:true}).selectOption('vendor/beta');await page.getByLabel('New chat reasoning').selectOption('high');
   await page.locator('.codex-composer textarea').fill('Explicit selected provider');await page.getByRole('button',{name:'Send',exact:true}).click();await expect.poll(()=>f.requests.length).toBe(1);
   expect(f.requests[0].body).toMatchObject({connectorId:'openrouter',initialTurn:{settings:{modelId:'vendor/beta',effortId:'high'}}});expect(f.requests[0].body.initialTurn.settings.serviceTierId).toBeUndefined();expect(f.writes()).toBe(0);
   await f.finish(0,'chat_openrouter_saved');await expect(page).toHaveURL(/chat_openrouter_saved/);await expect(page.getByLabel('New chat provider',{exact:true})).toHaveCount(0);await expect(page.locator('.codex-conversation-heading')).toContainText('OpenRouter');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+test('a new Task Chat pins the selected direct DeepSeek model independently of the default',async({page})=>{
+  const f=await fixture(page);await page.goto('/task-chat?group=my_chats&chat=chat_native_saved');await newDraft(page);
+  await page.getByLabel('New chat provider',{exact:true}).selectOption('deepseek');
+  await page.getByLabel('New chat model',{exact:true}).selectOption('deepseek-v4-pro');
+  await page.getByLabel('New chat reasoning').selectOption('max');
+  await page.locator('.codex-composer textarea').fill('Review the API response.');
+  await page.getByRole('button',{name:'Send',exact:true}).click();await expect.poll(()=>f.requests.length).toBe(1);
+  expect(f.requests[0].body).toMatchObject({connectorId:'deepseek',initialTurn:{settings:{modelId:'deepseek-v4-pro',effortId:'max'}}});
+  expect(f.writes()).toBe(0);
+  await f.finish(0,'chat_deepseek_saved');await expect(page.locator('.codex-conversation-heading')).toContainText('DeepSeek');
 });
 for(const width of [1440,390])test(`a Claude alias permits an image in the first message without hiding model or reasoning at ${width}px`,async({page})=>{
   const f=await fixture(page,true);await page.setViewportSize({width,height:960});await page.goto('/task-chat?group=my_chats&chat=chat_native_saved');await newDraft(page,width);

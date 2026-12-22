@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format follows Keep a Changelog, and this project uses semantic versioning for public releases.
 
+## 0.6.0 — Task Chat providers and lightweight agents
+
+- Choose a lightweight agent or text-only transport for Local and OpenRouter. Both stream Chat Completions directly. File edits and shell commands use Pritha’s workspace approvals.
+- Reopen Task Chat after an interrupted local model check. Pritha can start the model again once it verifies that the previous process has exited.
+- Set a default route for new Task Chats or choose the provider, model and transport for a single conversation. Existing chats keep their bindings.
+- Connect DeepSeek or Google in Settings. Review the proposed context and workspace before continuing a supported conversation with another provider.
+- Register a second local model for testing on Apple Silicon. The optional oMLX adapter checks the selected installation and model files. The existing primary model stays selected until the operator changes it. [Local models and rollback](07_workflows/local-provider-offline.md)
+- Compare saved readiness reports in Proactivity, see which decisions need attention and start a technology review on demand.
+- Run independent Voice Control analyses and retry an upload using its existing confirmation. NeuralDeep speech playback validates the returned WAV data when the server labels it as MPEG.
+
 ## 0.5.0 — Offline startup and Help on every screen
 
 - Open Pritha directly in the English offline setup guide on every launch, including after an upgrade.

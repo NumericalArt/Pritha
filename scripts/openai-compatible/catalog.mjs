@@ -33,7 +33,7 @@ export function normalizeOpenRouterModels(payload){
     // model without a public effort knob still supports its provider default.
     if(row.reasoning?.mandatory===true && efforts.includes('none'))efforts.splice(efforts.indexOf('none'),1);
     efforts.unshift('default');
-    return {id,tools:parameters.includes('tools'),responses:Array.isArray(row.endpoints)?row.endpoints.includes('/api/v1/responses'):true,
+    return {id,chatCompletions:!Array.isArray(row.endpoints) || row.endpoints.some(endpoint=>['/chat/completions','/v1/chat/completions','/api/v1/chat/completions'].includes(endpoint)),tools:parameters.includes('tools'),responses:Array.isArray(row.endpoints)?row.endpoints.includes('/api/v1/responses'):true,
       contextTokens:positive(row.context_length),outputTokens:positive(row.top_provider?.max_completion_tokens),efforts,
       reasoningMandatory:row.reasoning?.mandatory===true,thinkingBudget:row.reasoning?.supports_max_tokens===true,
       reasoningControl:record(row.reasoning) && Object.hasOwn(row.reasoning,'supported_efforts'),

@@ -147,7 +147,7 @@ export class VoiceTopicBindings {
       presetOf(topic.connectorId, { ...topic.preset, modelId });
       const validChat = topic.connectorId === 'codex' ? /^chat_[A-Za-z0-9_-]{1,160}$/ : new RegExp('^chat_' + topic.connectorId + '_[a-f0-9]{32}$');
       if (typeof chatId !== 'string' || !validChat.test(chatId)
-          || topic.connectorId === 'codex' && /^chat_(neuraldeep|claude|openrouter|local)_/.test(chatId)) fail('voice_topic_chat_mismatch');
+          || topic.connectorId === 'codex' && /^chat_(neuraldeep|claude|openrouter|local|deepseek)_/.test(chatId)) fail('voice_topic_chat_mismatch');
       if (topic.chatId === chatId && topic.resolvedModelId === modelId && (!factoryPreset || digest(topic.preset)===digest(preset))) return topic;
       if (topic.chatId) fail('voice_topic_chat_mismatch');
       if (topic.revision !== expectedRevision) fail('voice_topic_revision_conflict');

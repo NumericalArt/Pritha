@@ -10,7 +10,8 @@ function order(a: ThreadSummary, b: ThreadSummary) {
 }
 
 /** A cursor stores only opaque backend positions, never message text or titles. */
-export async function providerThreadPage(drivers: TaskChatBackendDriver[], query: Query = {}): Promise<ThreadPage> {
+type ThreadSource = {connectorId:string;listThreads:TaskChatBackendDriver["listThreads"]};
+export async function providerThreadPage(drivers: ThreadSource[], query: Query = {}, include: (source:string,row:ThreadSummary)=>boolean = ()=>true, offline?: (error:unknown)=>boolean): Promise<ThreadPage> {
   const { cursor, limit: requestedLimit, ...filters } = query;
   const limit = Math.max(1, Math.min(requestedLimit || 30, 50));
   const identity = createHash("sha256").update(JSON.stringify([drivers.map(driver => driver.connectorId).sort(), filters])).digest("hex").slice(0, 24);
@@ -28,10 +29,16 @@ export async function providerThreadPage(drivers: TaskChatBackendDriver[], query
     } catch { invalid(); }
   }
   const pages = new Map<string, ThreadPage>();
-  const fill = async (driver: TaskChatBackendDriver) => {
+  let degraded = false;
+  const fill = async (driver: ThreadSource) => {
     const position = positions[driver.connectorId];
     if (position.done) return;
-    const page = await driver.listThreads({ ...filters, cursor: position.cursor, limit: 50 });
+    let page:ThreadPage;
+    try { page = await driver.listThreads({ ...filters, cursor: position.cursor, limit: 50 }); }
+    catch (error) {
+      if (!offline?.(error)) throw error;
+      degraded = true; position.done = true; return;
+    }
     if (position.offset > page.data.length) invalid();
     pages.set(driver.connectorId, page);
     if (!page.data.length) {
@@ -48,7 +55,8 @@ export async function providerThreadPage(drivers: TaskChatBackendDriver[], query
     if (candidates.some(item => !item.row)) invalid();
     candidates.sort((a, b) => order(a.row, b.row));
     const { driver, row } = candidates[0], position = positions[driver.connectorId], page = pages.get(driver.connectorId)!;
-    data.push(row); position.offset++;
+    if (include(driver.connectorId,row)) data.push(row);
+    position.offset++;
     if (position.offset === page.data.length) {
       position.offset = 0;
       if (page.nextCursor) { position.cursor = page.nextCursor; await fill(driver); }
@@ -56,5 +64,5 @@ export async function providerThreadPage(drivers: TaskChatBackendDriver[], query
     }
   }
   const nextCursor = Object.values(positions).every(position => position.done) ? null : `providers:${Buffer.from(JSON.stringify({ version: 1, identity, positions })).toString("base64url")}`;
-  return { data, nextCursor };
+  return { data, nextCursor, ...(degraded ? {sync:{state:"degraded" as const,lastCompletedAt:null}} : {}) };
 }

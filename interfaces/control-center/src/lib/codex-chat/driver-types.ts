@@ -1,10 +1,15 @@
 import type { CodexChatGateway } from "./native-gateway";
-import type { ProviderConnectorId,ProviderPreset } from "../settings/provider-profile";
+import type { LightweightTransport,ProviderConnectorId,ProviderPreset } from "../settings/provider-profile";
 import type {RuntimeStatus} from './types';
+import type {TaskWorkspace} from '../../../../../scripts/lib/task-workspace.mjs';
+import type {WorkspaceRoute} from '../../../../../scripts/lib/task-conversations.mjs';
 
 /** Host protocol stays stable while each backend owns its execution and history. */
 export type TaskChatBackend = Omit<CodexChatGateway, "desktopLogin"> & Partial<Pick<CodexChatGateway, "desktopLogin">> & {
   voiceTaskBackend?: () => import('../../../../../scripts/lib/voice-task-bridge.mjs').VoiceTaskBackend;
+  workspaceObservations?: (chat:string,turn:string) => import('../../../../../scripts/lib/task-conversations.mjs').WorkspaceObservations;
+  checkWorkspaceAccess?: (chatId?:string,route?:WorkspaceRoute) => Promise<void>;
+  prepareWorkspaceSession?: (clientId:string,workspace:TaskWorkspace,route?:WorkspaceRoute) => Promise<string>;
 };
 export type TaskProviderCapabilities = {
   steer: boolean; interrupt: boolean; approvals: boolean; tools: boolean;
@@ -14,6 +19,7 @@ export type TaskProviderCapabilities = {
   offline: boolean;
 };
 export type TaskProviderHealth = {
+  readyTransports?:string[];
   connectorId: ProviderConnectorId;
   status: "ready" | "configured" | "not-configured" | "pending-auth" | "unavailable" | "error" | "rate-limited" | "billing-required";
   capabilities: TaskProviderCapabilities;
@@ -34,7 +40,7 @@ export interface TaskChatBackendDriver {
   resolveApproval: TaskChatBackend["answerRequest"];
   getRuntimeHealth(): Promise<TaskProviderHealth>;
   getSettingsSnapshot?(): Promise<TaskProviderHealth & Record<string,unknown>>;
-  previewRuntime?(preset:ProviderPreset):Promise<RuntimeStatus>;
+  previewRuntime?(preset:ProviderPreset & {transport?:LightweightTransport}):Promise<RuntimeStatus>;
   verifyAttachments?(modelId:string,options?:{signal?:AbortSignal}):Promise<Record<string,unknown>>;
   getRateLimitsAndUsage(): Promise<ProviderUsageView>;
 }

@@ -1,6 +1,7 @@
 "use client";
+import { useEffect, useRef, useState } from "react";
 import { controlCenterRequest } from "@/lib/control-center-request";
-import type { HistoryContentPage, HistoryItemsPage, MessageView, TurnView } from "@/lib/codex-chat/types";
+import type { ChatItemView, HistoryContentPage, HistoryItemsPage, MessageView, TurnView } from "@/lib/codex-chat/types";
 import { HistoryActivity } from "./HistoryActivity";
 import { CopyResponse } from "./CopyResponse";
 import { HistoryText } from "./HistoryText";
@@ -24,6 +25,29 @@ async function fullContent(chatId: string, id: string, cursor: string, signal: A
   return text;
 }
 export function HistoryTurn({ chatId, turn }: { chatId: string; turn: TurnView }) {
+  const firstCursor = turn.conversation?.earlierMessages || null;
+  const [earlier,setEarlier] = useState<ChatItemView[]>([]);
+  const [cursor,setCursor] = useState(firstCursor);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState(false);
+  const pending = useRef<AbortController|null>(null);
+  useEffect(() => {
+    setEarlier([]); setCursor(firstCursor); setBusy(false); setError(false);
+    return () => { pending.current?.abort(); pending.current = null; };
+  },[chatId,turn.turnId,firstCursor]);
+  async function loadEarlier() {
+    if (!cursor || pending.current) return;
+    const request = new AbortController();
+    pending.current = request; setBusy(true); setError(false);
+    try {
+      const page = (await controlCenterRequest<HistoryItemsPage>(
+        `${base(chatId)}/turns/${encodeURIComponent(turn.turnId)}/items?cursor=${encodeURIComponent(cursor)}`,
+        {signal:request.signal},requestOptions)).data;
+      if (request.signal.aborted) return;
+      setEarlier(old=>[...page.data,...old]); setCursor(page.nextCursor);
+    } catch { if (!request.signal.aborted) setError(true); }
+    finally { if (pending.current === request) { pending.current = null; setBusy(false); } }
+  }
   async function copy(signal: AbortSignal) {
     let ref: string | null = turn.history?.itemsRef || null;
     const messages: string[] = [], seen = new Set<string>();
@@ -46,7 +70,11 @@ export function HistoryTurn({ chatId, turn }: { chatId: string; turn: TurnView }
   </article>;
   return <section className="codex-turn" aria-label={`Turn ${turn.status}`}>
     {message(turn.userMessage, "user", "You")}
-    {turn.items.map(item => (item.kind === "assistant_message" && item.message.phase !== "commentary") || item.kind === "user_message" ? <div key={item.id}>{message(item.message, item.id, item.kind === "user_message" ? "You" : "Pritha")}</div> : null)}
+    {cursor ? <button type="button" className="codex-text-action" disabled={busy} onClick={()=>void loadEarlier()}>
+      {busy ? "Loading messages…" : error ? "Retry earlier messages in this turn" : "Show earlier messages in this turn"}
+    </button> : null}
+    {[...earlier,...turn.items].map(item => (item.kind === "assistant_message" && item.message.phase !== "commentary") || item.kind === "user_message" ? <div key={item.id}>{message(item.message, item.id, item.kind === "user_message" ? "You" : "Pritha")}</div> : null)}
+    {turn.conversation && turn.error ? <div className="codex-inline-notice error">{turn.error.message}</div> : null}
     <HistoryActivity chatId={chatId} turn={turn} reference={turn.history?.itemsRef || null} />
     <CopyResponse turn={turn} loadText={copy} />
     {turn.error ? <p role="status">{turn.error.message}</p> : null}

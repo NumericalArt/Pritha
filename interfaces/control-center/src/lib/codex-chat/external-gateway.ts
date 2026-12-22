@@ -1,13 +1,22 @@
+import { randomUUID } from 'node:crypto';
+import { conversationWorkspace, type TaskSession, type WorkspaceRoute } from '../../../../../scripts/lib/task-conversations.mjs';
 import { ProviderTaskRuntime, providerTurnText, providerTurnView, type ProviderTaskOptions } from '../../../../../scripts/lib/provider-task-runtime.mjs';
 import type { ProviderChatBinding } from '../../../../../scripts/lib/provider-chat-registry.mjs';
 import { executionChannelView } from '../../../../../scripts/lib/execution-channel.mjs';
 import type { TaskChatBackend, TaskProviderHealth } from './driver-types';
 import type { ThreadSummary, RuntimeStatus, ThreadGroup } from './types';
 import { CodexChatGatewayError } from './native-gateway';
-import type {ProviderPreset} from '../settings/provider-profile';
+import {DIRECT_CHAT_TRANSPORT,isLightweightTransport,TASK_TRANSPORTS} from '../settings/provider-profile';
+import type {LightweightTransport,ProviderPreset} from '../settings/provider-profile';
 import { providerVoiceTaskBackend } from '../../../../../scripts/lib/provider-voice-task-backend.mjs';
 import {factoryControlView} from '../../../../../scripts/lib/provider-factory-control.mjs';
-type CatalogHealth=TaskProviderHealth & {model?:{id:string}|null;models?:Array<{id:string;efforts?:string[];tools?:boolean;responses?:boolean;available?:boolean|null}>};
+import type {TaskWorkspace} from '../../../../../scripts/lib/task-workspace.mjs';
+type CatalogHealth=TaskProviderHealth & {model?:{id:string}|null;models?:Array<{id:string;label?:string;efforts?:string[];tools?:boolean;responses?:boolean;chatCompletions?:boolean;inputModalities?:string[]|null;available?:boolean|null}>};
+
+function runtimeProtocol(connector:string,transport?:string){
+  if(isLightweightTransport(transport))return 'chat_completions' as const;
+  return connector==='google' || transport==='deepseek-harness'?'acp' as const:'exec_resume' as const;
+}
 
 /** UI protocol adapter for private provider history. Native history is never mirrored here. */
 export class ExternalChatGateway implements TaskChatBackend {
@@ -19,21 +28,22 @@ export class ExternalChatGateway implements TaskChatBackend {
     return {chatId:binding.chatId,title:binding.title,preview:binding.preview,group:binding.group,origin:binding.origin,
       ...(binding.subject?{subject:binding.subject}:{}),
       status:binding.archived?'archived':active?'active':binding.lastStatus,activeFlags:active && active.state!=='unknown'?(pending.length?[pending.some(row=>row.kind==='user_input')?'waiting_on_input':'waiting_on_approval']:['streaming']):[],pinned:binding.pinned,archived:binding.archived,historyKind:'mirrored',createdAt:binding.createdAt,updatedAt:binding.updatedAt,
-      runtime:{connectorId:binding.connectorId,modelId:binding.modelId,providerId:binding.providerId,version:null,protocol:'exec_resume',stateIdentityHash:binding.stateIdentityHash,compatibility:'bound'},
+      runtime:{connectorId:binding.connectorId,modelId:binding.modelId,providerId:binding.providerId,version:null,protocol:runtimeProtocol(binding.connectorId,binding.executionConfig?.transport),stateIdentityHash:binding.stateIdentityHash,compatibility:'bound'},
       taskLinks:this.core.voiceTaskLinks(binding.chatId),continuationState:active?'blocked_active_turn':binding.continuationEnabled?'continuation_enabled':'read_only'};
   }
   runtimeStatus:TaskChatBackend['runtimeStatus']=chatId=>this.runtimeView(chatId);
-  previewRuntime=(preset:ProviderPreset)=>this.runtimeView(undefined,preset);
-  private async runtimeView(chatId?:string,preset?:ProviderPreset):Promise<RuntimeStatus>{
+  previewRuntime=(preset:ProviderPreset & {transport?:LightweightTransport})=>this.runtimeView(undefined,preset);
+  private async runtimeView(chatId?:string,preset?:ProviderPreset & {transport?:LightweightTransport}):Promise<RuntimeStatus>{
     const binding=chatId?this.core.require(chatId):null,selected=binding?.executionConfig || {...this.options.configuration(),...preset},status=await this.health(binding?.modelId || selected.modelId,selected);
     const providerId=(this.options.connectorId+'_runtime') as NonNullable<RuntimeStatus['effectiveProvider']> & `${string}_runtime`;
+    const protocol=runtimeProtocol(this.options.connectorId,selected.transport);
     const c=status.capabilities,availability=status.status==='ready'?'ready':status.status==='not-configured' || status.status==='unavailable'?'unavailable':'degraded';
     const selectedModelId=binding?.modelId || (status.status==='ready'?status.model?.id:null) || selected.modelId;
-    return {connectorId:this.options.connectorId,preferredProvider:providerId,effectiveProvider:providerId,effectiveProtocol:'exec_resume',availability,fallbackEnabled:false,
-      providers:[{providerId,label:this.options.connectorId,availability,version:status.version,protocol:'exec_resume',locationLabel:this.options.connectorId==='local'?'Local model':this.options.connectorId,stateIdentityHash:binding?.stateIdentityHash || null,warning:status.error?.message || null,
-        capabilities:{fullChat:status.status==='ready',nativeHistory:false,listThreads:true,readThread:true,forkThread:false,archiveThread:true,unarchiveThread:true,renameThread:false,pinThread:false,steerTurn:c.steer,interruptTurn:c.interrupt,commandApprovals:c.approvals,fileChangeApprovals:c.approvals,permissionApprovals:c.approvals,requestUserInput:c.approvals,historyPagination:true,audioInput:false,imageInput:c.attachments.images,fileMetadata:c.attachments.files,goalControl:false}}],
-      models:(binding || !status.models?.length?[{id:selectedModelId,efforts:selected.reasoningEffort?[selected.reasoningEffort]:[]}]:status.models.filter(row=>row.tools!==false && row.responses!==false && row.available!==false)).map(row=>({id:row.id,label:row.id,effortIds:row.efforts || (selected.reasoningEffort?[selected.reasoningEffort]:[]),serviceTierIds:[],defaultEffortId:selected.reasoningEffort || null,inputModalities:c.attachments.images?['text','image']:['text']})),
-      selected:{modelId:selectedModelId,effortId:binding?.effortId || selected.reasoningEffort || null,serviceTierId:null,sandboxMode:selected.sandbox==='workspace-write'?'workspace_write':'read_only',approvalMode:c.approvals?'on_request':'never'},probedAt:status.checkedAt};
+    return {connectorId:this.options.connectorId,preferredProvider:providerId,effectiveProvider:providerId,effectiveProtocol:protocol,availability,fallbackEnabled:false,
+      providers:[{providerId,label:this.options.connectorId,availability,version:status.version,protocol,locationLabel:this.options.connectorId==='local'?'Local model':this.options.connectorId,stateIdentityHash:binding?.stateIdentityHash || null,warning:status.error?.message || null,
+        capabilities:{fullChat:status.status==='ready',nativeHistory:false,listThreads:true,readThread:true,forkThread:false,archiveThread:true,unarchiveThread:true,renameThread:false,pinThread:false,steerTurn:c.steer,interruptTurn:c.interrupt,commandApprovals:c.approvals,...(isLightweightTransport(selected.transport)?{factoryTools:false}:{}),fileChangeApprovals:c.approvals,permissionApprovals:c.approvals,requestUserInput:c.approvals,historyPagination:true,audioInput:false,imageInput:c.attachments.images,fileMetadata:c.attachments.files,goalControl:false}}],
+      models:(binding || this.options.connectorId!=='google' && !status.models?.length?[{id:selectedModelId,efforts:selected.reasoningEffort?[selected.reasoningEffort]:[]}]:(status.models || []).filter(row=>row.available!==false && (protocol==='chat_completions'?row.chatCompletions!==false && row.inputModalities?.includes('text') && (selected.transport===DIRECT_CHAT_TRANSPORT || row.tools===true):row.tools!==false && row.responses!==false))).map(row=>({id:row.id,label:('label' in row && typeof row.label==='string'?row.label:row.id),effortIds:row.efforts || (selected.reasoningEffort?[selected.reasoningEffort]:[]),serviceTierIds:[],defaultEffortId:selected.reasoningEffort || null,inputModalities:c.attachments.images?['text','image']:['text']})),
+      selected:{transport:selected.transport || TASK_TRANSPORTS[this.options.connectorId],modelId:selectedModelId,effortId:binding?.effortId || selected.reasoningEffort || null,serviceTierId:null,sandboxMode:selected.transport!==DIRECT_CHAT_TRANSPORT && selected.sandbox==='workspace-write'?'workspace_write':'read_only',approvalMode:c.approvals?'on_request':'never'},probedAt:status.checkedAt};
   }
   listThreads:TaskChatBackend['listThreads']=async(input={})=>{
     if(input.group && !['all','my_chats','voice_work','other_sessions'].includes(input.group))throw new CodexChatGatewayError('invalid_request','Unknown chat group.',400);
@@ -72,6 +82,27 @@ export class ExternalChatGateway implements TaskChatBackend {
   listTurns:TaskChatBackend['listTurns']=async(chat,input={})=>this.historyPage(chat,input.cursor,input.limit);
   historyItems:TaskChatBackend['historyItems']=async(...args)=>this.core.registry.itemsPage(...args);
   historyContent:TaskChatBackend['historyContent']=async(...args)=>this.core.registry.content(...args);
+  async taskSession(chatId:string):Promise<TaskSession> {
+    const binding = this.core.registry.verifiedSession(chatId);
+    return {chatId,clientThreadId:binding.clientThreadId,connectorId:binding.connectorId,transport:runtimeProtocol(binding.connectorId,binding.executionConfig?.transport),runtimeId:binding.providerId,modelId:binding.modelId,
+      nativeId:binding.nativeThreadId || null,storage:binding.stateIdentityHash,account:binding.profileIdentity,
+      ...(['deepseek','google'].includes(binding.connectorId) && binding.executionConfig?.credentialIdentity ? {connectionIdentity:binding.executionConfig.credentialIdentity} : {}),
+      consentProjectVerified:binding.origin==='chat' && Boolean(binding.workspace?.source || binding.workspacePath===this.options.root),
+      ...conversationWorkspace(binding.workspace?.source || binding.workspacePath,binding.workspacePath)};
+  }
+  set handoffs(value:TaskChatBackend['handoffs']) { this.core.handoffs = value; }
+  workspaceObservations(chat:string,turn:string) { return this.core.workspaceObservations(chat,turn); }
+  workspaceForHandoff(chatId:string) { return this.core.workspaceForHandoff(chatId); }
+  checkWorkspaceAccess = async (chatId?:string,route?:WorkspaceRoute) => { await this.core.workspaceHandoffProfile(chatId ? this.core.require(chatId).executionConfig : undefined,route); };
+  prepareWorkspaceSession = (clientId:string,workspace:TaskWorkspace,route?:WorkspaceRoute) => this.core.prepareWorkspaceSession(clientId,workspace,route);
+  holdTaskSession(session:TaskSession, workspace?:TaskWorkspace) {
+    const resources = ['chat-binding:' + session.chatId];
+    if (workspace) resources.push('workspace:' + workspace.cwd);
+    const lease = this.core.execution.claim(resources,randomUUID(),{kind:'metadata'});
+    if (!lease && workspace) throw new CodexChatGatewayError('workspace_handoff_busy','Another operation owns this session or working folder. Wait for it to finish before switching.',409);
+    if (!lease) throw new CodexChatGatewayError('conversation_session_busy','The source or destination session still owns an operation.',409);
+    return () => lease.release();
+  }
   assertChat:TaskChatBackend['assertChat']=async chat=>{this.core.require(chat);};
   subscribe:TaskChatBackend['subscribe']=(...args)=>this.core.subscribe(...args);
   eventsAfter:TaskChatBackend['eventsAfter']=(...args)=>this.core.registry.eventsAfter(...args);

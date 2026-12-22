@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import {ThreadSummaryConsent} from '@/components/settings/FunctionAssignments';
 import { controlCenterRequest as api, ControlCenterRequestError } from "@/lib/control-center-request";
 import type { AttachmentView, PendingRequestView, RuntimeStatus, ThreadDetail } from "@/lib/codex-chat/types";
 
@@ -66,7 +67,7 @@ export function TaskChatControls({canSend, canEditDraft, chatId, detail, draft, 
     if (!retry && action !== "interrupt" && !text && !attachments.length) return;
     if (previous && !retry) { notice("Check the saved request first. Your draft has been kept."); return; }
     const snapshot = previous || { id: crypto.randomUUID(), text, attachments: [...attachments], body: action === "queue"
-      ? {input: [{type: "text", text}], attachments: [...attachments], settings: {modelId: settings?.modelId, effortId: settings?.effortId, serviceTierId: settings?.serviceTierId}}
+      ? {expectedConversationRevision:detail?.conversation?.revision,input: [{type: "text", text}], attachments: [...attachments], settings: {modelId: settings?.modelId, effortId: settings?.effortId, serviceTierId: settings?.serviceTierId}}
       : {action, text, expectedTurnId: detail?.controls?.turnId} };
     pending.current[key] = snapshot;
     active.current.add(id); setBusy(rows => ({...rows, [id]: true})); persist();
@@ -109,6 +110,11 @@ export function TaskChatControls({canSend, canEditDraft, chatId, detail, draft, 
   };
   if (!valid || !detail) return null;
   return <section className="codex-task-controls" aria-label="Running task controls">
+    {detail.thread.group === "my_chats" && detail.thread.origin === "chat" && !detail.thread.archived
+      && !detail.factoryControl?.available && (detail.thread.runtime.connectorId || "codex") === "codex" &&
+      <WorkspaceHandoffCheck key={id + ":" + (detail.conversation?.revision || 1)} chatId={id} />}
+    {detail.thread.group === "my_chats" && detail.thread.origin === "chat" && !detail.thread.archived &&
+      <ThreadSummaryConsent key={id} chatId={id}/>}
     {detail.voiceWorkflow && <VoiceQuestion key={`${id}:${detail.voiceWorkflow.questionId || "running"}`} chatId={id} workflow={detail.voiceWorkflow} refresh={() => refresh(id)} />}
     {detail.pendingRequests.map(request => <NativeQuestion key={request.requestId} chatId={id} request={request} refresh={() => refresh(id)} />)}
     {detail.queued?.map(request => <div className="codex-inline-notice info codex-queued-message" key={request.id}>
@@ -125,6 +131,28 @@ export function TaskChatControls({canSend, canEditDraft, chatId, detail, draft, 
     </div>)}
     {notices[id] && <p className="codex-attachment-notice" role="status">{notices[id]}</p>}
   </section>;
+}
+
+function WorkspaceHandoffCheck({chatId}:{chatId:string}) {
+  const [checking,setChecking] = useState(false);
+  const [message,setMessage] = useState("");
+  async function check() {
+    setChecking(true);
+    setMessage("");
+    try {
+      const {data} = await api<{available:boolean;connectorId:string}>(`/api/codex-chat/v1/threads/${encodeURIComponent(chatId)}/workspace-handoff`);
+      if (!data?.available || data.connectorId !== "neuraldeep") throw new Error("Workspace access could not be verified.");
+      setMessage("NeuralDeep can use this worktree. Edits and commands each require a new approval.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Workspace access could not be verified.");
+    } finally { setChecking(false); }
+  }
+  return <div>
+    <button className="codex-text-action" type="button" disabled={checking} onClick={() => void check()}>
+      {checking ? "Checking workspace access…" : "Check NeuralDeep workspace access"}
+    </button>
+    {message && <span role="status">{message}</span>}
+  </div>;
 }
 
 function NativeQuestion({chatId,request,refresh}:{chatId:string;request:PendingRequestView;refresh:()=>Promise<unknown>}) {

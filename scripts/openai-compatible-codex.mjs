@@ -3,6 +3,8 @@ import {createHash,randomBytes} from 'node:crypto';
 import {factorySubjectInstructions} from './lib/chat-subject.mjs';
 import {realpathSync,rmSync} from 'node:fs';
 import path from 'node:path';
+import {deepSeekCredentialIdentity,DEEPSEEK_EFFORTS,isDeepSeekModel} from './openai-compatible/deepseek.mjs';
+import {providerToolInstructions} from './lib/provider-tool-instructions.mjs';
 import {listenCompatibleAdapter} from './openai-compatible/responses-adapter.mjs';
 import {resolveCodexProviderBinary,probeCompatibleCli} from './openai-compatible/cli-probe.mjs';
 import {modelId,COMPATIBLE_EFFORTS} from './openai-compatible/catalog.mjs';
@@ -24,8 +26,8 @@ const sessionPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{
 
 export function buildCompatibleCodexArgs(options){
   const factoryInstructions=factorySubjectInstructions(options.factorySubject);
-  const provider=options.connectorId;
-  if(!['openrouter','local'].includes(provider) || !modelId(options.model) || !['default',...COMPATIBLE_EFFORTS].includes(options.effort || 'default'))throw failure('provider_input_invalid');
+  const provider=options.connectorId,efforts=provider==='deepseek'?DEEPSEEK_EFFORTS:COMPATIBLE_EFFORTS;
+  if(!['openrouter','local','deepseek'].includes(provider) || !modelId(options.model) || !['default',...efforts].includes(options.effort || 'default'))throw failure('provider_input_invalid');
   if(!['read-only','workspace-write'].includes(options.sandbox || 'read-only'))throw failure('provider_sandbox_invalid');
   if(options.resume && !sessionPattern.test(options.resume))throw failure('runtime_identity_mismatch');
   const endpoint=new URL(options.adapterBaseUrl);
@@ -37,8 +39,10 @@ export function buildCompatibleCodexArgs(options){
     [prefix+'.request_max_retries']:0,[prefix+'.stream_max_retries']:0,[prefix+'.stream_idle_timeout_ms']:960000,[prefix+'.supports_websockets']:false,
     'analytics.enabled':false,'otel.exporter':'none','otel.log_user_prompt':false,check_for_update_on_startup:false,
     'sandbox_workspace_write.network_access':false,'sandbox_workspace_write.exclude_slash_tmp':true,'sandbox_workspace_write.exclude_tmpdir_env_var':false,'sandbox_workspace_write.writable_roots':roots};
-  if(options.effort && !['none','default'].includes(options.effort))config.model_reasoning_effort=options.effort;
-  if(factoryInstructions)config.developer_instructions=factoryInstructions;
+  if(options.effort && !['none','default'].includes(options.effort) && !(provider==='deepseek' && options.effort==='max'))config.model_reasoning_effort=options.effort;
+  const hostInstructions=provider==='deepseek' && options.toolServer ? providerToolInstructions(options.toolServer.definitions || PROVIDER_HOST_TOOL_DEFINITIONS) : '';
+  const instructions=[factoryInstructions,hostInstructions].filter(Boolean).join('\n\n');
+  if(instructions)config.developer_instructions=instructions;
   if(options.toolServer){
     config['mcp_servers.pritha.url']=options.toolServer.url;
     config['mcp_servers.pritha.bearer_token_env_var']='PRITHA_TOOL_CAPABILITY';
@@ -59,24 +63,26 @@ export function buildCompatibleCodexArgs(options){
   return args;
 }
 
-/** Native Codex is only the local harness. OpenRouter holds its own key, exact
- * model, isolated home, history namespace and owned process proof. */
+/** Each provider uses its own model, private Codex home, history and process proof.
+ * Remote API keys stay with the host adapter. */
 export async function startCompatibleRun(options,dependencies={}){
   const provider=options.connectorId;
   const localConfig=provider==='local'?(dependencies.localConfiguration || readLocalServerConfiguration)(options,{baseUrl:options.baseUrl,modelId:options.model}):null;
-  if(!['openrouter','local'].includes(provider) || !modelId(options.model) || provider==='openrouter' && !options.model.includes('/') || typeof options.prompt!=='string' || !options.prompt.trim() || Buffer.byteLength(options.prompt)>256000
+  if(!['openrouter','local','deepseek'].includes(provider) || !modelId(options.model) || provider==='deepseek' && (!isDeepSeekModel(options.model) || options.baseUrl!==undefined) || provider==='openrouter' && !options.model.includes('/') || typeof options.prompt!=='string' || !options.prompt.trim() || Buffer.byteLength(options.prompt)>256000
     || !Number.isSafeInteger(options.timeoutMs) || options.timeoutMs<1000 || options.timeoutMs>3600000 || options.resume && !sessionPattern.test(options.resume))throw failure('provider_input_invalid');
   if(options.signal?.aborted)throw failure('operator_cancel');
   if(options.hostAttachments && !options.hostExecutionContext)throw failure('provider_attachments_unverified');
   const root=realpathSync(options.root),cwd=realpathSync(options.cwd),stateRoot=path.resolve(options.stateRoot),privateRoot=privateStateDirectory(stateRoot,options.privateRoot);
-  const key=provider==='local'?undefined:(dependencies.readCredential || readProviderCredential)(provider,{stateRoot,env:options.env || process.env});if(provider==='openrouter' && !key)throw failure('provider_pending_auth');
+  const key=provider==='local'?undefined:(dependencies.readCredential || readProviderCredential)(provider,{stateRoot,env:options.env || process.env});if(provider!=='local' && !key)throw failure('provider_pending_auth');
+  const account=provider==='deepseek'?deepSeekCredentialIdentity(key):null;
+  if(account && options.credentialIdentity!==undefined && options.credentialIdentity!==account)throw failure('runtime_identity_mismatch');
   const binary=resolveCodexProviderBinary(options.codexBin,options.env || process.env);
   const cli=await (dependencies.probeCli || probeCompatibleCli)({root,stateRoot,connectorId:provider,codexBin:binary,env:options.env || process.env});if(!cli.available)throw failure(cli.code);
   if(options.hostAttachments && !hostFileAttachmentVerified(provider,cli.version))throw failure('provider_attachments_unverified');
   const codexHome=privateStateDirectory(stateRoot,path.join(privateRoot,'codex-home')),home=privateStateDirectory(stateRoot,path.join(privateRoot,'home'));
   if(options.resume){const proof=(dependencies.inspectSession || inspectProviderCliSession)({stateRoot,codexHome,cwd,provider,sessionId:options.resume,model:options.model});if(!proof.available)throw failure(proof.code);}
   const temporary=createProviderTemporaryDirectory({provider,stateRoot,temporaryRoot:options.temporaryRoot}),localToken=randomBytes(32).toString('base64url');
-  const identity=createHash('sha256').update(JSON.stringify([realpathSync(stateRoot),codexHome,cwd,provider,options.model,options.baseUrl || null,...(localConfig?[localConfig.identity]:[])])).digest('hex');
+  const identity=createHash('sha256').update(JSON.stringify([realpathSync(stateRoot),codexHome,cwd,provider,options.model,options.baseUrl || null,...(account?[account]:[]),...(localConfig?[localConfig.identity]:[])])).digest('hex');
   const controller=new AbortController(),trees=new Map();let budget,adapter,owned,sandboxPlan,timer,closed=false,verifiedExit=false,stopReason=null,providerError=null,hostTools,toolServer,localServer;
   const proof=()=>({kind:'provider-process-set',version:1,trees:[...trees].map(([id,evidence])=>({id,evidence}))});
   const recordTree=(id,evidence)=>{trees.set(id,evidence);options.onEvidence?.(proof());};
@@ -93,7 +99,7 @@ export async function startCompatibleRun(options,dependencies={}){
       hostTools=new ProviderHostTools({...options.hostExecutionContext,root,cwd,stateRoot,privateRoot,connectorId:provider,sandbox:options.sandbox,signal:controller.signal,approve:options.approve,onProcessEvidence:recordTree,attachments:options.hostAttachments});
       toolServer=await listenProviderToolServer({hostTools});
     }
-    adapter=await (dependencies.listenAdapter || listenCompatibleAdapter)({connectorId:provider,localToken,...(localServer?{baseUrl:localServer.baseUrl}:{apiKey:key}),model:options.model,effort:options.effort || 'default',reasoningControl:options.reasoningControl,thinkingBudget:options.thinkingBudget,
+    adapter=await (dependencies.listenAdapter || listenCompatibleAdapter)({connectorId:provider,localToken,...(localServer?{baseUrl:localServer.baseUrl}:{apiKey:key}),model:options.model,contextTokens:options.modelContextTokens,effort:options.effort || 'default',reasoningControl:options.reasoningControl,thinkingBudget:options.thinkingBudget,
       allowedTools:toolServer?hostTools.definitions.map(tool=>'mcp__pritha__'+tool.name):[],
       timeoutMs:options.timeoutMs,hardDeadlineAt:deadline,maxOutputTokens:options.maxOutputTokens || 16384,fetchImpl:dependencies.fetchImpl,dispatcher:dependencies.dispatcher,
       ...(budget?{prepareRequest:(payload,context)=>budget.begin(payload,context)}:{}),

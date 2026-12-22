@@ -6,11 +6,17 @@ import {publicAddress} from '../search/policy.mjs';
 // Reviewed native CLI auth/inference destinations, 2026-11-01. No wildcard,
 // browser login, plugins, remote MCP, telemetry or arbitrary HTTP forwarding.
 export const CLAUDE_NATIVE_HOSTS=Object.freeze(['api.anthropic.com','claude.ai','platform.claude.com']);
+// Personal Google sign-in and Antigravity inference, reviewed 2026-12-22.
+// https://antigravity.google/docs/business/networking/
+const googleHosts=Object.freeze(['oauth2.googleapis.com','cloudcode-pa.googleapis.com','daily-cloudcode-pa.googleapis.com','aicode.googleapis.com']);
 
 /** CONNECT carries opaque TLS between the unmodified CLI and Anthropic.
  * This process never terminates TLS, parses model bodies or sees OAuth tokens. */
-export async function listenClaudeNativeTunnel({lookupImpl=lookup,connectImpl=connect,signal}={}){
-  const cancelled=()=>Object.assign(new Error('The native Claude task was cancelled.'),{code:'operator_cancel'});
+export const listenClaudeNativeTunnel=options=>listenNativeProviderTunnel('claude',options);
+export async function listenNativeProviderTunnel(connector,{lookupImpl=lookup,connectImpl=connect,signal}={}){
+  const hosts=connector==='claude'?CLAUDE_NATIVE_HOSTS:connector==='google'?googleHosts:null;
+  if(!hosts)throw new Error('Unsupported native provider tunnel.');
+  const cancelled=()=>Object.assign(new Error('The native task was cancelled.'),{code:'operator_cancel'});
   if(signal?.aborted)throw cancelled();
   const sockets=new Set();let closed=false,attempts=0,bytes=0;
   const server=createServer((_req,res)=>{res.writeHead(403,{'Connection':'close'});res.end();});
@@ -19,8 +25,8 @@ export async function listenClaudeNativeTunnel({lookupImpl=lookup,connectImpl=co
   server.on('connection',socket=>{sockets.add(socket);socket.once('close',()=>sockets.delete(socket));socket.on('error',()=>{});socket.setTimeout(120000,()=>socket.destroy());});
   server.on('connect',(request,client,head)=>{
     client.pause();const reject=()=>{client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');};
-    const match=/^([a-z.]+):443$/.exec(request.url || '');
-    if(closed || signal?.aborted || !match || !CLAUDE_NATIVE_HOSTS.includes(match[1]) || ++attempts>128)return reject();
+    const match=/^([a-z0-9.-]+):443$/.exec(request.url || '');
+    if(closed || signal?.aborted || !match || !hosts.includes(match[1]) || ++attempts>128)return reject();
     void(async()=>{
       let timer;const timeout=new Promise((_,rejectLookup)=>{timer=setTimeout(()=>rejectLookup(new Error()),5000);});
       let rows;try{rows=await Promise.race([lookupImpl(match[1],{all:true}),timeout]);}finally{clearTimeout(timer);}

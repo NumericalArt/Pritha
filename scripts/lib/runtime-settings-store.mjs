@@ -63,6 +63,16 @@ export class RuntimeSettingsStore {
     } catch { fail("runtime_settings_corrupt", "Runtime settings need recovery. The saved file has been preserved."); }
   }
   read() { return this.parse(this.readRaw()); }
+  /** Start a synchronous dispatch while policy writers are excluded. The caller awaits the network after release. */
+  inspectLocked(check) {
+    this.safePath(true);
+    try {
+      return withFileLock(this.file, () => check(this.read()));
+    } catch (error) {
+      if (/locked by another operation/.test(error.message)) fail("runtime_settings_busy", "Settings are being updated. Reload and retry.");
+      throw error;
+    }
+  }
   mutate(change, { expectedRevision } = {}) {
     this.safePath(true);
     try {

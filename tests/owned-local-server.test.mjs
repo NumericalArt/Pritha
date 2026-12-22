@@ -6,7 +6,8 @@ import path from 'node:path';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {spawnSync} from 'node:child_process';
-import {saveLocalServerConfiguration,readLocalServerConfiguration,startOwnedLocalServer,inspectOwnedLocalServer} from '../scripts/openai-compatible/owned-local-server.mjs';
+import {saveLocalServerConfiguration,addLocalServerConfiguration,validateLocalServerConfiguration,readLocalServerConfiguration,readLocalChildServer,startOwnedLocalServer,inspectOwnedLocalServer} from '../scripts/openai-compatible/owned-local-server.mjs';
+import {changeLocalAlternative,moveLocalPrimary} from '../scripts/openai-compatible/local-server-registry.mjs';
 import {CompatibleProviderService} from '../scripts/openai-compatible/provider-service.mjs';
 
 function fixture(t){const directory=mkdtempSync(path.join(os.tmpdir(),'pritha-owned-local-')),stateRoot=path.join(directory,'state'),assets=path.join(directory,'assets');mkdirSync(stateRoot);mkdirSync(assets);t.after(()=>rmSync(directory,{recursive:true,force:true}));
@@ -29,6 +30,36 @@ test('Local configure CLI writes only the instance state selected in checkout co
   assert.equal(readLocalServerConfiguration({...f.options,root:source},f.preset).model.id,'fixture-local');
   assert.throws(()=>readFileSync(path.join(source,'local-runtime/server.json')),{code:'ENOENT'});
 });
+
+test('model selection, rollback and retirement preserve the primary identity and fence disabled or stale pins',async t=>{
+  const f=fixture(t);f.save();
+  const primary=f.read(), primaryFile=path.join(f.options.stateRoot,'local-runtime','server.json'),original=readFileSync(primaryFile);
+  const alt={...f.value,model:{...f.value.model,id:'second-local',responses:false}};
+  const change=action=>changeLocalAlternative(f.options,alt.model.id,action);
+  const move=action=>moveLocalPrimary(f.options,primary.model.id,action,validateLocalServerConfiguration);
+  await addLocalServerConfiguration(f.options,alt);
+  assert.deepEqual(readFileSync(primaryFile),original);assert.equal(readLocalChildServer(f.options).identity,primary.identity);
+  assert.throws(()=>change('forget'),{code:'provider_local_disable_first'});
+  const first={...f.preset,transport:'chat-completions-tools'},second={...first,modelId:alt.model.id};
+  const pinned=readLocalServerConfiguration(f.options,second);
+  assert.throws(()=>readLocalServerConfiguration(f.options,{...second,baseUrl:'http://127.0.0.1:1235/v1'}),{code:'provider_local_configuration_mismatch'});
+  const service=new CompatibleProviderService({...f.options,connectorId:'local',probeSandbox:()=>true,inspectLocalServer:async()=>null,
+    startLocalServer:async(_options,config)=>({model:{...config.model,inputModalities:['text']},close:async()=>({processTreeExited:true})})});
+  const choices=async()=>{const result=await service.require(first);return result.models.map(row=>row.id);};
+  assert.deepEqual(await choices(),[primary.model.id,alt.model.id]);
+  change('disable');assert.deepEqual(await choices(),[primary.model.id]);
+  assert.equal((await service.snapshot({...second,directConnection:pinned.identity})).error.code,'provider_local_model_disabled');
+  await assert.rejects(startOwnedLocalServer(f.options,pinned),{code:'provider_local_model_disabled'});
+  change('enable');assert.equal(readLocalServerConfiguration(f.options,second).identity,pinned.identity);
+  const lease=path.join(f.options.stateRoot,'local-runtime','active.json');writeFileSync(lease,'{}',{mode:0o600});
+  assert.throws(()=>change('disable'),{code:'provider_local_busy'});assert.throws(()=>move('retire-primary'),{code:'provider_local_busy'});rmSync(lease);
+  move('retire-primary');assert.equal(readLocalChildServer(f.options).model.id,alt.model.id);
+  await assert.rejects(startOwnedLocalServer(f.options,primary),{code:'provider_local_configuration_mismatch'});
+  move('restore-primary');assert.deepEqual(readFileSync(primaryFile),original);
+  assert.equal(f.read().identity,primary.identity);
+  change('disable');change('forget');assert.deepEqual(await choices(),[primary.model.id]);
+  assert.throws(()=>readLocalServerConfiguration(f.options,second),{code:'provider_local_configuration_mismatch'});
+});
 test('owned model server has one exact port, no remote/foreign-loopback access or parent credentials and dies with its lease',{skip:process.platform!=='darwin'},async t=>{
   const f=fixture(t);let forbiddenHits=0;const forbidden=createServer((_req,res)=>{forbiddenHits++;res.end('ESCAPED');});forbidden.listen(0,'127.0.0.1');await once(forbidden,'listening');t.after(()=>new Promise(resolve=>forbidden.close(resolve)));
   const secret=path.join(f.directory,'private-canary');writeFileSync(secret,'PRIVATE_CANARY');
@@ -42,6 +73,11 @@ const server=createServer((req,res)=>{res.setHeader('content-type','application/
   assert.equal((await inspectOwnedLocalServer(f.options,config)).id,'fixture-local');
   const service=new CompatibleProviderService({...f.options,connectorId:'local',privateRoot:path.join(f.options.stateRoot,'task-chat'),probeCli:async()=>({available:true,version:'0.153.0'}),probeSandbox:()=>true,readCredential:()=>{assert.fail('Local must not inspect credentials');}});
   const ready=await service.snapshot({...f.preset,reasoningEffort:'default'});assert.equal(ready.status,'ready');assert.equal(ready.capabilities.offline,true);assert.equal(ready.models[0].id,'fixture-local');
+  const secondId='second-local';
+  await addLocalServerConfiguration(f.options,{...f.value,model:{...f.value.model,id:secondId}});
+  const secondPreset={...f.preset,modelId:secondId,transport:'chat-completions-tools'};
+  await assert.rejects(inspectOwnedLocalServer(f.options,readLocalServerConfiguration(f.options,secondPreset)),{code:'provider_local_busy'});
+  await assert.rejects(service.require(secondPreset),{code:'provider_slots_full'});
   await assert.rejects(startOwnedLocalServer(f.options,config),{code:'provider_local_process_unverified'});
   const receipt=JSON.parse(readFileSync(path.join(f.options.stateRoot,'local-runtime','active.json'),'utf8'));assert.equal(receipt.model.id,'fixture-local');assert(receipt.evidence.session>0);
   const exited=await server.close();assert.equal(exited.processTreeExited,true);assert.equal(await inspectOwnedLocalServer(f.options,config),null);
@@ -68,6 +104,30 @@ res.end(JSON.stringify({data:[{id:'fixture-local'}]}));}).listen(Number(process.
   f.save();return f.read();
 }
 
+test('readiness after an interrupted metadata probe can reclaim only a confirmed exit',{skip:process.platform!=='darwin'},async t=>{
+  const f=fixture(t),config=delayedModel(f,0);
+  const options={...f.options,metadataProbe:true,transport:'chat-completions'};
+  const server=await startOwnedLocalServer(options,config);
+  t.after(()=>server.close());
+  const file=path.join(f.options.stateRoot,'local-runtime','active.json');
+  const saved=JSON.parse(readFileSync(file,'utf8'));
+  assert.equal((await server.close()).processTreeExited,true);
+  // Model a previous UI process using the identity of the now-exited test process.
+  const interrupted={...saved,ownerPid:saved.evidence.session,ownerStarted:saved.evidence.leaderStarted};
+  delete interrupted.model;
+  const saveLease=receipt=>writeFileSync(file,JSON.stringify(receipt),{mode:0o600});
+  saveLease({...interrupted,evidence:{...saved.evidence,coverage:'unknown'}});
+  await assert.rejects(inspectOwnedLocalServer(options,config),{code:'provider_local_process_unverified'});
+  await assert.rejects(startOwnedLocalServer(options,config),{code:'provider_local_process_unverified'});
+  saveLease(interrupted);
+  assert.equal(await inspectOwnedLocalServer(options,config),null);
+  assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),interrupted);
+  const service=new CompatibleProviderService({...f.options,connectorId:'local',probeSandbox:()=>true});
+  const ready=await service.require({...f.preset,transport:options.transport});
+  assert.equal(ready.models[0].id,config.model.id);
+  assert.equal(await inspectOwnedLocalServer(options,config),null);
+});
+
 test('a slow owned model can finish loading after ten seconds without losing its isolation lease',{skip:process.platform!=='darwin',timeout:45000},async t=>{
   const f=fixture(t),config=delayedModel(f,11000);
   const starting=startOwnedLocalServer({...f.options,timeoutMs:30000},config);
@@ -84,5 +144,21 @@ test('a slow owned model can finish loading after ten seconds without losing its
 test('a shorter attempt deadline still stops a loading model and removes only its confirmed lease',{skip:process.platform!=='darwin',timeout:15000},async t=>{
   const f=fixture(t),config=delayedModel(f,11000);
   await assert.rejects(startOwnedLocalServer({...f.options,timeoutMs:1000},config),error=>error.code==='provider_local_startup_timeout' && error.processTreeExited===true);
+  assert.equal(await inspectOwnedLocalServer(f.options,config),null);
+});
+
+test('a chat-only model can wait for a live metadata probe to release its verified server',{skip:process.platform!=='darwin',timeout:45000},async t=>{
+  const f=fixture(t);
+  Object.assign(f.value.model,{contextTokens:2048,outputTokens:256,tools:false,responses:false});
+  const config=delayedModel(f,0);
+  const probe=await startOwnedLocalServer({...f.options,transport:'chat-completions',metadataProbe:true},config);
+  t.after(()=>probe.close());
+  const closing=new Promise(resolve=>setTimeout(resolve,300)).then(()=>probe.close());
+  const task=await startOwnedLocalServer({...f.options,transport:'chat-completions'},config);
+  t.after(()=>task.close());
+  assert.equal((await closing).processTreeExited,true);
+  assert.equal(task.model.tools,false);assert.equal(task.model.contextTokens,2048);
+  assert.equal((await task.close()).processTreeExited,true);
+  await assert.rejects(startOwnedLocalServer({...f.options,transport:'chat-completions-tools'},config),{code:'provider_tools_unverified'});
   assert.equal(await inspectOwnedLocalServer(f.options,config),null);
 });

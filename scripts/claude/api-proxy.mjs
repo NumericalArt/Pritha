@@ -8,7 +8,9 @@ const equal=(a,b)=>typeof a==='string' && Buffer.byteLength(a)===Buffer.byteLeng
 const error=(res,status,code)=>{if(res.destroyed)return;if(res.headersSent){res.destroy();return;}res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify({type:'error',error:{type:code,message:'The provider request could not be completed.'}}));};
 
 /** A request-owned local capability. The stock CLI receives no account key. */
-export async function listenClaudeApiProxy({localToken,apiKey,model,timeoutMs,maxOutputTokens=8192,allowedTools=[],beforeRequest,budget,validateImages=assertNoClaudeImageInputs,fetchImpl=globalThis.fetch}){
+export async function listenClaudeApiProxy({localToken,apiKey,model,timeoutMs,maxOutputTokens=8192,allowedTools=[],beforeRequest,budget,validateImages=assertNoClaudeImageInputs,fetchImpl=globalThis.fetch,messagesProvider='claude'}){
+  if (!['claude','deepseek'].includes(messagesProvider) || (messagesProvider==='deepseek' && budget)) throw new Error('provider_proxy_configuration_invalid');
+  const origin=messagesProvider==='deepseek'?'https://api.deepseek.com/anthropic':'https://api.anthropic.com';
   if(typeof localToken!=='string' || localToken.length<32 || typeof apiKey!=='string' || !apiKey || !Number.isSafeInteger(timeoutMs) || timeoutMs<1 || timeoutMs>3600000
       || !Number.isSafeInteger(maxOutputTokens) || maxOutputTokens<1 || maxOutputTokens>128000 || allowedTools.length>64)throw new Error('provider_proxy_configuration_invalid');
   const controllers=new Set(),tools=new Set(allowedTools),requests=new Set();let fenced=false,messageGate=Promise.resolve();
@@ -33,6 +35,7 @@ export async function listenClaudeApiProxy({localToken,apiKey,model,timeoutMs,ma
       if(controller.signal.aborted)return error(res,504,'timeout_error');
       const version=req.headers['anthropic-version'];if(!['2023-06-01','2026-10-21'].includes(version))return error(res,400,'invalid_request_error');
       const headers={'content-type':'application/json',accept:payload.stream?'text/event-stream':'application/json',authorization:'Bearer '+apiKey,'anthropic-version':version};
+      if(messagesProvider==='deepseek'){delete headers.authorization;headers['x-api-key']=apiKey;}
       const beta=req.headers['anthropic-beta'];if(typeof beta==='string' && beta.length<4096 && /^[A-Za-z0-9_,.-]+$/.test(beta))headers['anthropic-beta']=beta;
       if(isMessage){
         const {stream,...request}=payload,fingerprint=createHash('sha256').update(JSON.stringify(request)).digest('hex');
@@ -41,7 +44,7 @@ export async function listenClaudeApiProxy({localToken,apiKey,model,timeoutMs,ma
       if(isMessage && budget)sequence=await budget.begin(payload,{headers,fetchImpl,signal:controller.signal});
       if(controller.signal.aborted)throw new Error();
       dispatched=true;
-      const response=await fetchImpl('https://api.anthropic.com'+req.url,{method:'POST',headers,body:JSON.stringify(payload),redirect:'error',signal:controller.signal});
+      const response=await fetchImpl(origin+req.url,{method:'POST',headers,body:JSON.stringify(payload),redirect:'error',signal:controller.signal});
       if(!response.ok){fenced=true;await response.body?.cancel();return error(res,[400,401,403,429,529].includes(response.status)?response.status:502,response.status===401 || response.status===403?'authentication_error':response.status===429?'rate_limit_error':'api_error');}
       if(!response.body){fenced=true;return error(res,502,'api_error');}
       res.writeHead(200,{'content-type':payload.stream?'text/event-stream':'application/json','cache-control':'no-store'});

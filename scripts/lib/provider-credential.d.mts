@@ -1,4 +1,4 @@
-export type CredentialProvider = 'neuraldeep' | 'claude' | 'openrouter';
+export type CredentialProvider = 'neuraldeep' | 'claude' | 'openrouter' | 'deepseek';
 export type CredentialOptions = {stateRoot:string;env?:NodeJS.ProcessEnv};
 export type CredentialStatus = {configured:boolean;status:string;source:string;maskedValue:string;error?:{code:string;message:string}};
 export function providerCredentialService(provider:CredentialProvider,options:CredentialOptions):string;

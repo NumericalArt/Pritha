@@ -21,7 +21,7 @@ import { readDraftSession, writeDraftSession,composeDraftSubject,composeDraftFac
 import {FACTORY_PHASES,type ChatSubject,type FactoryIntent} from '../../../../../scripts/lib/chat-subject.mjs';
 import {FactoryProgress} from "./DeliveryPanel";
 import {FactoryChatSelector} from './FactoryChatSelector';
-import {PROVIDER_LABELS,type ProviderConnectorId} from '@/lib/settings/provider-profile';
+import {DIRECT_CHAT_TRANSPORT,DIRECT_AGENT_TRANSPORT,PROVIDER_LABELS,TASK_TRANSPORTS,supportsDirectChat,type ProviderConnectorId} from '@/lib/settings/provider-profile';
 import {factoryChatModelAdvice} from '@/lib/codex-chat/factory-model-advice';
 import {NewChatProviderSelector} from './NewChatProviderSelector';
 import { AttachmentLinks, DraftAttachments } from "./ChatAttachments";
@@ -90,6 +90,7 @@ type ChatFailure = {
 };
 
 type PendingDelivery = {
+  expectedConversationRevision?: number;
   runId?: string;
   attachments?: string[];
   modelId?: string;
@@ -105,6 +106,7 @@ type PendingDelivery = {
 type DeliveryHistoryCheck = { clientMessageId: string; state: "checking" | "found" | "not_found" | "failed" };
 
 type PendingNewChatDelivery = {
+  transport?:string;
   factoryIntent?:FactoryIntent;
   subject?:ChatSubject;
   connectorId?:ProviderConnectorId;
@@ -209,10 +211,12 @@ async function loadThreadPage(group: ChatGroup, options: { cursor?: string | nul
 
 function upsertTurn(rows: TurnView[], turn: TurnView) {
   const index = rows.findIndex((row) => row.turnId === turn.turnId);
-  if (index < 0) return [...rows, turn].sort((left, right) => Date.parse(left.startedAt) - Date.parse(right.startedAt));
   const next = [...rows];
-  next[index] = turn;
-  return next;
+  if (index < 0) next.push(turn); else next[index] = turn;
+  if (index >= 0 && rows[index].conversation?.order === turn.conversation?.order) return next;
+  return next.sort((left,right) => left.conversation && right.conversation
+    ? left.conversation.order - right.conversation.order
+    : Date.parse(left.startedAt) - Date.parse(right.startedAt));
 }
 
 function upsertItem(rows: TurnView[], turnId: string, item: ChatItemView) {
@@ -396,6 +400,7 @@ export function CodexChatPage() {
   const pendingDeliveriesRef = useRef<Record<string, PendingDelivery>>({});
   const pendingNewChatDeliveryRef = useRef<PendingNewChatDelivery | null>(null);
   const newChatDraftActiveRef = useRef(false);
+  const conversationRouteRef = useRef<{chatId:string;revision:number} | null>(null);
   const detailRequestRef = useRef<{ chatId: string; token: symbol; controller: AbortController } | null>(null);
   const historyRequestRef = useRef<{ chatId: string; token: symbol; controller: AbortController } | null>(null);
   const navigationRef = useRef<TaskChatNavigationContext | null>(null);
@@ -720,6 +725,15 @@ export function CodexChatPage() {
         { timeoutMs: HISTORY_TIMEOUT_MS },
       );
       if (detailRequestRef.current?.token === token && selectedChatIdRef.current === chatId) {
+        const route = conversationRouteRef.current;
+        const revision = response.data.conversation?.revision || 1;
+        if (route?.chatId === chatId && route.revision !== revision) {
+          olderRequestRef.current?.abort();
+          olderRequestRef.current = null;
+          expandedHistoryRef.current = false;
+          setOlderCursor(null); setOlderError(null); setOlderLoading(false);
+        }
+        conversationRouteRef.current = {chatId,revision};
         setDetail(response.data);
         setError((currentError) => currentError?.source === "history" ? null : currentError);
       }
@@ -767,7 +781,7 @@ export function CodexChatPage() {
         if (!expandedHistoryRef.current) setOlderCursor(historyPage.olderCursor || null);
         setHistoryHasImages(current => current || historyPage.hasImageInputs === true || historyPage.imageInputsState === "present");
         setHistoryState("ready");
-        setHistoryError(null);
+        setHistoryError(historyPage.recovery ? "Showing the saved conversation. The latest session history could not be verified." : null);
         setHistoryIssue(null);
         setError((currentError) => currentError?.source === "history" ? null : currentError);
       }
@@ -1073,7 +1087,7 @@ export function CodexChatPage() {
     : displayedTurns.some(turn => turn.status === "queued") ? "In queue" : null;
   const displayedThread = displayedDetail?.thread || selectedSummary;
   const effectiveProvider = runtime?.providers.find((provider) => provider.providerId === (displayedThread?.runtime.providerId || runtime.effectiveProvider));
-  const factoryCreationAvailable=Boolean(runtime?.connectorId && (runtime.connectorId==='codex' ? effectiveProvider?.capabilities.factoryTools===true : effectiveProvider?.capabilities.commandApprovals===true));
+  const factoryCreationAvailable=Boolean(runtime?.connectorId && runtime.effectiveProtocol!=='chat_completions' && (runtime.connectorId==='codex' ? effectiveProvider?.capabilities.factoryTools===true : effectiveProvider?.capabilities.commandApprovals===true));
   const factoryCreationUnavailable=Boolean(!selectedChatId && factorySelections[newDraftId]?.createNew && !factoryCreationAvailable);
   const visibleError = error && (error.chatId == null || error.chatId === selectedChatId) ? error : null;
   const backendOffline = visibleError?.kind === "backend_offline";
@@ -1275,7 +1289,7 @@ export function CodexChatPage() {
       const response = await api<AcceptedTurn>(`/api/codex-chat/v1/threads/${encodeURIComponent(delivery.chatId)}/turns`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": delivery.clientMessageId },
-        body: JSON.stringify({ clientMessageId: delivery.clientMessageId, input: [{ type: "text", text: delivery.text }], ...(delivery.attachments?.length || delivery.modelId ? { attachments: delivery.attachments, settings: { modelId: delivery.modelId, effortId: delivery.effortId, serviceTierId: delivery.serviceTierId } } : {}) }),
+        body: JSON.stringify({ clientMessageId: delivery.clientMessageId, expectedConversationRevision: delivery.expectedConversationRevision, input: [{ type: "text", text: delivery.text }], ...(delivery.attachments?.length || delivery.modelId ? { attachments: delivery.attachments, settings: { modelId: delivery.modelId, effortId: delivery.effortId, serviceTierId: delivery.serviceTierId } } : {}) }),
       }, { timeoutMs: TURN_START_TIMEOUT_MS });
       setPendingForChat(delivery.chatId, null);
       attachmentDraft.clear(delivery.chatId, delivery.attachments);
@@ -1310,6 +1324,7 @@ export function CodexChatPage() {
         clientThreadId: delivery.clientThreadId,
         source: "chat",
         ...(delivery.connectorId?{connectorId:delivery.connectorId}:{}),
+        ...(delivery.transport?{transport:delivery.transport}:{}),
         ...(delivery.subject?{subject:delivery.subject}:{}),
         ...(delivery.factoryIntent?{factoryIntent:delivery.factoryIntent}:{}),
         ...(delivery.workspace ? {workspace:delivery.workspace} : {}),
@@ -1387,9 +1402,9 @@ export function CodexChatPage() {
       const draftId = newDraftIdRef.current;
       let subject:ChatSubject|null,factoryIntent:FactoryIntent|null;try{subject=composeDraftSubject(factorySelectionsRef.current[draftId]);factoryIntent=composeDraftFactoryIntent(factorySelectionsRef.current[draftId]);}catch{return;}
       const creationId=creationIdsRef.current[draftId] ||= crypto.randomUUID();
-      if(!factorySelectionsRef.current[draftId])factoryIntent=requestedFactoryIntent(text,creationId);
+      if(!factorySelectionsRef.current[draftId] && runtime.effectiveProtocol!=='chat_completions')factoryIntent=requestedFactoryIntent(text,creationId);
       const requestedSelection=providerSelectionsRef.current[draftId],connectorId=runtime.connectorId || 'codex';
-      if(requestedSelection && requestedSelection.connectorId!==connectorId)return;
+      if(requestedSelection && (requestedSelection.connectorId!==connectorId || requestedSelection.transport && requestedSelection.transport!==(runtime.selected.transport || TASK_TRANSPORTS[connectorId])))return;
       if(factoryIntent && !factoryCreationAvailable){setError({message:'Agent creation is unavailable for this provider. Select a ready provider with command approvals, or turn off Create new agent.',source:'mutation',kind:'request_failed',chatId:null,retryable:false});return;}
       const selectionFingerprint=JSON.stringify([requestedSelection,factorySelectionsRef.current[draftId],workspaceModesRef.current[draftId]]);
       if (workspacePreflights.current.has(draftId)) return;
@@ -1411,6 +1426,7 @@ export function CodexChatPage() {
       await deliverNewChatMessage({
         ...snapshot,
         connectorId,
+        ...(supportsDirectChat(connectorId)?{transport:runtime.selected.transport || TASK_TRANSPORTS[connectorId]}:{}),
         ...(subject?{subject}:{}),
         ...(factoryIntent?{factoryIntent,workspace:{mode:'read-only' as const}}:{workspace:{mode:workspaceMode,...(workspaceBase ? {baseRevision:workspaceBase} : {})}}),
         clientThreadId: creationId,
@@ -1427,6 +1443,7 @@ export function CodexChatPage() {
     setDeliveryCheck(chatId, null);
     const delivery: PendingDelivery = {
       chatId,
+      expectedConversationRevision: detail?.thread.chatId === chatId ? detail.conversation?.revision : undefined,
       clientMessageId: crypto.randomUUID(),
       text,
       attachments: attachmentIds,
@@ -1675,7 +1692,7 @@ export function CodexChatPage() {
               Pritha · {PROVIDER_LABELS[displayedThread?.runtime.connectorId || runtime?.connectorId || 'codex']} · {runtime?.selected.modelId || displayedThread?.runtime.modelId || "Task runtime"}
               {/* The location repeated the provider for API runtimes ("NeuralDeep · … · Neuraldeep"). */}
               {effectiveProvider?.locationLabel && effectiveProvider.locationLabel.toLowerCase() !== String(PROVIDER_LABELS[displayedThread?.runtime.connectorId || runtime?.connectorId || 'codex'] || "").toLowerCase() ? ` · ${effectiveProvider.locationLabel}` : effectiveProvider ? "" : " · Resolving runtime"}
-              {effectiveProvider?.protocol === "app_server" ? " · App Server" : ""}
+              {effectiveProvider?.protocol === "app_server" ? " · App Server" : effectiveProvider?.protocol === "chat_completions" ? runtime?.selected.transport===DIRECT_AGENT_TRANSPORT ? " · Lightweight agent" : " · Lightweight chat" : ""}
               {runtime?.selected.sandboxMode ? ` · ${runtime.selected.sandboxMode.replaceAll("_", " ")}` : ""}
             </p>
           </div>
@@ -1696,7 +1713,7 @@ export function CodexChatPage() {
           const next={...providerSelectionsRef.current,[id]:selection};providerSelectionsRef.current=next;setProviderSelections(next);delete creationIdsRef.current[id];
           setRuntime(current=>current && (current.connectorId || 'codex')===selection.connectorId?{...current,availability:'degraded'}:null);setError(null);setWorkspaceChoices(current=>{const next={...current};delete next[id];return next;});saveSessionRef.current();
         }}/>:null}
-        {!selectedChatId?<FactoryChatSelector canCreate={factoryCreationAvailable} value={factorySelections[newDraftId]} disabled={Boolean(pendingNewChatDelivery)} onChange={selection=>{
+        {!selectedChatId && (runtime?.effectiveProtocol!=='chat_completions' || factorySelections[newDraftId]?.kind==='child' || factorySelections[newDraftId]?.createNew)?<FactoryChatSelector canCreate={factoryCreationAvailable} value={factorySelections[newDraftId]} disabled={Boolean(pendingNewChatDelivery)} onChange={selection=>{
           const id=newDraftIdRef.current;if(selectedChatIdRef.current || pendingNewChatDeliveriesRef.current[id])return;
           const next={...factorySelectionsRef.current,[id]:selection};factorySelectionsRef.current=next;setFactorySelections(next);delete creationIdsRef.current[id];setError(null);
           setWorkspaceChoices(current=>{const next={...current};delete next[id];return next;});saveSessionRef.current();
@@ -1704,7 +1721,7 @@ export function CodexChatPage() {
         {!selectedChatId && factorySelections[newDraftId]?.createNew && factoryChatModelAdvice(providerSelections[newDraftId]?.connectorId, providerSelections[newDraftId]?.modelId)
           ?<p className="codex-runtime-warning" role="alert" data-testid="factory-model-advice">{factoryChatModelAdvice(providerSelections[newDraftId]?.connectorId, providerSelections[newDraftId]?.modelId)}</p>:null}
         {selectedChatId && displayedThread?.subject && !displayedDetail?.factoryControl?.available?<div className="codex-factory-context" aria-label="Factory task context"><strong>Child: {displayedThread.subject.slug} · {FACTORY_PHASES.find(phase=>phase.id===displayedThread.subject?.phase)?.label}</strong><span>{FACTORY_PHASES.find(phase=>phase.id===displayedThread.subject?.phase)?.goal}</span></div>:null}
-        {!selectedChatId && !factorySelections[newDraftId]?.createNew ? <label className="codex-runtime-warning codex-workspace-choice">Workspace
+        {!selectedChatId && runtime?.selected.transport!==DIRECT_CHAT_TRANSPORT && !factorySelections[newDraftId]?.createNew ? <label className="codex-runtime-warning codex-workspace-choice">Workspace
           <select aria-label="New chat workspace" value={workspaceMode} disabled={Boolean(pendingNewChatDelivery)} onChange={event=>setWorkspaceModes(current=>({...current,[newDraftId]:event.target.value as "isolated"|"configured"|"read-only"}))}>
             <option value="isolated">Isolated workspace · parallel tasks</option>
             <option value="read-only">Read only</option>
@@ -1770,7 +1787,7 @@ export function CodexChatPage() {
           {selectedChatId && displayedTurns.length === 0 && historyState === "ready" ? (
             <div className="codex-empty-state compact"><Bot size={30} /><h2>{activeGroup === "voice_work" ? "Voice task thread" : "What should Pritha do?"}</h2><p>Messages and activity remain attached to this native task thread.</p></div>
           ) : null}
-          {selectedChatId && displayedTurns.length > 0 && historyState === "error" ? (
+          {selectedChatId && ((displayedTurns.length > 0 && historyState === "error") || (historyState === "ready" && historyError)) ? (
             <div className="codex-inline-notice warning codex-history-refresh-error">
               <span>{historyError || "History refresh failed. The last loaded messages remain visible."}</span>
               {historyIssue?.retryable !== false ? <button type="button" onClick={() => void retryNow()} disabled={recovering}>{recovering ? "Retrying…" : "Retry history"}</button> : null}
@@ -1780,7 +1797,7 @@ export function CodexChatPage() {
             {olderError ? <span role="status"><span>{olderError}</span> <button type="button" onClick={() => { expandedHistoryRef.current = false; setOlderError(null); void retryNow(); }}>Refresh history position</button></span> : null}
             <button type="button" className="codex-text-action" onClick={() => void loadOlderHistory()} disabled={olderLoading}>{olderLoading ? "Loading earlier messages…" : "Load earlier messages"}</button>
           </div> : null}
-          {displayedTurns.map((turn) => turn.history && selectedChatId ? <HistoryTurn key={turn.turnId} chatId={selectedChatId} turn={turn} /> : (
+          {displayedTurns.map((turn) => (turn.history || turn.conversation) && selectedChatId ? <HistoryTurn key={turn.turnId} chatId={selectedChatId} turn={turn} /> : (
             <section className="codex-turn" key={turn.turnId} aria-label={`Turn ${turn.status}`}>
               <article className="codex-message codex-user-message" data-scroll-anchor={`${turn.turnId}:user`}>
                 <div className="codex-message-label">You</div>
@@ -1857,7 +1874,7 @@ export function CodexChatPage() {
               imageEditorRef.current = target; setImageEditor(target);
             }} restore={id => void attachmentDraft.restoreOriginal(draftKey, id)} />
             {attachmentDraft.notice ? <span role="status" className="codex-attachment-notice">{attachmentDraft.notice}</span> : null}
-            {!selectedChatId && !factorySelections[newDraftId] && newAgentRequest(draft)?<span role="status">I will prepare a proposal for a new agent. Capabilities and acceptance criteria will be reviewed separately before building.</span>:null}
+            {!selectedChatId && runtime?.effectiveProtocol!=='chat_completions' && !factorySelections[newDraftId] && newAgentRequest(draft)?<span role="status">I will prepare a proposal for a new agent. Capabilities and acceptance criteria will be reviewed separately before building.</span>:null}
             {imageCapabilityMissing ? <span role="status" className="codex-attachment-notice">Image support for the selected model is unavailable or unverified. Choose an image-capable model before sending.</span> : null}
             {fileCapabilityMissing?<span role="status" className="codex-attachment-notice">This provider does not support these attachments yet. Your files are preserved; choose a supported provider or remove the attachments.</span>:null}
             <div className="codex-composer-input">

@@ -9,6 +9,7 @@ import ts from "../interfaces/control-center/node_modules/typescript/lib/typescr
 import * as executionCoordinator from "../scripts/lib/execution-coordinator.mjs";
 import * as factoryBudget from "../scripts/agents-mother/factory-budget.mjs";
 import * as chatSubject from "../scripts/lib/chat-subject.mjs";
+import { conversationWorkspace } from "../scripts/lib/task-conversations.mjs";
 const require = createRequire(import.meta.url);
 const sourceRoot = "interfaces/control-center/src/lib";
 function load(name, dependencies = {}) {
@@ -44,6 +45,7 @@ const { CodexChatGateway } = load("codex-chat/gateway", {
   "../../../../../scripts/agents-mother/voice-factory-state.mjs": noop,
   "../../../../../scripts/lib/provider-approvals.mjs": noop,
   "../../../../../scripts/lib/task-workspace.mjs": noop,
+  "../../../../../scripts/lib/task-conversations.mjs": { conversationWorkspace },
   "../../../../../scripts/agents-mother/task-delivery.mjs": noop,
   "../../../../../scripts/agents-mother/factory-progress.mjs": {readBoundFactoryProgress:()=>assert.fail('Goal controls must not read another factory')},
   "../../../../../scripts/agents-mother/phase-usage.mjs": noop,

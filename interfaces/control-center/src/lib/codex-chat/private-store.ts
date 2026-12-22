@@ -46,6 +46,8 @@ export type ChatBinding = {
   archived: boolean;
   lastStatus: ThreadStatus;
   messageReceipts: Record<string, MessageReceipt>;
+  handoffDigests?:Record<string,string>;
+  contextUsage?:{modelId:string;contextTokens:number;residentTokens:number};
   attachmentMessages?: Record<string, AttachmentMessage>;
   goalBudgetRequests?: Record<string, GoalBudgetReceipt>;
   deliveryBudgetRequests?: Record<string, DeliveryBudgetReceipt>;
@@ -118,6 +120,9 @@ function normalizeBinding(value: unknown): ChatBinding | null {
       ? (row.lastStatus as ThreadStatus)
       : "not_loaded",
     messageReceipts: row.messageReceipts && typeof row.messageReceipts === "object" ? row.messageReceipts : {},
+    ...(row.contextUsage?.modelId===row.modelId && Number.isSafeInteger(row.contextUsage?.contextTokens) &&
+      Number.isSafeInteger(row.contextUsage?.residentTokens) ? {contextUsage:row.contextUsage} : {}),
+    ...(row.handoffDigests && typeof row.handoffDigests === 'object' ? {handoffDigests:row.handoffDigests} : {}),
     ...(row.attachmentMessages && typeof row.attachmentMessages === "object" ? { attachmentMessages: row.attachmentMessages } : {}),
     ...(row.goalBudgetRequests ? { goalBudgetRequests: row.goalBudgetRequests } : {}),
     ...(row.deliveryBudgetRequests ? { deliveryBudgetRequests: row.deliveryBudgetRequests } : {}),
@@ -237,6 +242,7 @@ export class CodexChatPrivateStore {
       if (current.modelId && patch.modelId !== undefined && current.modelId !== patch.modelId) throw Object.assign(new Error("This thread's model binding cannot be changed."), { code: "runtime_identity_mismatch" });
       const next = normalizeBinding({ ...current, ...patch, chatId,
         messageReceipts: { ...current.messageReceipts, ...patch.messageReceipts },
+        ...(patch.handoffDigests ? {handoffDigests:{...current.handoffDigests,...patch.handoffDigests}} : {}),
         attachmentMessages: { ...current.attachmentMessages, ...patch.attachmentMessages },
         goalBudgetRequests: { ...current.goalBudgetRequests, ...patch.goalBudgetRequests },
         deliveryBudgetRequests: { ...current.deliveryBudgetRequests, ...patch.deliveryBudgetRequests },

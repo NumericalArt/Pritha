@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 
 // The same scenarios cover both runtime projections. All chat traffic is synthetic.
-async function fixture(page: Page, history = false, options: { body?: boolean; older?: boolean; answer?: string } = {}) {
+async function fixture(page: Page, history = false, options: { body?: boolean; older?: boolean; answer?: string; conversation?: boolean } = {}) {
   const now = '2026-09-10T12:00:00Z';
   const providerId = process.cwd().includes('Pritha-NeuralDeep') ? 'neuraldeep_cli' : 'desktop_bundled';
   const stateIdentityHash = 'c'.repeat(24);
@@ -38,6 +38,12 @@ async function fixture(page: Page, history = false, options: { body?: boolean; o
     if (url.pathname.endsWith('/runtime')) return send({ availability: 'ready', preferredProvider: 'auto', effectiveProvider: providerId, providers: [{ providerId, stateIdentityHash, availability: 'ready', capabilities: { fullChat: true } }], models: [], selected: { modelId: 'fixture' } });
     if (url.pathname.endsWith('/threads')) return send({ data: [thread], nextCursor: null });
     if (url.pathname.endsWith('/history')) {
+      if (options.conversation) return send({data:['Codex first','NeuralDeep second','Codex again'].map((text,index)=>({
+        ...row,turnId:'conversation_'+index,startedAt:new Date(Date.parse(now)-index*3600000).toISOString(),
+        conversation:{order:index+1,revision:index+1,connectorId:index===1?'neuraldeep':'codex',earlierMessages:index===1?'dialogue:earlier':null},
+        userMessage:{...row.userMessage,markdown:text},
+      })),olderCursor:null,recovery:{state:'saved',code:'runtime_unavailable'}});
+
       if (url.searchParams.get('cursor') === 'older') return send({ data: [{ ...structuredClone(row), turnId: 'turn_older', startedAt: '2026-09-09T12:00:00Z', items: [], history: undefined }], olderCursor: null });
       return send({ data: [structuredClone(row)], olderCursor: options.older ? 'older' : null, completeness: 'captured-from-creation' });
     }
@@ -46,11 +52,13 @@ async function fixture(page: Page, history = false, options: { body?: boolean; o
       return send({ text: fullBody, nextCursor: null, complete: true });
     }
     if (url.pathname.endsWith('/items')) {
+      if (url.searchParams.get('cursor')==='dialogue:earlier') return send({data:[message('prior_reply','Earlier reply from NeuralDeep')],nextCursor:null});
       activityReads++;
       await new Promise(resolve => setTimeout(resolve, 130));
       return send({ data: structuredClone(actions).reverse(), nextCursor: null });
     }
     if (url.pathname.endsWith('/chat_scroll')) return send({ thread, activeTurnId: row.turnId, pendingRequests: [], continuationState: 'continuation_enabled', streamUrl: '/api/codex-chat/v1/threads/chat_scroll/events' });
+    if (url.pathname.endsWith('/handoff-summary')) return send(null);
     if (url.pathname.endsWith('/attachments/capabilities')) return send({ image: 'supported', files: 'supported' });
     return send({ data: [], changed: [], cursor: 0 });
   });
@@ -59,7 +67,7 @@ async function fixture(page: Page, history = false, options: { body?: boolean; o
   await expect(page.locator('.codex-turn').first()).toBeVisible();
   const transcript = page.locator('.codex-transcript');
   await transcript.evaluate(el => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
-  if (history) await expect(page.locator('.codex-history-action')).toHaveCount(5);
+  if (history && !options.conversation) await expect(page.locator('.codex-history-action')).toHaveCount(5);
   await page.waitForTimeout(600);
   const emit = (type: string, payload: any = {}) => page.evaluate(({ type, payload, now }) => {
     const source = (window as any).__scrollSources.find((s: any) => s.readyState === 1 && s.url.includes('/chat_scroll/events'));
@@ -97,6 +105,96 @@ test('Task Chat opens Markdown and bare report links in the same agent tab and r
     expect(Math.abs(await page.locator(".codex-transcript").evaluate(el => el.scrollTop) - scroll)).toBeLessThanOrEqual(2);
   }
 });
+
+for (const width of [1280,390]) {
+  test(`reopening a cited summary and choosing source messages at ${width}px`,async({page})=>{
+    await page.setViewportSize({width,height:900});await fixture(page);
+    const quote='Return one string field named "message".';
+    const citation={quote,source:'codex',role:'user',turnId:'turn_38',messageId:'format_message'};
+    let state='awaiting',version=0,posts=0;
+    await page.route('**/threads/chat_scroll/context-consent',route=>route.fulfill({json:{ok:true,data:{
+      revision:4,projectVerified:true,threadVerified:true,rules:{global:'ask',project:'ask',thread:'inherit'},
+      effective:{mode:'ask',source:'project',version:4},summary:{connectorId:'neuraldeep',transport:'chat-completions',modelId:'fixture-summary',maxInputBytes:8192,maxOutputTokens:512}}}}));
+    await page.route('**/threads/chat_scroll/handoff-summary*',async route=>{
+      const req=route.request(), query=new URL(req.url()).searchParams;
+      if(query.has('source')) {expect(query.get('source')).toBe('format_message');return route.fulfill({json:{data:{text:quote,truncated:false}}});}
+      if(req.method()==='POST') {
+        posts++;const body=req.postDataJSON();expect(body.revision).toBe(2);expect(body.version).toBe(version);
+        if(body.action==='approve'){expect(body.confirm).toBe(true);expect(body.reviewId).toBe('review');state='approved';}
+        else {expect(body.action).toBe('exclude');expect(body.messages).toEqual(['format_message']);version++;state='cleared';}
+      }
+      return route.fulfill({json:{data:{revision:2,version,delivery:null,more:false,choices:[{id:'format_message',role:'user',preview:quote,included:version===0}],
+        summary:state==='cleared'?null:{id:'job',state,model:'fixture-summary',inputBytes:4000,inputCount:146,recentIds:[],reviewId:'review',
+          usage:state==='ready'?{inputTokens:110,outputTokens:24,totalTokens:134}:null,body:state==='ready'?{requirements:[citation],decisions:[],openQuestions:[]}:null}}}});
+    });
+    const toggle=page.getByText('Summary consent',{exact:true});
+    await toggle.click();
+    const panel=page.getByRole('region',{name:'Context Handoff summary'});
+    await panel.getByRole('button',{name:'Approve selected dialogue for fixture-summary'}).click();
+    await expect(panel).toContainText('Approved for the next send');expect(posts).toBe(1);
+    state='ready';await toggle.click();await toggle.click();
+    await expect(panel).toContainText('146 earlier messages');
+    await panel.getByRole('button',{name:'View source'}).click();
+    await expect(panel).toContainText('Original message');
+    await expect(panel.getByText(quote,{exact:true}).last()).toBeVisible();
+    await panel.getByRole('button',{name:'Refresh handoff'}).click();expect(posts).toBe(1);
+    await panel.getByText('Choose source messages').click();await panel.getByRole('checkbox').check();
+    await panel.getByRole('button',{name:'Exclude marked'}).click();
+    await expect(panel).toContainText('excluded');await expect(panel.getByRole('button',{name:'View source'})).toHaveCount(0);
+    expect(posts).toBe(2);
+  });
+  test(`a thread can override and restore project summary consent at ${width}px`,async({page})=>{
+    await page.setViewportSize({width,height:900});await fixture(page);
+    let revision=12,mode='inherit';
+    await page.route('**/threads/chat_scroll/context-consent',route=>{
+      if(route.request().method()==='POST'){
+        const patch=route.request().postDataJSON();expect(patch.level).toBe('thread');expect(patch.expectedRevision).toBe(revision);
+        revision++;mode=patch.mode;
+      }
+      return route.fulfill({json:{ok:true,data:{revision,taskChat:null,summary:null,projectVerified:true,threadVerified:true,
+        rules:{global:'ask',project:'remember',thread:mode},effective:mode==='inherit'?{mode:'remember',source:'project',version:3}:{mode,source:'thread',version:revision}}}});
+    });
+    await page.getByText('Summary consent',{exact:true}).click();
+    const panel=page.locator('.codex-task-controls details[open]').filter({hasText:'Summary consent'});
+    await expect(panel).toContainText('project rule, version 3');
+    await panel.getByLabel('Thread summary consent').selectOption('ask');await panel.getByRole('button',{name:'Save thread rule'}).click();
+    await expect(panel).toContainText('Ask every time (thread rule');
+    await panel.getByLabel('Thread summary consent').selectOption('inherit');await panel.getByRole('button',{name:'Save thread rule'}).click();
+    await expect(panel).toContainText('project rule, version 3');
+    await expect(page).toHaveURL(/[?&]chat=chat_scroll/);
+  });
+  test(`checking NeuralDeep worktree access explains a refusal in the same thread at ${width}px`,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    const f=await fixture(page);
+    let checks=0;
+    await page.route('**/threads/chat_scroll/workspace-handoff',route=>{
+      checks++;
+      expect(route.request().method()).toBe('GET');
+      if (checks===2) return route.fulfill({json:{apiVersion:'1',requestId:'workspace-check',data:{available:true,connectorId:'neuraldeep',revision:1}}});
+      return route.fulfill({status:422,json:{apiVersion:'1',requestId:'workspace-check',error:{
+        code:'workspace_handoff_read_only',message:'NeuralDeep needs workspace-write access to edit files in this thread.',retryable:false,requestId:'workspace-check'}}});
+    });
+    const composer=page.getByRole('textbox',{name:'Message Pritha'});
+    await composer.fill('Draft for Codex');
+    await page.getByRole('button',{name:'Check NeuralDeep workspace access'}).click();
+    await expect(page.getByRole('status').filter({hasText:'NeuralDeep needs workspace-write access'})).toBeVisible();
+    await page.getByRole('button',{name:'Check NeuralDeep workspace access'}).click();
+    await expect(page.getByRole('status').filter({hasText:'each require a new approval'})).toBeVisible();
+    await expect(composer).toHaveValue('Draft for Codex');
+    await expect(page).toHaveURL(/[?&]chat=chat_scroll/);
+    expect(checks).toBe(2);
+    expect(f.writes).toEqual([]);
+  });
+  test(`recovered conversation retains its URL and segment order at ${width}px`,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await fixture(page,true,{conversation:true});
+    await expect(page.locator('.codex-turn .codex-user-message')).toHaveText([/Codex first/,/NeuralDeep second/,/Codex again/]);
+    await expect(page.getByText('Showing the saved conversation.',{exact:false})).toBeVisible();
+    await page.getByRole('button',{name:'Show earlier messages in this turn'}).click();
+    await expect(page.getByText('Earlier reply from NeuralDeep')).toBeVisible();
+    await expect(page).toHaveURL(/[?&]chat=chat_scroll/);
+  });
+}
 
 test('isolated candidate passes strict page and JavaScript chunk health', async ({ baseURL }, info) => {
   test.setTimeout(120_000);

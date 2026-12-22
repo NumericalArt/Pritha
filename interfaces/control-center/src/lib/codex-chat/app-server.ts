@@ -12,7 +12,7 @@ import { codexAppTurnSettings } from "@/lib/settings/codex-model-catalog";
 import { resolvePrithaRoot } from "@/lib/pritha-paths";
 import { captureNativeRequest, expireNativeRequests } from "./native-requests";
 import { CodexChatPrivateStore } from "./private-store";
-import { effectiveCodexHome, legacyIdentityMatches, storageIdentity } from "./storage-identity";
+import { effectiveCodexHome, legacyIdentityMatches, storageIdentity, verifyNativeThreadIdentity } from "./storage-identity";
 import { desktopAccountMessage, readDesktopCodexAccount } from "./desktop-account";
 import type { RuntimeCapabilityMap, RuntimeProviderId, RuntimeProviderView, RuntimeStatus } from "./types";
 
@@ -268,9 +268,11 @@ export class AppServerConnection {
     if (model) this.loadedModels.set(threadId, model);
   }
 
-  async ensureThreadLoaded(threadId: string) {
-    if (this.loadedThreads.has(threadId)) return this.loadedModels.get(threadId) || null;
-    const response = await this.request("thread/resume", { threadId }) as { model?: unknown } | null;
+  async ensureThreadLoaded(threadId: string, expectedWorkspace?:string) {
+    if (!expectedWorkspace && this.loadedThreads.has(threadId)) return this.loadedModels.get(threadId) || null;
+    const response = await this.request("thread/resume", { threadId }) as { model?: unknown; thread?:Record<string,unknown> } | null;
+    if (expectedWorkspace && (!response?.thread || !verifyNativeThreadIdentity(response.thread,threadId,expectedWorkspace) || typeof response.model !== 'string'))
+      throw new Error("Unverified Codex workspace resume.");
     if (typeof response?.model === "string") this.loadedModels.set(threadId, response.model);
     this.loadedThreads.add(threadId);
     return this.loadedModels.get(threadId) || null;

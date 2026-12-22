@@ -261,7 +261,7 @@ export class NeuralDeepChatHistoryStore {
       if (old && old.turn_id !== turnId) throw new ChatHistoryError('history_item_conflict', 'This item belongs to another turn.');
       const meta = structuredClone(item); delete meta.contentRef;
       let text = '', ref = item.contentRef;
-      if (item.kind === 'assistant_message') { text = item.message.markdown; ref = item.message.contentRef; delete meta.message.contentRef; }
+      if (item.kind === 'assistant_message' || item.kind === 'user_message') { text = item.message.markdown; ref = item.message.contentRef; delete meta.message.contentRef; }
       else if (item.kind === 'command') text = [item.commandPreview, item.outputPreview].filter(x => x != null).join('\n\n');
       else if (item.kind === 'file_change') text = item.diffPreview || '';
       else if (item.kind === 'reasoning_summary') text = item.markdown || '';
@@ -270,7 +270,7 @@ export class NeuralDeepChatHistoryStore {
       else if (item.kind === 'notice') text = item.text || '';
       const body = originalText != null ? this.body(originalText) : this.contentHash(chat, item.id, ref) || this.body(text);
       const preview = this.bodyPreview(body);
-      if (item.kind === 'assistant_message') meta.message.markdown = preview;
+      if (item.kind === 'assistant_message' || item.kind === 'user_message') meta.message.markdown = preview;
       if (item.kind === 'command') { meta.commandPreview = prefix(item.commandPreview, 256); meta.outputPreview = null; }
       if (item.kind === 'file_change') { meta.diffPreview = null; meta.changes = item.changes.slice(0, 10).map(change => ({ ...change, path: prefix(change.path, 512) })); }
       if (item.kind === 'reasoning_summary') meta.markdown = preview;
@@ -305,7 +305,7 @@ export class NeuralDeepChatHistoryStore {
     const row = this.statement('SELECT meta,body FROM items WHERE chat=? AND id=?').get(chat, itemId);
     if (!row) return null;
     const item = parse(row.meta), ref = this.sign(chat, 'content', { item: itemId, hash: row.body, part: 0 });
-    if (item.kind === 'assistant_message') item.message.contentRef = ref; else item.contentRef = ref;
+    if (item.kind === 'assistant_message' || item.kind === 'user_message') item.message.contentRef = ref; else item.contentRef = ref;
     return item;
   }
   turn(chat, turnId, { itemLimit = 20, compact = false } = {}) {
@@ -405,6 +405,31 @@ export class NeuralDeepChatHistoryStore {
       return text;
     }).join('\n');
   }
+  /** A stateless chat API receives a bounded suffix of this chat's completed dialogue. */
+  directChatHistory(chat, turnId, byteBudget) {
+    const current=this.statement('SELECT sequence FROM turns WHERE chat=? AND id=?').get(chat,turnId);
+    if(!current) throw new ChatHistoryError('history_request_unavailable','The current turn could not be found.');
+    const rows=this.statement(`SELECT t.id,t.user_body,b.bytes FROM turns t LEFT JOIN texts b ON b.hash=t.user_body
+      WHERE t.chat=? AND t.sequence<? AND t.status='completed' ORDER BY t.sequence DESC LIMIT 8`).all(chat,current.sequence);
+    const messages=[];
+    for(const row of rows){
+      if(!Number.isSafeInteger(row.bytes))throw new ChatHistoryError('history_source_corrupt','The original message is missing.');
+      if(row.bytes+32>=byteBudget)break;
+      try{
+        const user=this.originalUserText(chat,row.id,byteBudget-32);
+        if(Buffer.byteLength(user)!==row.bytes || hash(user)!==row.user_body)throw new ChatHistoryError('history_source_corrupt','The original message could not be verified.');
+        const assistant=this.originalAssistantText(chat,row.id,byteBudget-32-Buffer.byteLength(user));
+        const cost=row.bytes+Buffer.byteLength(assistant)+32;
+        if(!user || !assistant || cost>byteBudget)break;
+        byteBudget-=cost;
+        messages.unshift({role:'user',content:user},{role:'assistant',content:assistant});
+      }catch(error){
+        if(error.code!=='creation_context_too_large')throw error;
+        break;
+      }
+    }
+    return messages;
+  }
   /** A fresh internal creation step needs product dialogue, not old shell output.
    * Read exact source bodies without rewriting, summarizing or truncating history. */
   creationContext(chat, turnId, maxBytes = 64_000, options = {}) {
@@ -456,7 +481,7 @@ export class NeuralDeepChatHistoryStore {
       for (const row of rows) { after = row.sequence; yield { chatId: row.chat, turn: this.turn(row.chat, row.id) }; }
     }
   }
-  turnsPage(chat, { cursor, limit = 20 } = {}) {
+  turnsPage(chat, { cursor, limit = 20, project } = {}) {
     const binding = this.get(chat, { turnLimit: 0 });
     if (!binding) throw new ChatHistoryError('thread_not_found', 'Task Chat was not found.', 404);
     const position = cursor ? this.cursor(chat, cursor, 'turns') : { before: Number.MAX_SAFE_INTEGER, high: this.statement('SELECT max(sequence) AS high FROM turns WHERE chat=?').get(chat).high || 0 };
@@ -464,7 +489,8 @@ export class NeuralDeepChatHistoryStore {
     const rows = this.statement('SELECT id,sequence FROM turns WHERE chat=? AND sequence<? AND sequence<=? ORDER BY sequence DESC LIMIT ?').all(chat, position.before, position.high, Math.max(1, Math.min(limit, 20)));
     const data = []; let before = position.before;
     for (const row of rows) {
-      const turn = this.turn(chat, row.id, { compact: true });
+      const original = this.turn(chat, row.id, { compact: true });
+      const turn = project ? project(original) : original;
       if (Buffer.byteLength(encode([...data, turn])) > HISTORY_PAGE_BYTES - 4096) break;
       data.push(turn); before = row.sequence;
     }

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {isProviderConnectorId} from '../scripts/lib/provider-profile.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import ts from '../interfaces/control-center/node_modules/typescript/lib/typescript.js';
@@ -7,7 +8,7 @@ const file=ts.createSourceFile('runtime.ts',readFileSync('interfaces/control-cen
 const names=['mergeProviderVoiceTaskStatus','providerVoiceTaskFields','providerVoiceTaskFeedback','codexTaskProgressMetrics','codexTaskPlanSteps','codexStepIdFromProgressEvent','fallbackCodexProgressPercent','codexTaskApprovalReasons'];
 const source=file.statements.filter(node=>ts.isFunctionDeclaration(node) && names.includes(node.name?.text)).map(node=>node.getText(file)).join('\n');
 const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
-const api=new Function('compactText','codexSandboxForTask',compiled+'\nreturn {'+names.join(',')+'};')((value,limit)=>String(value || '').trim().slice(0,limit),()=> 'danger-full-access');
+const api=new Function('isProviderConnectorId','compactText','codexSandboxForTask',compiled+'\nreturn {'+names.join(',')+'};')(isProviderConnectorId,(value,limit)=>String(value || '').trim().slice(0,limit),()=> 'danger-full-access');
 
 test('a reserved Voice workspace failure survives readback and reports zero execution progress',()=>{
   const stored={status:'waiting_for_operator',phase:'provider_dispatch_attention',error_code:'workspace_dirty',updated_at:'2026-01-01T00:00:01Z'};
@@ -41,6 +42,7 @@ test('a finished model answer with no factory draft is reported as failed work w
 });
 test('external tasks retain write and consequential-action gates without inheriting native full-access claims',()=>{
   const external={task_chat_connector:'claude',task_type:'agent_creation',write_mode:'workspace_write',task:'Create an offline word counter'};
+  assert.deepEqual(api.codexTaskApprovalReasons({...external,task_chat_connector:'unregistered'}),['provider_capability_unavailable']);
   assert.deepEqual(api.codexTaskApprovalReasons(external),['workspace_write_requested']);
   assert.deepEqual(api.codexTaskApprovalReasons({...external,write_mode:'read_only',task_type:'research'}),[]);
   assert.ok(api.codexTaskApprovalReasons({...external,task_chat_connector:undefined}).includes('danger_full_access_sandbox'));

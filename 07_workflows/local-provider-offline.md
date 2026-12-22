@@ -3,13 +3,15 @@ id: local-provider-offline
 type: workflow
 status: active
 created: 2026-11-01
-updated: 2026-11-01
+updated: 2026-12-22
 topics: [provider-runtime, local-inference, offline, isolation]
-tools: [Pritha, Codex, Seatbelt, Ollama, LM Studio, MLX]
+tools: [Pritha, Codex, Seatbelt, Ollama, LM Studio, MLX, oMLX]
 sources:
   - https://docs.ollama.com/api/openai-compatibility
   - https://docs.ollama.com/faq
   - https://lmstudio.ai/docs/developer/core/headless
+  - https://github.com/jundot/omlx/releases/tag/v0.8.8
+  - https://huggingface.co/mlx-community/Qwen4-35B-A3B-oQ4e-mtp/tree/b2ba2a33a33b9885ec2795ad418bcf54735499d1
 related:
   workflows: [07_workflows/2026-11-01-pritha-provider-convergence-roadmap.md]
 supersedes: []
@@ -29,6 +31,27 @@ private scratch, one exact loopback port and no other network access. CLI and
 host commands have their own narrower sandboxes. No cloud voice, search, model
 download, fallback provider, login, daemon installation or existing-service
 restart occurs. A real model inference acceptance remains installation-specific.
+
+## Choose the Task Chat transport
+
+Selecting **Local** in a new Task Chat selects **Lightweight agent · Files and
+commands** for a tool-capable model unless a saved Task Chat assignment applies.
+This harness streams Chat Completions to the owned model server. It sends compact
+schemas for listing and reading files, creating and editing them in a writable
+workspace, running commands and reading command output. File changes and commands
+use the usual Pritha approval cards. The model receives the actual result before
+its next step. Read-only workspaces allow reads and approved read-only commands.
+A turn can make up to eight tool calls. Each model request allows up to 1,024
+output tokens within the selected model's limits.
+
+**Lightweight chat · Text only** sends a single message on the first turn.
+Both modes include up to eight recent completed exchanges within the input
+budget. The full conversation stays in local history. OpenRouter offers the
+same choices on an explicitly selected connection. Choose **Codex CLI · Agent
+tools** for Codex sessions, file attachments or agent creation.
+
+The transport is pinned at creation. Save a preference in **Settings →
+Providers → Default route for new Task Chats**.
 
 ## Configure an installed server
 
@@ -63,8 +86,12 @@ model/cache configuration variables accepted by the CLI may be supplied via
 
 ```sh
 node scripts/local-provider.mjs configure --file <PRIVATE_MANIFEST_JSON>
-node scripts/local-provider.mjs probe --base-url http://127.0.0.1:1234/v1 --model <EXACT_MODEL_ID>
+node scripts/local-provider.mjs probe --base-url http://127.0.0.1:1234/v1 --model <EXACT_MODEL_ID> --transport chat-completions
 ```
+
+A text-only server can declare `tools: false` and `responses: false`. Use
+`--transport chat-completions-tools` to probe the lightweight agent and
+`--transport codex-cli` to probe the Codex agent.
 
 Configure stores a mode-0600 manifest with the executable SHA-256 in this
 instance's private `local-runtime/server.json`. It starts nothing. Probe creates
@@ -102,6 +129,84 @@ Responses support; LM Studio documents its separate daemon and on-demand model
 loading. Those protocol statements do not prove network isolation. The tested
 runtime boundary is macOS Seatbelt, sandbox-runtime **0.0.81**, Codex **0.153.0**.
 
+## A second Local model for Task Chat
+
+The primary registration lives in `server.json`. Additional model IDs use a
+private `alternatives.json` in the same instance. Each task pins its exact
+model and registration. The two registrations share a single inference slot.
+An idle registration takes disk space. Task completion and Stop release the
+model process and its scratch directory after the host verifies exit.
+
+The reviewed oMLX 0.8.8 bundle for macOS 26/27 runs
+`Qwen4-35B-A3B-oQ4e-mtp` from the installed snapshot. Registration verifies
+the signed app and hashes the snapshot contents. Launch checks the signature,
+model code and tokenizer, and rehashes weight files with changed filesystem
+identity or timestamps. Metal device access is confined to the model process.
+The host runs the workspace tools. The tested preset uses MTP, Balanced memory
+guard, one request, a 32,768-token context and up to 1,024 output tokens per
+request. Select **Local → Lightweight agent · Files and commands → Qwen4**
+in a new Task Chat on a build containing the adapter. The registration advertises
+Chat Completions tool support. Codex CLI requires separate Responses verification.
+
+```sh
+node scripts/local-provider.mjs add-omlx --app "$OMLX_APP" --model-dir "$QWEN4_DIR" --manifest "$QWEN4_MANIFEST"
+node scripts/local-provider.mjs list
+node scripts/local-provider.mjs probe --model Qwen4-35B-A3B-oQ4e-mtp --transport chat-completions-tools
+PRITHA_TEST_INSTALLED_OMLX=1 node --test tests/acceptance/local-omlx.fixture.mjs
+```
+
+Set the three paths to the installed signed app, exact snapshot directory and
+reviewed download manifest. The test uses the instance's registrations and a
+separate private task history, verifies a tool result, a resumed turn, Stop
+and the Metal sandbox. A running Control Center needs a managed release
+before its compiled catalog can present a newly implemented adapter.
+
+### Roll back the model choice
+
+1. Finish or Stop the Qwen4 turn and wait for confirmed process exit.
+2. Open a new Task Chat. Select Local, Lightweight agent and the primary
+   Qwen3 model. Existing chats retain their pinned model and history.
+3. Use `list` and `probe --model <PRIMARY_ID> --transport chat-completions-tools`
+   to verify the primary. A build rollback, if needed after deployment,
+   uses the [managed release procedure](control-center-staged-release.md).
+
+### Disable or re-enable Qwen4
+
+1. With Local idle, run `node scripts/local-provider.mjs disable --model Qwen4-35B-A3B-oQ4e-mtp`.
+2. Run `list`. Qwen4 should show `enabled: false`. Pinned Qwen4 chats can
+   continue after `enable --model Qwen4-35B-A3B-oQ4e-mtp` and a successful probe.
+3. Preserve the active lease if the operator command returns `provider_local_busy`.
+   Retry after the owning task exits. Independent standalone oMLX processes
+   must be closed through their own launcher.
+
+### Remove Qwen4 and oMLX
+
+1. Disable Qwen4. Copy any wanted comparison reports and recovery information
+   outside the installation. Verify the copy opens before proceeding.
+2. Run `node scripts/local-provider.mjs forget --model Qwen4-35B-A3B-oQ4e-mtp`.
+   Verify that only the intended model disappeared from `list`.
+3. Quit standalone oMLX and its foreground launcher. Remove the exact weights.
+   When the app and data root are exclusive to this installation, remove the
+   app, installer, launcher, settings and caches in that root. Check the
+   user-specific base-path pointer and generated interpreter shim for a match
+   to this installation. Keep locally shared apps, models and caches.
+4. Empty only the removed items from Trash, check free disk, then probe Qwen3.
+   Reinstallation requires the reviewed release, snapshot and manifest.
+
+### Retire Qwen3 while keeping Qwen4
+
+1. Probe Qwen4, select it for future Local work and settle older Qwen3 tasks.
+   Preserve the source revision, digest and private registration for recovery.
+2. Run `node scripts/local-provider.mjs retire-primary --model <PRIMARY_ID>`.
+   This moves the primary manifest to the instance's private `retired-primary.json`.
+   While its assets are present, `restore-primary --model <PRIMARY_ID>`
+   restores the original registration. Both operations require an idle Local slot.
+3. Remove the exact Qwen3 GGUF requested. Other Qwen3 sizes and the shared
+   llama.cpp binary are separate decisions. Keep any asset used by another
+   model or instance. Measure allocated disk blocks for the selected files,
+   then verify Qwen4 with a fresh probe. Restoring deleted weights requires
+   the original verified GGUF as well as the saved registration.
+
 ## File attachments
 
 Local supports the shared file attachment transport with verified Codex 0.153.0:
@@ -119,7 +224,7 @@ only when its original owner is also gone. Queue and resume use the common
 provider runtime and original model/session binding.
 
 ```sh
-node --test tests/owned-local-server.test.mjs tests/compatible-owned-runner.test.mjs tests/compatible-provider-service.test.mjs tests/provider-connector-presets.test.mjs
+node --test tests/direct-task-chat.test.mjs tests/owned-local-server.test.mjs tests/compatible-owned-runner.test.mjs tests/compatible-provider-service.test.mjs tests/provider-connector-presets.test.mjs
 node --test tests/acceptance/local-stock-cli.fixture.mjs
 node --test --test-name-pattern="^local:" tests/acceptance/provider-file-attachments.fixture.mjs
 ```

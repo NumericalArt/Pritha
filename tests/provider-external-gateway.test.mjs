@@ -6,9 +6,11 @@ import path from 'node:path';
 import os from 'node:os';
 import ts from '../interfaces/control-center/node_modules/typescript/lib/typescript.js';
 import * as core from '../scripts/lib/provider-task-runtime.mjs';
+import * as conversations from '../scripts/lib/task-conversations.mjs';
 import * as factoryControl from '../scripts/lib/provider-factory-control.mjs';
 import * as channel from '../scripts/lib/execution-channel.mjs';
 import * as voiceBackend from '../scripts/lib/provider-voice-task-backend.mjs';
+import * as profiles from '../scripts/lib/provider-profile.mjs';
 import { randomUUID } from 'node:crypto';
 import { ImmutableAttachmentStore } from '../scripts/lib/chat-attachment-store.mjs';
 
@@ -17,8 +19,26 @@ class GatewayError extends Error{constructor(code,message,status){super(message)
 const source=readFileSync('interfaces/control-center/src/lib/codex-chat/external-gateway.ts','utf8');
 const output=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 const module={exports:{}};
-new Function('require','module','exports',output)(id=>id.endsWith('/provider-task-runtime.mjs')?core:id.endsWith('/provider-factory-control.mjs')?factoryControl:id.endsWith('/execution-channel.mjs')?channel:id.endsWith('/provider-voice-task-backend.mjs')?voiceBackend:id==='./native-gateway'?{CodexChatGatewayError:GatewayError}:require(id),module,module.exports);
+const gatewayImports={'../settings/provider-profile':profiles,'./native-gateway':{CodexChatGatewayError:GatewayError},
+  'task-conversations.mjs':conversations,'provider-task-runtime.mjs':core,'provider-factory-control.mjs':factoryControl,
+  'execution-channel.mjs':channel,'provider-voice-task-backend.mjs':voiceBackend};
+new Function('require','module','exports',output)(id=>gatewayImports[id] ?? gatewayImports[path.basename(id)] ?? require(id),module,module.exports);
 const {ExternalChatGateway}=module.exports;
+
+test('a Local draft offers both tool models and filters the Chat Completions model in the CLI picker',async t=>{
+  const dir=mkdtempSync(path.join(os.tmpdir(),'pritha-local-picker-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const preset={modelId:'primary',reasoningEffort:'default',sandbox:'read-only'};
+  const models=[true,false].map((responses,i)=>({id:i?'second':'primary',efforts:['default'],tools:true,responses,inputModalities:['text']}));
+  const gateway=new ExternalChatGateway(null,{root:process.cwd(),stateRoot:dir,privateRoot:dir,
+    connectorId:'local',configuration:()=>preset},async()=>({models,status:'ready',capabilities:{tools:true,attachments:{files:false,images:false}}}));
+  try{
+    const direct=await gateway.previewRuntime({...preset,transport:'chat-completions-tools'});
+    assert.deepEqual(direct.models.map(row=>row.id),['primary','second']);assert.equal(direct.selected.modelId,'primary');
+    const cli=await gateway.previewRuntime({...preset,transport:'codex-cli'});
+    assert.deepEqual(cli.models.map(row=>row.id),['primary']);
+  }finally{await gateway.dispose();}
+});
 
 test('a Claude alias preview selects its resolved catalog row so image admission matches the selected model',async t=>{
   const dir=mkdtempSync(path.join(os.tmpdir(),'pritha-provider-alias-')),root=path.join(dir,'code'),stateRoot=path.join(dir,'state');mkdirSync(root);mkdirSync(stateRoot);
