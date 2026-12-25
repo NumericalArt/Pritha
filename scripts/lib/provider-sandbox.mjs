@@ -25,7 +25,7 @@ export function prepareProviderSandbox({root,stateRoot,privateRoot,command,args,
   const dependency=providerSandboxDependency(root);
   if(typeof command!=='string' || !path.isAbsolute(command) || !Array.isArray(args) || args.some(arg=>typeof arg!=='string' || arg.includes('\0'))
       || Buffer.byteLength(JSON.stringify(args))>128000 || readRoots.length>32 || readOnlyRoots.length>10 || writeRoots.length>16 || denyWriteRoots.length>256 || loopbackPorts.length>2
-      || loopbackPorts.some(port=>!Number.isSafeInteger(port) || port<1 || port>65535) || runtime!==undefined && !['codex','claude-native','google-acp','omlx-metal'].includes(runtime))failure();
+      || loopbackPorts.some(port=>!Number.isSafeInteger(port) || port<1 || port>65535) || runtime!==undefined && !['codex','claude-native','google-acp','grok-acp','omlx-metal'].includes(runtime))failure();
   const binary=realpathSync(command),working=realpathSync(cwd),scratch=realpathSync(temporary);
   if(runtime==='omlx-metal'){
     const [bundle,model]=readOnlyRoots;
@@ -37,11 +37,13 @@ export function prepareProviderSandbox({root,stateRoot,privateRoot,command,args,
   const protectedFiles=denyWriteRoots.map(value=>{const target=realpathSync(value);if(!target.startsWith(working+path.sep))failure();return target;});
   const system=['/usr','/bin','/sbin','/System','/Library/Apple','/private/etc/ssl','/private/etc/localtime','/private/etc/hosts','/dev/null','/dev/random','/dev/urandom'].filter(existsSync);
   const immutable=readOnlyRoots.map(literal);
-  // Google receives the worktree identity over ACP. Reads, writes and commands use the host MCP server.
-  const read=[...system,binary,realpathSync(process.execPath),...(runtime==='google-acp'?[]:[working]),scratch,...readRoots,...readOnlyRoots];
+  // Native ACP agents access the worktree through the host's per-turn MCP server.
+  const read=[...system,binary,realpathSync(process.execPath),...(['google-acp','grok-acp'].includes(runtime)?[]:[working]),scratch,...readRoots,...readOnlyRoots];
+  const policyFiles=runtime==='codex'?['/etc/codex/requirements.toml','/private/etc/codex/requirements.toml','/etc/codex/config.toml','/private/etc/codex/config.toml']
+    :runtime==='grok-acp'?['/etc/grok/requirements.toml','/private/etc/grok/requirements.toml']:[];
   const config={network:{allowedDomains:[],deniedDomains:[],strictAllowlist:true,allowLocalBinding:false,allowUnixSockets:[],allowAllUnixSockets:false,
       ...(loopbackPorts[0]?{httpProxyPort:loopbackPorts[0],socksProxyPort:loopbackPorts[1] || loopbackPorts[0]}:{})},
-    filesystem:{denyRead:[{path:'/',literal:true},...protectedNames],allowRead:[...[...new Set(read)].map(literal),...(runtime==='codex'?['/etc/codex/requirements.toml','/private/etc/codex/requirements.toml','/etc/codex/config.toml','/private/etc/codex/config.toml'].map(value=>({path:value,literal:true})):[])],allowWrite:[scratch,...writeRoots].map(literal),denyWrite:[...protectedNames,...protectedFiles.map(literal),...immutable]},
+    filesystem:{denyRead:[{path:'/',literal:true},...protectedNames],allowRead:[...[...new Set(read)].map(literal),...policyFiles.map(value=>({path:value,literal:true}))],allowWrite:[scratch,...writeRoots].map(literal),denyWrite:[...protectedNames,...protectedFiles.map(literal),...immutable]},
     enableWeakerNetworkIsolation:false,enableWeakerNestedSandbox:false,allowAppleEvents:false,allowPty:false};
   // External proxy slots open only these exact loopback ports in Seatbelt.
   // They point to capability endpoints, or a native provider's opaque TLS tunnel

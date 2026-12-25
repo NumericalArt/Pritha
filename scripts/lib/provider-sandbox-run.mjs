@@ -18,20 +18,22 @@ try{
   const {SandboxManager}=await import(pathToFileURL(plan.dependency).href);manager=SandboxManager;
   await manager.initialize(plan.config,()=>false,false);
   if(!manager.isSandboxingEnabled())throw new Error();
-  const privateTmp=['codex','google-acp','omlx-metal'].includes(plan.runtime);
+  const privateTmp=['codex','google-acp','grok-acp','omlx-metal'].includes(plan.runtime);
   if(privateTmp && (typeof plan.temporary!=='string' || !plan.temporary.startsWith('/') || plan.temporary.includes('\0')))throw new Error();
   const command=[...(privateTmp?['/usr/bin/env','TMPDIR='+plan.temporary]:[]),plan.command,...plan.args];
   const inner=await manager.wrapWithSandboxArgv(command.map(quote).join(' '),'/bin/bash',undefined,undefined,plan.cwd);
   if(!Array.isArray(inner.argv) || !inner.argv.length || !inner.argv.join(' ').includes('sandbox-exec'))throw new Error();
-  if(plan.runtime==='codex'){
-    // Codex distinguishes absent managed requirements from unreadable policy.
+  if(plan.runtime==='codex' || plan.runtime==='grok-acp'){
+    // Both CLIs distinguish absent managed requirements from unreadable policy.
     // On macOS, lookup through the /etc symlink needs metadata permission even
     // when /etc/codex does not exist. This grants no file contents or writes.
     const marker='  (vnode-type DIRECTORY))';
     if(inner.argv.length!==3 || inner.argv[1]!=='-c' || inner.argv[2].split(marker).length!==2 || !inner.argv[2].includes('/usr/bin/sandbox-exec -p '))throw new Error();
     // The pinned srt version quotes the complete profile as one POSIX literal.
     // These constant bytes contain no single quote, shell expansion or input.
-    inner.argv[2]=inner.argv[2].replace(marker,marker+'\n(allow file-read-metadata (literal "/etc") (subpath "/private/etc"))');
+    const policyMetadata=plan.runtime==='codex'?'(literal "/etc") (subpath "/private/etc")'
+      :'(literal "/etc") (literal "/private/etc") (literal "/private/etc/grok")';
+    inner.argv[2]=inner.argv[2].replace(marker,marker+'\n(allow file-read-metadata '+policyMetadata+')');
   }else if(plan.runtime==='claude-native'){
     // Security.framework names its atomic Keychain refresh file using this
     // read-only sysctl. It still needs the exact host-granted filesystem roots.

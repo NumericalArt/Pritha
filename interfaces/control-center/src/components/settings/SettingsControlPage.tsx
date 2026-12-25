@@ -30,6 +30,7 @@ import { PageHeader } from "@/components/shell/PageHeader";
 import { FunctionAssignments } from "@/components/settings/FunctionAssignments";
 import { PrithaUpdateSettings } from "@/components/shell/PrithaReleaseUpdates";
 import { ProviderSettingsSection } from "@/components/settings/ProviderSettingsSection";
+import { CursorAccountSignIn } from "@/components/settings/CursorAccountSignIn";
 import { LimitsSettingsSection } from "@/components/settings/LimitsSettingsSection";
 import dynamic from "next/dynamic";
 const MusicSettingsSection = dynamic(() => import("@/components/settings/MusicSettingsSection").then(module => module.MusicSettingsSection), { ssr: false });
@@ -1064,6 +1065,7 @@ function SettingsContent({ prefix, access, status }: AccessProps & { prefix: str
         <AccessSection access={access} />
       </SettingsAnchorSection>
       <SettingsAnchorSection prefix={prefix} section="codex">
+        <section className="settings-section"><CursorAccountSignIn /></section>
         <FunctionAssignments />
         <ProviderSettingsSection id={`${prefix}-providers`} />
       </SettingsAnchorSection>
