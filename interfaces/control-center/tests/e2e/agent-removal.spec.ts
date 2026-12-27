@@ -41,7 +41,12 @@ test("the action panel removes a factory agent only after the exact phrase and e
     await section.getByRole("textbox").fill("REMOVE fixture managed");
     await expect(remove).toBeDisabled();
     await section.getByRole("textbox").fill(phrase);
+    const refreshed = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/status" && url.searchParams.get("fresh") === "1" && response.ok();
+    });
     await remove.click();
+    await refreshed;
     await expect(section).toContainText("Removed. 6 items moved to archive/agents/fixture-managed-2026");
     expect(posted).toEqual([{ planHash: "sha256:plan", confirmation: phrase }]);
     await page.keyboard.press("Escape");

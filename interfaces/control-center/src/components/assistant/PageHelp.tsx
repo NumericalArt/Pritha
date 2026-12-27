@@ -10,10 +10,10 @@ import { AssistantConversation } from "./AssistantPanel";
 import { useAssistant } from "./AssistantProvider";
 import styles from "@/app/task-chat/direct/direct.module.css";
 
-const HelpContext = createContext<() => void>(() => {});
+const HelpContext = createContext<(trigger: HTMLButtonElement) => void>(() => {});
 export function HelpButton({ mobile = false }: { mobile?: boolean }) {
   const open = useContext(HelpContext);
-  return <button type="button" className={mobile ? "mobile-nav-item" : "nav-item"} onClick={open} aria-haspopup="dialog">
+  return <button type="button" className={mobile ? "mobile-nav-item" : "nav-item"} onClick={event => open(event.currentTarget)} aria-haspopup="dialog">
     <span className={mobile ? "mobile-nav-icon" : "nav-icon"}><MessageCircleQuestion aria-hidden size={mobile ? 21 : 20} /></span>
     <span>Help</span>
   </button>;
@@ -21,16 +21,26 @@ export function HelpButton({ mobile = false }: { mobile?: boolean }) {
 
 export function PageHelp({ children, desktop }: { children: ReactNode; desktop: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
   const path = usePathname();
   const router = useRouter();
   const screen = screenForPath(path);
   const assistant = useAssistant();
   useEffect(() => { if (open && !dialog.current?.open) dialog.current?.showModal(); }, [open]);
-  function close() { dialog.current?.close(); setOpen(false); }
-  return <HelpContext.Provider value={() => setOpen(true)}>
+  function show(button: HTMLButtonElement) {
+    trigger.current = button;
+    setOpen(true);
+  }
+  function close() { dialog.current?.close(); }
+  function onClose() {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+    trigger.current = null;
+  }
+  return <HelpContext.Provider value={show}>
     {children}
-    {open && <dialog ref={dialog} className={styles.helpDialog} aria-labelledby="pritha-page-help" onClose={() => setOpen(false)}>
+    {open && <dialog ref={dialog} className={styles.helpDialog} aria-labelledby="pritha-page-help" onClose={onClose}>
       <div className={styles.helpHeading}><h2 id="pritha-page-help">Help for {screens[screen].title}</h2>
         <button type="button" className="outline-button" autoFocus aria-label="Close Help" onClick={close}><X size={18} /></button></div>
       <p>{screens[screen].guide}</p>

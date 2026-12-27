@@ -264,7 +264,6 @@ export function AgentsOperatorExperience({ status, agents }: { status: ControlCe
       if (!response.ok) throw new Error(json?.message || json?.error || `HTTP ${response.status}`);
       setRemoval((current) => ({ ...current, running: false, done: { moved: json.moved, archive: json.archive, registryRebuilt: json.registryRebuilt, grantsRevoked: json.grantsRevoked, grantsNotRevoked: json.grantsNotRevoked } }));
       window.dispatchEvent(new Event("pritha:status-refresh"));
-      router.refresh();
     } catch (error) {
       setRemoval((current) => ({ ...current, running: false, error: error instanceof Error ? error.message : "Removal failed" }));
     }

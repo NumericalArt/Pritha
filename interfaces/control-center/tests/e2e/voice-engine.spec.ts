@@ -35,7 +35,14 @@ test('Voice engine persists independently and stale writes preserve the current 
 });
 
 for(const reason of ['offline','pending-auth'])test(`Voice ${reason} fails before microphone access or cloud session creation`,async({page})=>{
-  await page.addInitScript(()=>{(window as any).__micCalls=0;Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{(window as any).__micCalls++;throw new Error('must not request microphone');}});});
+  await page.addInitScript(()=>{
+    (window as any).__micCalls=0;
+    // WebKit can recreate the navigator.mediaDevices wrapper between initialization and the click.
+    Object.defineProperty(MediaDevices.prototype,'getUserMedia',{value:async()=>{
+      (window as any).__micCalls++;
+      throw new Error('must not request microphone');
+    }});
+  });
   let starts=0;
   await page.route('**/api/realtime/status',route=>route.fulfill({json:{ok:true,model:'gpt-realtime-2',voice:'marin',tools:[],openai_key_configured:true,voice_engine:{engine:null,reason},memory:{stats:[]},codex:{available:true},transcription_model:'fixture'}}));
   await page.route('**/api/realtime/session',route=>{starts++;return route.fulfill({status:500,json:{error:'must not request cloud session'}});});
@@ -54,7 +61,13 @@ for(const width of [1280,390])test(`NeuralDeep voice starts without an OpenAI ke
       close(){this.readyState=2;}
     }
     Object.defineProperty(window,'EventSource',{value:Events});
-    Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{const context=new AudioContext();(window as any).__testMicContext=context;return context.createMediaStreamDestination().stream;}});
+    (window as any).__micCalls=0;
+    Object.defineProperty(MediaDevices.prototype,'getUserMedia',{value:async()=>{
+      (window as any).__micCalls++;
+      const context=new AudioContext();
+      (window as any).__testMicContext=context;
+      return context.createMediaStreamDestination().stream;
+    }});
   });
   let openaiCalls=0,toolDispatches=0,closed=0;
   const musicUpdates:boolean[]=[];
@@ -69,6 +82,7 @@ for(const width of [1280,390])test(`NeuralDeep voice starts without an OpenAI ke
   await page.route('**/api/voice/sessions/voice-fixture/browser-results',route=>route.fulfill({json:{ok:true}}));
   await page.goto('/voice');await page.getByRole('button',{name:'Start Listening',exact:true}).filter({visible:true}).click();
   await expect(page.getByRole('button',{name:'Stop Listening',exact:true}).filter({visible:true})).toBeVisible({timeout:30000});
+  expect(await page.evaluate(()=>(window as any).__micCalls)).toBe(1);
   const meter=page.getByLabel('Microphone signal',{exact:true}).filter({visible:true});
   await expect(meter).toBeVisible();await expect(meter).toHaveAttribute('value','0');
   await page.getByRole('button',{name:'Mute',exact:true}).filter({visible:true}).click();

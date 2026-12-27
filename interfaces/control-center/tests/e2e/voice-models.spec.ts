@@ -69,7 +69,19 @@ for (const [api,width] of [['live',1280],['realtime',1280],['live',390],['realti
       }
       Object.defineProperty(window,'RTCPeerConnection',{value:Peer});
       (window as any).__microphoneRequests=0;
-      Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{(window as any).__microphoneRequests++;const ctx=new AudioContext();const dest=ctx.createMediaStreamDestination();const oscillator=ctx.createOscillator(),gain=ctx.createGain();gain.gain.value=0.03;oscillator.connect(gain);gain.connect(dest);oscillator.start();(window as any).__fixtureMicContext=ctx;return dest.stream;}});
+      Object.defineProperty(MediaDevices.prototype,'getUserMedia',{value:async()=>{
+        (window as any).__microphoneRequests++;
+        const ctx=new AudioContext();
+        const dest=ctx.createMediaStreamDestination();
+        const oscillator=ctx.createOscillator();
+        const gain=ctx.createGain();
+        gain.gain.value=0.03;
+        oscillator.connect(gain);
+        gain.connect(dest);
+        oscillator.start();
+        (window as any).__fixtureMicContext=ctx;
+        return dest.stream;
+      }});
     },{api});
     await page.route('**/api/realtime/status',route=>route.fulfill({json:{ok:true,model:api==='live'?'gpt-live-1':'gpt-realtime-2',voice:'marin',tools:[],openai_key_configured:true,memory:{sqlite:true,sqlite_cli:true,stats:[]},codex:{available:true,mode:'codex-app',write_enabled:true},transcription_model:'fixture'}}));
     let closedContext:string|undefined,sessionCount=0;

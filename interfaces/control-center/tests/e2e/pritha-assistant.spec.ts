@@ -63,8 +63,12 @@ test("Help covers each page and preserves a Task Chat draft on a small screen", 
   }
   await page.setViewportSize({ width: 320, height: 700 });
   const composer = page.getByLabel("Message Pritha", { exact: true });
-  await composer.fill("Keep my unsent draft.");
-  await page.getByRole("navigation", { name: "Mobile primary" }).getByRole("button", { name: "Help" }).click();
+  const mobileHelp = page.getByRole("navigation", { name: "Mobile primary" }).getByRole("button", { name: "Help" });
+  await expect(mobileHelp).toBeVisible();
+  await composer.click();
+  await composer.pressSequentially("Keep my unsent draft.");
+  await expect(composer).toHaveValue("Keep my unsent draft.");
+  await mobileHelp.click();
   const help = page.getByRole("dialog", { name: "Help for Task Chat" });
   await help.getByLabel("Setup question").fill("What can I do on this screen?");
   await help.getByRole("button", { name: "Ask guide" }).click();
@@ -73,18 +77,19 @@ test("Help covers each page and preserves a Task Chat draft on a small screen", 
   expect(bounds!.x).toBeGreaterThanOrEqual(0);
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(320);
   await help.getByRole("button", { name: "Close Help" }).click();
+  await expect(mobileHelp).toBeFocused();
   await expect(composer).toHaveValue("Keep my unsent draft.");
 });
 
-test("an activated assistant follows the user between pages, relaunch and Task Chat handoff", async ({ page }) => {
+test("an activated assistant follows the user between pages, relaunch and Task Chat handoff", async ({ page, context }) => {
   const profile = { id: "fixture-connection", provider: "openrouter", model: "fixture/help:free", source: "entered" };
   let connected = false;
   const screens: string[] = [];
   const taskStarts: string[] = [];
-  page.on("request", r => {
+  context.on("request", r => {
     if (r.method() === "POST" && new URL(r.url()).pathname === "/api/codex-chat/v1/threads") taskStarts.push(r.url());
   });
-  await page.route("**/api/pritha-assistant", async route => {
+  await context.route("**/api/pritha-assistant", async route => {
     const req = route.request();
     if (req.method() === "GET") return route.fulfill({ json: { connection: connected ? profile : null } });
     const data = req.postDataJSON();
@@ -117,23 +122,28 @@ test("an activated assistant follows the user between pages, relaunch and Task C
   await help.getByRole("button", { name: "Close Help" }).click();
   await nav.getByRole("link", { name: "Agents", exact: true }).click();
   await expect(page).toHaveURL(/\/agents$/);
+  await expect(page.getByRole("heading", { name: "Child Agents", exact: true })).toBeVisible();
   await nav.getByRole("button", { name: "Help" }).click();
   await help.getByLabel("Ask your assistant").fill("And where are my agents?");
   await help.getByRole("button", { name: "Ask assistant" }).click();
   await expect(help.getByRole("log", { name: "Assistant replies" })).toContainText("Open an agent card.");
   expect(screens).toEqual(["settings", "agents"]);
   await page.goto("/");
-  const chat = page.getByRole("form", { name: "Pritha assistant conversation" });
+  await expect(page.getByRole("log", { name: "Assistant replies" })).toContainText("Open an agent card.");
+  await page.close();
+  const reopened = await context.newPage();
+  await reopened.goto("/");
+  const chat = reopened.getByRole("form", { name: "Pritha assistant conversation" });
   await expect(chat.getByRole("log")).toContainText("Open Providers.");
   await chat.getByLabel("Ask your assistant").fill("Now read the file.");
   await chat.getByRole("button", { name: "Continue in Task Chat" }).click();
-  const composer = page.getByLabel("Message Pritha", { exact: true });
+  const composer = reopened.getByLabel("Message Pritha", { exact: true });
   await expect(composer).toHaveValue(/Now read the file\.[\s\S]*Open an agent card\./);
   expect(taskStarts).toEqual([]);
-  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain("fixture-assistant-key");
-  await nav.getByRole("link", { name: "Connect & chat", exact: true }).click();
-  await page.getByText("Manage connection", { exact: true }).click();
-  await page.getByRole("button", { name: "Disconnect assistant" }).click();
-  await expect(page.getByLabel("Assistant API key")).toHaveValue("");
-  expect(await page.evaluate(() => localStorage.getItem("pritha.assistant.conversation.v1"))).toBeNull();
+  expect(await reopened.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain("fixture-assistant-key");
+  await reopened.getByRole("navigation", { name: "Primary", exact: true }).getByRole("link", { name: "Connect & chat", exact: true }).click();
+  await reopened.getByText("Manage connection", { exact: true }).click();
+  await reopened.getByRole("button", { name: "Disconnect assistant" }).click();
+  await expect(reopened.getByLabel("Assistant API key")).toHaveValue("");
+  expect(await reopened.evaluate(() => localStorage.getItem("pritha.assistant.conversation.v1"))).toBeNull();
 });
