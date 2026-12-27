@@ -6,6 +6,7 @@ import { CodexAppServerDriver } from "./drivers/codex-app-server-driver";
 import {normalizeChatSubject,normalizeFactoryIntent} from '../../../../../scripts/lib/chat-subject.mjs';
 import { NeuralDeepDriver } from "./drivers/neuraldeep-driver";
 import { ClaudeDriver } from "./drivers/claude-driver";
+import { NativeAcpDriver } from "./drivers/native-acp-driver";
 import { GoogleDriver } from "./drivers/google-driver";
 import { CompatibleDriver } from "./drivers/compatible-driver";
 import { CodexChatGatewayError } from "./native-gateway";
@@ -29,6 +30,7 @@ function defaultDrivers():TaskChatBackendDriver[] {
     codex:native,neuraldeep:new NeuralDeepDriver(attachments),claude:new ClaudeDriver(attachments),
     openrouter:new CompatibleDriver('openrouter',attachments),local:new CompatibleDriver('local',attachments),
     deepseek:new CompatibleDriver('deepseek',attachments),google:new GoogleDriver(attachments),
+    cursor:new NativeAcpDriver('cursor',attachments),
   };
   return PROVIDER_CONNECTOR_IDS.map(id=>drivers[id]);
 }
@@ -84,6 +86,10 @@ export class CodexChatGateway {
 
   }
   switchSession(chat:string,request:SessionTransition|WorkspaceTransition) { return this.conversations.switchSession(chat,request); }
+  previewSwitch(...args:Parameters<ConversationRuntime['previewSwitch']>) {return this.conversations.previewSwitch(...args);}
+  prepareSwitchSummary(...args:Parameters<ConversationRuntime['prepareSwitchSummary']>) {return this.conversations.prepareSwitchSummary(...args);}
+  commitSwitch(...args:Parameters<ConversationRuntime['commitSwitch']>) {return this.conversations.commitSwitch(...args);}
+  switchStatus(chat:string,id:string) {return this.conversations.switchStatus(chat,id);}
   handoffSummary(chat:string,offset=0) { return this.conversations.store.handoffs.summaryView(chat,offset); }
   handoffSource(chat:string,id:string) { return this.conversations.store.handoffs.sourceText(chat,id); }
   updateHandoffSummary(chat:string,input:unknown) {
@@ -108,8 +114,8 @@ export class CodexChatGateway {
     if(driver.previewRuntime){
       if(selection?.serviceTierId)throw new CodexChatGatewayError('provider_tier_unavailable','This provider does not expose native service tiers.',422);
       const preset=normalizeProviderPreset(connectorId,{...(selection?.modelId!==undefined?{modelId:selection.modelId}:{}),...(selection?.effortId!==undefined?{reasoningEffort:selection.effortId}:{})},getProviderSettings().providerPresets[connectorId]);
-      const preview=isLightweightTransport(selection?.transport)?{...preset,transport:selection.transport}:preset;
-      return driver.previewRuntime(preview);
+      const transport=selection?.transport;
+      return driver.previewRuntime(isLightweightTransport(transport) || transport==='deepseek-harness'?{...preset,transport}:preset);
     }
     const status=await driver.backend.runtimeStatus();
     if(!selection)return {...status,connectorId};
@@ -217,6 +223,7 @@ export class CodexChatGateway {
     const {expectedConversationRevision,...message} = input;
     if (expectedConversationRevision !== undefined && expectedConversationRevision !== (c?.revision ?? 1))
       throw new CodexChatGatewayError("conversation_revision_conflict","Refresh the conversation before sending this message.",409);
+    this.conversations.store.assertRecoverySettled(chat);
     if (c) {
       if (c.summary.archived) throw new CodexChatGatewayError("conversation_archived","Unarchive the conversation before sending a message.",409);
       if (!/^[A-Za-z0-9_-]{8,128}$/.test(input.clientMessageId || "")) throw new CodexChatGatewayError("invalid_request","A stable client message ID is required.",400);
@@ -226,11 +233,18 @@ export class CodexChatGateway {
   }
   threadDetail(chat:string) {
     return this.read(chat,(backend,id,c)=>c ? this.conversations.detail(c,backend) : backend.threadDetail(id).then(detail=>({
-      ...detail,conversation:{revision:1,segmentCount:1,connectorId:detail.thread.runtime.connectorId || "codex"},
+      ...detail,conversation:{revision:1,segmentCount:1,connectorId:detail.thread.runtime.connectorId || "codex",
+        pendingRecovery:this.conversations.store.pendingRecovery(chat)},
     })));
   }
   historyPage(chat:string,cursor?:string,limit?:number) {
     return this.read(chat,(backend,id,c)=>c ? this.conversations.page(c,backend,cursor,limit) : backend.historyPage(id,cursor,limit));
+  }
+  messageReceipt(chat:string,clientMessageId:string) {
+    if (!/^[A-Za-z0-9_-]{8,128}$/.test(clientMessageId))
+      throw new CodexChatGatewayError("invalid_request","A stable client message ID is required.",400);
+    if (!this.conversations.state(chat)) return null;
+    return this.conversations.store.messageReceipt(chat,clientMessageId);
   }
   listTurns(chat:string,input:Parameters<TaskChatBackend["listTurns"]>[1]={}) {
     return this.read(chat,(backend,id,c)=>c ? this.conversations.page(c,backend,input.cursor,input.limit) : backend.listTurns(id,input));

@@ -247,6 +247,7 @@ export function normalizeNativeItem(
       ...base,
       kind: "tool",
       toolName,
+      toolOrigin:type==='mcpToolCall'?(item.server==='pritha'?'workspace':item.server?'external':'unverified'):'external',
       displayName: toolName.replace(/[_-]+/g, " "),
       summary: item.status ? `Status: ${String(item.status)}` : null,
     };

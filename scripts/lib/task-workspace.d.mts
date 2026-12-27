@@ -9,5 +9,6 @@ export function verifyHandoffWorkspace(coordinator:ExecutionCoordinator,workspac
 export function assertHandoffTurnSettled(coordinator:ExecutionCoordinator,chatId:string):void;
 export function taskWorkspaceResources(workspace:Pick<TaskWorkspace,'cwd'>,sandbox:string):{resources:string[];mode:'write'|'read'};
 export function reviewTaskWorkspace(workspace:TaskWorkspace):Promise<Record<string,unknown>>;
+export function handoffWorkspaceVersion(workspace:TaskWorkspace):Promise<{version:string;branch:string|null;changedFiles:number}>;
 export function applyTaskWorkspace(options:{coordinator:ExecutionCoordinator;workspace:TaskWorkspace;expectedSource:string;expectedHead:string;requestId:string;verify:(source:string,head:string)=>Promise<{passed:boolean;[key:string]:unknown}>}):Promise<Record<string,any>>;
 export function cleanupTaskWorkspace(options:{coordinator:ExecutionCoordinator;workspace:TaskWorkspace;expectedHead:string}):Promise<Record<string,any>>;

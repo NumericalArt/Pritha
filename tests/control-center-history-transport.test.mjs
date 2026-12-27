@@ -25,6 +25,10 @@ const source = readFileSync("interfaces/control-center/src/lib/codex-chat/app-se
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
 const module = { exports: {} };
 const storage = {exports:{}};
+const catalog={exports:{}};
+new Function("require","module","exports",ts.transpileModule(readFileSync("interfaces/control-center/src/lib/settings/codex-model-catalog.ts","utf8"),{
+  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
+}).outputText)(require,catalog,catalog.exports);
 const storageSource = readFileSync("interfaces/control-center/src/lib/codex-chat/storage-identity.ts","utf8");
 new Function("require","module","exports",ts.transpileModule(storageSource,{
   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true},
@@ -32,10 +36,29 @@ new Function("require","module","exports",ts.transpileModule(storageSource,{
 new Function("require", "module", "exports", output)(id => {
  if (id.startsWith("node:")) return require(id);
  if (id === '@/lib/pritha-env') return prithaEnvironment;
+ if (id === '@/lib/settings/codex-model-catalog') return catalog.exports;
  if (id === "./storage-identity") return { ...storage.exports,effectiveCodexHome: () => directory, storageIdentity: () => "fixture" };
  return {};
 }, module, module.exports);
 const { AppServerConnection, CodexRuntimeManager } = module.exports;
+test('switch candidates come from the selected App Server catalog with exact model limits and modalities',async()=>{
+ const manager=new CodexRuntimeManager({},()=>{},directory);
+ const observed=[];
+ manager.probe=async id=>({view:{stateIdentityHash:id,version:'fixture'}});
+ manager.connection=async id=>({request:async(method,params)=>{
+   observed.push([id,method,params.cursor]);const second=Boolean(params.cursor);
+   const base={hidden:false,defaultReasoningEffort:'low',supportedReasoningEfforts:[{reasoningEffort:'low'}]};
+   return {data:second?[{...base,id:'text-only',inputModalities:['text']},{...base,id:'hidden-option',hidden:true}]:
+     [{...base,id:'with-images',contextWindow:64000,maxOutputTokens:2048,inputModalities:['text','image']}],nextCursor:second?null:'two'};
+ }});
+ const offered=await manager.modelOptions('desktop_bundled');
+ assert.deepEqual(offered.map(row=>row.id),['with-images','text-only']);
+ assert.equal(offered[0].contextTokens,64000);assert.equal(offered[0].outputTokens,2048);
+ assert.equal(offered[1].outputTokens,undefined);
+ assert.deepEqual(await manager.modelInputModalities('desktop_bundled','text-only'),['text']);
+ assert.equal(observed.length,2);
+ await manager.modelOptions('standalone_cli');assert.equal(observed.length,4);
+});
 test.after(() => rmSync(directory, { recursive: true, force: true }));
 
 test("returning to a worktree verifies a fresh Codex resume response even for a loaded session",async()=>{

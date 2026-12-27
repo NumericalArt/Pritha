@@ -154,7 +154,9 @@ export class HistoryReader {
       assistant.message = { ...assistant.message, markdown: utf8Prefix(assistant.message.markdown, PREVIEW_BYTES),
         contentRef: this.contentRef(c, mode, nativeTurn, String(sourceAssistant.id), "message", { sort: "desc" }) };
     }
-    turn.history = { itemsState: "not_loaded", itemsRef: this.token(c, mode, { kind: "items", turn: nativeTurn }), sourceMode: mode };
+    const dialogueCount=originals.filter(item=>item.type==='userMessage' || item.type==='agentMessage' && item.phase!=='commentary').length;
+    turn.history = { itemsState: "not_loaded", itemsRef: this.token(c, mode, { kind: "items", turn: nativeTurn }), sourceMode: mode,
+      moreDialogue:mode==='native' || dialogueCount>turn.items.length+Number(Boolean(user)),firstUserItemId:user?itemIdFor(c.binding.chatId,String(user.id)):null };
     return turn;
   }
   async page(c: HistoryContext, cursor?: string, limit = 20, deadline = Date.now() + HISTORY_READ_MS): Promise<TurnPage> {

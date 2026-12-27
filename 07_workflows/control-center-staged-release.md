@@ -3,7 +3,7 @@ id: control-center-staged-release
 type: workflow
 status: active
 created: 2026-08-27
-updated: 2026-11-14
+updated: 2026-12-27
 topics:
   - control-center
   - staged-release
@@ -135,6 +135,34 @@ instance, pages and chunks. It does not confuse the checkout's current Git HEAD
 with the identity of the restored compiled build. A missing build ID is detected
 before stopping the service. An unconfirmed managed stop still prevents swapping
 or restoring files under a live process.
+
+### Task Chat rollback across executor switches
+
+Before a downgrade of a multi-session Task Chat, record its switch admission and
+pause new switches in the selected instance. The pause lives in the conversation
+database, so it survives a change of binaries. Tasks and switches have separate
+admission controls.
+
+```sh
+node scripts/task-chat-switches.mjs status
+node scripts/task-chat-switches.mjs pause --yes
+```
+
+Wait for `pendingSwitches`, `pendingDeliveries` and `pendingSummaries` to reach
+zero. Reconcile an uncertain operation using its original transition or message
+ID and executor. An already reserved switch can finish while admission is
+paused. Preserve the journal and worktree if its outcome is still uncertain.
+Drain ordinary execution under the per-instance release transaction above.
+Once its active count reaches zero, read switch status again before stopping
+the instance.
+
+On an isolated copy, open the same `/codex?chat=…` link with the candidate
+and the exact rollback build. Check the ordered turns, the host command's
+operation ID, exit code and stdout, the worktree diff and the execution count.
+After restoring normal task admission, check switch admission again. Keep it
+paused on a rollback reader. On a verified switch-capable build, the operator
+can restore a previously enabled setting with
+`node scripts/task-chat-switches.mjs resume --yes`.
 
 ### Child VM files in isolation checks
 

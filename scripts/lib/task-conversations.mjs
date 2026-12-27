@@ -6,19 +6,44 @@ import { providerTurnView } from './provider-task-runtime.mjs';
 import { providerChatId, isWorkspaceSessionClient } from './provider-chat-registry.mjs';
 import { contextSelection, initializeHandoffs, TaskContextHandoffs } from './task-context-handoff.mjs';
 export { isWorkspaceSessionClient };
+export {contextSelection};
+export {taskNeeds,turnWorkload} from './task-route-fit.mjs';
 import { redactPrivateTranscriptText } from './redaction.mjs';
+import {copyBranchHistory,resolveBranchPoint} from './task-branch-history.mjs';
+import {TASK_TRANSPORTS} from './provider-profile.mjs';
+export function workspaceSessionId(connector,clientId) {
+  return connector==='codex' ? 'chat_handoff'+hash(['codex-handoff',clientId]).slice(0,32) : providerChatId(connector,clientId);
+}
+export function sessionTransport(session) {
+  if (session.routeTransport) return session.routeTransport;
+  if (session.connectorId==='deepseek' && session.transport==='acp') return 'deepseek-harness';
+  return session.transport==='chat_completions' ? null : TASK_TRANSPORTS[session.connectorId];
+}
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const now = () => new Date().toISOString();
 const conflict = (code, message) => { throw new ChatHistoryError(code, message); };
 const dialogue = "(kind='user_message' OR (kind='assistant_message' AND coalesce(json_extract(meta,'$.message.phase'),'')!='commentary'))";
 const terminal = status => ['completed', 'failed', 'interrupted'].includes(status);
+const switchFence = 'pause_new_conversation_transitions';
+
+function switchAdmission(db) {
+  const exists = (type,name) => Boolean(db?.statement('SELECT 1 FROM sqlite_schema WHERE type=? AND name=?').get(type,name));
+  const count = (table, condition) => exists('table',table)
+    ? db.statement('SELECT count(*) AS n FROM '+table+' WHERE '+condition).get().n : 0;
+  return {
+    enabled: !exists('trigger',switchFence),
+    pendingSwitches: count('conversation_transitions',"state IN ('preparing','reserved')"),
+    pendingDeliveries: count('handoff_deliveries',"state='sending'"),
+    pendingSummaries: count('handoff_summaries',"state='sending'")
+  };
+}
 
 export function workspaceSessionRoute(chat, transitionId, connectorId, transport) {
   const identity = [chat,transitionId,connectorId];
   if (transport === 'deepseek-harness') identity.push(transport);
   const clientId = 'handoff:' + hash(identity);
-  return {clientId, chatId:providerChatId(connectorId,clientId)};
+  return {clientId, chatId:workspaceSessionId(connectorId,clientId)};
 }
 
 export function conversationText(text) {
@@ -49,7 +74,8 @@ export function sourceTurnId(chat, session, id) {
 function identityMatches(saved, current) {
   return ['connectorId','chatId','clientThreadId','transport','runtimeId','modelId','storage','project','workspace'].every(key => saved[key] === current[key])
     && (!saved.nativeId || saved.nativeId === current.nativeId) && (!saved.account || saved.account === current.account)
-    && (!saved.connectionIdentity || saved.connectionIdentity === current.connectionIdentity);
+    && (!saved.connectionIdentity || saved.connectionIdentity === current.connectionIdentity)
+    && (!saved.routeTransport || saved.routeTransport === current.routeTransport);
 }
 
 export class TaskConversations {
@@ -83,6 +109,8 @@ export class TaskConversations {
       db.transaction(() => {
         if (!db.db.prepare('PRAGMA table_info(conversation_transitions)').all().some(column => column.name === 'transport'))
           db.db.exec('ALTER TABLE conversation_transitions ADD COLUMN transport TEXT');
+        if (!db.db.prepare('PRAGMA table_info(conversation_transitions)').all().some(column => column.name === 'model'))
+          db.db.exec('ALTER TABLE conversation_transitions ADD COLUMN model TEXT');
       });
       db.db.exec("CREATE INDEX IF NOT EXISTS conversation_preparations ON conversation_transitions(destination) WHERE state='preparing'");
     } catch (error) { db.close(); throw error; }
@@ -90,6 +118,35 @@ export class TaskConversations {
     return db;
   }
   close() { this.store?.close(); this.store = null; }
+  switchAdmissionStatus() {
+    const file=privateStateFile(this.stateRoot,this.file,{createDirectory:false});
+    if (!file || !existsSync(file)) return switchAdmission(null);
+    const reader=new NeuralDeepChatHistoryStore({databasePath:file,instanceScope:hash(['task-conversations',realpathSync(this.stateRoot)]),readOnly:true});
+    try {
+      if(reader.meta('conversation_schema')!=='1')
+        throw new ChatHistoryError('conversation_schema_unsupported','This conversation requires a compatible reader.',503);
+      return switchAdmission(reader);
+    } finally {reader.close();}
+  }
+  setSwitchAdmission(enabled) {
+    if(typeof enabled!=='boolean')throw new TypeError('Switch admission requires a boolean setting.');
+    const db=this.open(true);
+    return db.transaction(()=>{
+      // Older writers use INSERT OR IGNORE to recover the original reservation.
+      // Keep that path available while rejecting every new (chat, id) at the ledger.
+      if (enabled) db.db.exec('DROP TRIGGER IF EXISTS '+switchFence);
+      else db.db.exec(`CREATE TRIGGER IF NOT EXISTS ${switchFence} BEFORE INSERT ON conversation_transitions
+        WHEN NOT EXISTS (SELECT 1 FROM conversation_transitions WHERE chat=NEW.chat AND id=NEW.id)
+        BEGIN SELECT RAISE(ABORT,'conversation_switches_paused'); END`);
+      return switchAdmission(db);
+    });
+  }
+  assertSwitchAdmission(chat,id) {
+    const db=this.open();
+    if (db?.statement("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name=?").get(switchFence) &&
+        !db.statement('SELECT 1 FROM conversation_transitions WHERE chat=? AND id=?').get(chat,id))
+      conflict('conversation_switches_paused','New executor switches are paused for maintenance. Existing history is available.');
+  }
   active(chat) {
     const row = this.open()?.statement(`SELECT c.revision,c.summary,s.identity FROM conversations c
       JOIN conversation_segments g ON g.chat=c.chat AND g.revision=c.revision
@@ -98,7 +155,8 @@ export class TaskConversations {
   }
   owner(id) {
     const db = this.open();
-    return db?.statement('SELECT s.chat FROM conversation_aliases a JOIN conversation_sessions s ON s.session=a.session JOIN conversations c ON c.chat=s.chat WHERE a.alias=? AND c.revision>0').get(id)?.chat
+    return db?.statement('SELECT chat FROM conversations WHERE chat=? AND revision>0').get(id)?.chat
+      ?? db?.statement('SELECT s.chat FROM conversation_aliases a JOIN conversation_sessions s ON s.session=a.session JOIN conversations c ON c.chat=s.chat WHERE a.alias=? AND c.revision>0').get(id)?.chat
       ?? db?.statement("SELECT chat FROM conversation_transitions WHERE state='preparing' AND destination=?").get(id)?.chat ?? null;
   }
   creationOwner(client) {
@@ -118,6 +176,75 @@ export class TaskConversations {
   }
   segments(chat) {
     return (this.open()?.statement('SELECT revision,session,start_event AS firstEvent,end_event AS lastEvent FROM conversation_segments WHERE chat=? ORDER BY revision').all(chat) || []).map(row=>({...row}));
+  }
+  savedSessions(chat) {
+    const rows=this.open()?.statement('SELECT s.identity FROM conversation_segments g JOIN conversation_sessions s ON s.session=g.session WHERE g.chat=? GROUP BY g.session ORDER BY max(g.revision) DESC').all(chat) || [];
+    return rows.map(row=>JSON.parse(row.identity));
+  }
+  branchPoint(chat,selection) {return resolveBranchPoint(this.open(),chat,selection);}
+  branchParent(chat) {
+    const row=this.open()?.statement('SELECT e.chat AS chatId,e.seq AS event,e.kind,e.ref FROM conversations c JOIN conversation_events e ON e.seq=c.parent_event WHERE c.chat=?').get(chat);
+    return row ? {chatId:row.chatId,event:row.event,...(row.kind==='branch_point'?{point:JSON.parse(row.ref)}:{})} : null;
+  }
+  pendingRecovery(chat) {
+    return this.open()?.statement(`SELECT t.id,r.version FROM conversation_transitions t JOIN handoff_reviews r ON r.chat=t.chat AND r.id=t.id
+      WHERE t.chat=? AND t.state='preparing' AND (json_extract(r.request,'$.recovery.action') IS NOT NULL OR json_extract(r.request,'$.branch') IS NOT NULL) LIMIT 1`).get(chat) || null;
+  }
+  recoveryEvidence(chat,session) {
+    const row=this.open().statement(`SELECT count(*) OVER () AS commands,json_extract(r.fact,'$.exitCode') AS lastExitCode
+      FROM handoff_results r JOIN conversation_sources s ON s.chat=r.chat AND s.local=r.turn
+      WHERE r.chat=? AND s.session=? ORDER BY r.rowid DESC LIMIT 1`).get(chat,session);
+    return row ? {...row} : {commands:0,lastExitCode:null};
+  }
+  assertRecoverySettled(chat,except) {
+    const pending=this.pendingRecovery(chat);
+    if(pending && pending.id!==except)conflict('recovery_outcome_unconfirmed','Check the confirmed recovery before sending or starting another continuation.');
+  }
+  // Reuse immutable text bodies. Each inherited source is historical and has no
+  // routable native identity, approval, execution intent or provider session.
+  activateBranch(parent,child,request,source,target,summary,selection) {
+    const db=this.open(true);
+    return db.transaction(()=>{
+      const replay=this.attempt(parent,request);
+      if(replay)return replay;
+      const active=this.active(parent);
+      if((active?.revision ?? 1)!==request.expectedRevision || (active?.session.chatId ?? parent)!==source.chatId)
+        conflict('conversation_revision_conflict','Review the current thread before creating a branch.');
+      const point=selection && this.branchPoint(parent,selection);
+      let boundary,branchPoint;
+      if(point){
+        const {turnId,messageId,role,preview}=point;
+        branchPoint={turnId,messageId,role,preview};
+        const key=JSON.stringify([turnId,messageId]);
+        this.event(parent,request.expectedRevision,'branch_point',key,JSON.stringify(branchPoint));
+        boundary=db.statement("SELECT seq FROM conversation_events WHERE chat=? AND revision=? AND kind='branch_point' AND source=?").get(parent,request.expectedRevision,key).seq;
+        const createdAt=now();
+        summary={...summary,title:preview.trim().slice(0,80) || 'Task Chat',preview,subject:undefined,taskLinks:[],createdAt,updatedAt:createdAt};
+      }else boundary=db.statement("SELECT max(seq) AS id FROM conversation_events WHERE chat=? AND kind!='branch_point'").get(parent).id;
+      const revision=request.expectedRevision+1;
+      db.statement('INSERT INTO conversations VALUES(?,?,?,?)').run(child,revision,JSON.stringify({...summary,chatId:child,title:conversationText('Branch · '+summary.title),pinned:false}),boundary);
+      db.put({chatId:child});
+      copyBranchHistory(db,parent,child,point,session=>'inherited_'+hash([child,session]));
+      this.checkSession(child,target);
+      const first=this.event(child,revision,'activated',request.transitionId,target.chatId);
+      db.statement('INSERT INTO conversation_segments VALUES(?,?,?,?,NULL)').run(child,revision,target.chatId,first);
+      const receipt={chatId:child,revision,connectorId:target.connectorId,transitionId:request.transitionId,...(branchPoint?{branchPoint}:{})};
+      const args=[child,parent,request.transitionId];
+      db.statement('INSERT INTO handoff_selections SELECT ?,transition_id,selection FROM handoff_selections WHERE chat=? AND transition_id=?').run(...args);
+      db.statement('INSERT INTO handoff_reviews(chat,id,version,expires,request,summary,task_guard) SELECT ?,id,version,expires,request,summary,task_guard FROM handoff_reviews WHERE chat=? AND id=?').run(...args);
+      db.statement('INSERT INTO handoff_controls(chat,revision,job) SELECT ?,?,summary FROM handoff_reviews WHERE chat=? AND id=? AND summary IS NOT NULL').run(child,revision,parent,request.transitionId);
+      db.statement('INSERT INTO conversation_transitions(chat,id,expected,destination,connector,state,receipt,transport,model) SELECT ?,id,expected,destination,connector,\'committed\',?,transport,model FROM conversation_transitions WHERE chat=? AND id=?')
+        .run(child,JSON.stringify(receipt),parent,request.transitionId);
+      db.statement('UPDATE conversation_transitions SET state=\'branched\',receipt=? WHERE chat=? AND id=?').run(JSON.stringify(receipt),parent,request.transitionId);
+      return receipt;
+    });
+  }
+  routeMarkers(chat) {
+    const rows=this.open()?.statement('SELECT g.revision,s.identity,NOT EXISTS (SELECT 1 FROM conversation_events e WHERE e.chat=g.chat AND e.revision=g.revision AND e.kind IN (\'accepted\',\'sent\')) AS waiting FROM conversation_segments g JOIN conversation_sessions s ON s.session=g.session WHERE g.chat=? ORDER BY g.revision').all(chat) || [];
+    return rows.map(({revision,identity,waiting})=>{
+      const session=JSON.parse(identity);
+      return {revision,connectorId:session.connectorId,modelId:session.modelId,transport:sessionTransport(session) || session.transport,waiting:Boolean(waiting)};
+    });
   }
   checkSession(chat, session) {
     const db = this.open(true);
@@ -153,17 +280,18 @@ export class TaskConversations {
       .get(row.expected+1,chat,request.transitionId);
     if (row && (saved?.selection ?? null) !== (selection ? JSON.stringify(selection) : null)) conflict('idempotency_conflict','This transition was reserved with a different context selection.');
     if (row && (row.expected !== request.expectedRevision || row.destination !== request.destination.chatId || row.connector !== request.destination.connectorId ||
-        (row.transport ?? null) !== (request.destination.transport ?? null)))
+        (row.transport ?? null) !== (request.destination.transport ?? null) || (row.model ?? null)!==(request.destination.modelId ?? null)))
       conflict('idempotency_conflict','This transition ID was reserved for a different route.');
     return row?.receipt ? JSON.parse(row.receipt) : null;
   }
   reserve(chat, request, prepareWorkspace = false) {
     const db = this.open(true);
     db.transaction(() => {
+      this.assertSwitchAdmission(chat,request.transitionId);
       this.attempt(chat,request);
       if ((this.active(chat)?.revision ?? 1) !== request.expectedRevision) conflict('conversation_revision_conflict','The conversation has moved to another session. Refresh its route.');
-      db.statement("INSERT OR IGNORE INTO conversation_transitions(chat,id,expected,destination,connector,state,transport) VALUES(?,?,?,?,?,?,?)")
-        .run(chat,request.transitionId,request.expectedRevision,request.destination.chatId,request.destination.connectorId,prepareWorkspace ? 'preparing' : 'reserved',request.destination.transport ?? null);
+      db.statement("INSERT OR IGNORE INTO conversation_transitions(chat,id,expected,destination,connector,state,transport,model) VALUES(?,?,?,?,?,?,?,?)")
+        .run(chat,request.transitionId,request.expectedRevision,request.destination.chatId,request.destination.connectorId,prepareWorkspace ? 'preparing' : 'reserved',request.destination.transport ?? null,request.destination.modelId ?? null);
       const selection = contextSelection(request.context);
       if (selection) db.statement('INSERT OR IGNORE INTO handoff_selections VALUES(?,?,?)').run(chat,request.transitionId,JSON.stringify(selection));
     });
@@ -195,6 +323,9 @@ export class TaskConversations {
       db.statement('INSERT INTO conversation_segments VALUES(?,?,?,?,NULL)').run(chat,revision,target.chatId,first);
       db.statement('UPDATE conversations SET revision=?,summary=? WHERE chat=?').run(revision,JSON.stringify(summary),chat);
       const receipt = {chatId:chat,revision,connectorId:target.connectorId,transitionId:request.transitionId};
+      const reviewed=db.statement('SELECT summary FROM handoff_reviews WHERE chat=? AND id=?').get(chat,request.transitionId);
+      if (reviewed?.summary) db.statement('INSERT INTO handoff_controls(chat,revision,job) VALUES(?,?,?) ON CONFLICT(chat,revision) DO UPDATE SET job=excluded.job')
+        .run(chat,revision,reviewed.summary);
       const saved = db.statement("UPDATE conversation_transitions SET state='committed',receipt=? WHERE chat=? AND id=? AND state IN ('reserved','preparing')").run(JSON.stringify(receipt),chat,request.transitionId);
       if (!saved.changes) conflict('conversation_transition_missing','The transition reservation is missing.');
       return receipt;
@@ -211,6 +342,19 @@ export class TaskConversations {
     db.statement('INSERT OR IGNORE INTO conversation_messages VALUES(?,?,?)').run(chat,client,revision);
     if (db.statement('SELECT revision FROM conversation_messages WHERE chat=? AND client=?').get(chat,client).revision !== revision)
       conflict('conversation_message_already_routed','This message belongs to an earlier segment. Refresh its original result.');
+  }
+  messageReceipt(chat, client) {
+    // A pin reserves a destination. Only a persisted turn from that segment
+    // proves that the executor accepted this particular message.
+    return this.open()?.statement(`SELECT t.id AS turnId,m.revision,
+        json_extract(i.identity,'$.connectorId') AS connectorId,t.status
+      FROM conversation_messages m
+      JOIN conversation_events e ON e.chat=m.chat AND e.revision=m.revision AND e.kind='sent' AND e.source=m.client
+      JOIN conversation_sources s ON s.chat=m.chat AND s.local=e.ref AND s.revision=m.revision
+      JOIN conversation_events a ON a.chat=m.chat AND a.revision=m.revision AND a.kind='accepted' AND a.source=s.source AND a.ref=s.local
+      JOIN conversation_sessions i ON i.session=s.session AND i.chat=m.chat
+      JOIN turns t ON t.chat=m.chat AND t.id=s.local
+      WHERE m.chat=? AND m.client=? AND json_extract(t.meta,'$.clientMessageId')=m.client`).get(chat,client) ?? null;
   }
   sourceCount(session) { return this.store.statement('SELECT count(*) AS n FROM conversation_sources WHERE session=?').get(session).n; }
   saveTurn(chat, revision, session, source, turn, bodies, {provisional=false, usage=null} = {}) {

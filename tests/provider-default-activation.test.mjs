@@ -57,7 +57,7 @@ test('saving incomplete non-default presets remains possible without selecting t
   const f=fixture(t),after=await f.api.updateProviderSettings({expectedRevision:1,connectorId:'openrouter',preset:{modelId:''}});
   assert.equal(after.activeConnectorId,'codex');assert.equal(after.providerPresets.openrouter.modelId,'');assert.deepEqual(f.probes,[]);
 });
-for(const connectorId of policy.PROVIDER_CONNECTOR_IDS.filter(id=>id!=='google'))test(`${connectorId}: only its checked saved model can be committed`,async t=>{
+for(const connectorId of policy.PROVIDER_CONNECTOR_IDS.filter(id=>!['google','cursor'].includes(id)))test(`${connectorId}: only its checked saved model can be committed`,async t=>{
   const f=fixture(t);storage.updateStoredProviderSettings(f.store,{expectedRevision:1,connectorId,preset:{modelId:'ready-fixture'}});
   const after=await f.api.updateProviderSettings({expectedRevision:2,activeConnectorId:connectorId});
   assert.equal(after.activeConnectorId,connectorId);assert.equal(after.providerPresets[connectorId].modelId,'ready-fixture');assert.deepEqual(f.probes,[connectorId]);
@@ -70,8 +70,8 @@ test('an empty model or a failed readiness probe cannot activate a provider or l
   assert.deepEqual(f.store.read(),before);
 });
 
-test('Google can be assigned to Task Chat independently of the Voice task default',async t=>{
+for(const connector of ['google','cursor'])test(connector+' can be assigned to Task Chat independently of the Voice task default',async t=>{
   const f=fixture(t),before=f.store.read();
-  await assert.rejects(f.api.updateProviderSettings({expectedRevision:f.api.getProviderSettings().revision,activeConnectorId:'google'}),{code:'provider_scope_unavailable'});
+  await assert.rejects(f.api.updateProviderSettings({expectedRevision:f.api.getProviderSettings().revision,activeConnectorId:connector}),{code:'provider_scope_unavailable'});
   assert.deepEqual(f.store.read(),before);
 });

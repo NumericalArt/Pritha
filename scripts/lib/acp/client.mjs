@@ -28,13 +28,16 @@ class AcpSession {
     this.expectedSessionId = options.expectedSessionId;
     this.inspectAgent = options.inspectAgent;
     this.inspectOptions = options.inspectOptions;
+    this.sessionModelOptions = options.profile.sessionModelOptions;
+    this.providerNotice = options.profile.providerNotice;
+    this.normalizeToolId = options.profile.normalizeToolId;
     this.describeNativeTool = options.profile.describeNativeTool;
     this.timeouts = timeouts;
     this.wire = new AcpStdio(process, {
       classifyError: options.profile.classifyError,
       notification: (method, params) => this.notification(method, params),
       request: params => params.sessionId === this.sessionId && this.active ?
-        this.active.permission(params, this) : cancelled(),
+        this.active.permission({...params, toolCall: this.normalizeTool(params.toolCall)}, this) : cancelled(),
       onClose: () => this.active?.signal.abort()
     });
     this.done = process.completion.then(async result => {
@@ -54,6 +57,11 @@ class AcpSession {
 
   call(method, params) { return this.wire.request(method, params, this.timeouts.setup); }
 
+  normalizeTool(value) {
+    return this.normalizeToolId && object(value) && Object.hasOwn(value, 'toolCallId')
+      ? {...value, toolCallId: this.normalizeToolId(value.toolCallId)} : value;
+  }
+
   async setup() {
     const init = await this.call('initialize', {protocolVersion: 1, clientCapabilities: {},
       clientInfo: {name: 'pritha-task-chat', version: '1'}});
@@ -65,7 +73,7 @@ class AcpSession {
     const saved = this.journal.session;
     if (this.expectedSessionId && saved.nativeId !== this.expectedSessionId)
       throw handoffRequired('session_identity_unavailable');
-    const params = {cwd: identity.isolation==='google-linux'?'/workspace':identity.cwd, mcpServers: servers};
+    const params = {cwd: identity.isolation==='google-linux'?'/workspace':this.instance.peerCwd ?? identity.cwd, mcpServers: servers};
     if (saved.nativeId) {
       this.sessionId = params.sessionId = saved.nativeId;
       if (object(this.capabilities.sessionCapabilities?.resume)) this.restoration = 'resume';
@@ -94,9 +102,13 @@ class AcpSession {
     }
     if (this.replay && digest(this.replay.history.cursor()) !== digest(saved.history)) throw new AcpError('acp_history_mismatch');
     this.replay = null;
-    const config=result.configOptions ?? this.config;
+    let config=result.configOptions ?? this.config;
+    if(this.sessionModelOptions)config=this.sessionModelOptions(result,config);
     this.inspectOptions?.(config);
-    if (identity.modelId) await this.pinModel(config);
+    if (identity.modelId) {
+      await this.pinModel(config);
+      if(this.reportedModel && this.reportedModel!==identity.modelValue)throw new AcpError('acp_model_changed');
+    }
     this.ready = true;
   }
 
@@ -113,19 +125,41 @@ class AcpSession {
       throw new AcpError('acp_model_unconfirmed');
   }
 
-  notification(method, {sessionId, update}) {
-    if (method !== 'session/update' || !object(update) || !identifier(sessionId))
+  notification(method, params) {
+    const {sessionId, update} = params;
+    if (method !== 'session/update') {
+      const notice = this.providerNotice?.(method, params);
+      if (!notice) throw new AcpError('acp_unexpected_notification');
+      (this.active ?? this.replay)?.measure(params);
+      if (notice.sessionId !== undefined) {
+        if (!identifier(notice.sessionId)) throw new AcpError('acp_unexpected_notification');
+        if (!this.sessionId && this.restoration === 'new') this.provisionalId ??= notice.sessionId;
+        if (notice.sessionId !== (this.sessionId ?? this.provisionalId)) throw new AcpError('acp_session_changed');
+      }
+      if (notice.ended && !this.closing) throw new AcpError('acp_disconnected');
+      if (notice.responseCompleted && this.active) this.active.responseCompleted();
+      if (notice.modelId && this.ready && this.instance.identity.modelValue && notice.modelId !== this.instance.identity.modelValue)
+        throw new AcpError('acp_model_changed');
+      return;
+    }
+    if (!object(update) || !identifier(sessionId))
       throw new AcpError('acp_unexpected_notification');
+    const nativeModelUpdate=update.sessionUpdate==='current_model_update' && this.sessionModelOptions;
     if (!this.sessionId && this.restoration === 'new' &&
-        (administrative(update) || update.sessionUpdate === 'config_option_update')) this.provisionalId ??= sessionId;
+        (administrative(update) || update.sessionUpdate === 'config_option_update' || nativeModelUpdate)) this.provisionalId ??= sessionId;
     if (sessionId !== (this.sessionId ?? this.provisionalId)) throw new AcpError('acp_unexpected_notification');
     const recipient = this.active ?? this.replay;
     recipient?.measure(update);
-    if (update.sessionUpdate === 'config_option_update') {
+    if(nativeModelUpdate){
+      if(!identifier(update.currentModelId))throw new AcpError('acp_model_unconfirmed');
+      this.reportedModel=update.currentModelId;
+      const expected=this.instance.identity.modelValue;
+      if(this.ready && expected && this.reportedModel!==expected)throw new AcpError('acp_model_changed');
+    }else if (update.sessionUpdate === 'config_option_update') {
       this.config = update.configOptions;
       const expected = this.instance.identity.modelValue;
       if (this.ready && expected && modelOption(this.config)?.currentValue !== expected) throw new AcpError('acp_model_changed');
-    } else if (recipient) recipient.update(update);
+    } else if (recipient) recipient.update(this.normalizeTool(update));
     else if (!administrative(update)) throw new AcpError('acp_unexpected_history');
   }
 
@@ -155,7 +189,7 @@ class AcpSession {
       if (!stopReasons.has(result.stopReason) || turn.pendingPermissions || this.wire.incoming.size ||
           ('sessionId' in result && result.sessionId !== this.sessionId)) throw new AcpError('acp_invalid_turn_end');
       turn.endEcho();
-      const receipt = {sessionId: this.sessionId, turnId, stopReason: result.stopReason, text: turn.output};
+      const receipt = {sessionId: this.sessionId, turnId, stopReason: result.stopReason, text: turn.finalText};
       this.journal.finish(turnId, receipt, turn.history.cursor());
       return {...receipt, replayed: false};
     } catch (error) {

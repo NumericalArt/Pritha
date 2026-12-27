@@ -40,6 +40,75 @@ test('a delayed send in A allows sending B and preserves newer edits',async({pag
   await f.finish(0,'chat_A');await expect(page).toHaveURL(/chat=chat_B/);await expect(composer).toHaveValue('Newer B draft');
   await f.finish(1,'chat_B');await expect(composer).toHaveValue('Newer B draft');
 });
+test('checking an old message after another tab switches executor preserves the draft and never resends',async({page})=>{
+  const f=await fixture(page);
+  const receipts:string[]=[];
+  let confirmed=false;
+  await page.route('**/api/task-chat/v2/threads/chat_A/messages/*',async route=>{
+    expect(route.request().method()).toBe('GET');
+    receipts.push(new URL(route.request().url()).pathname.split('/').at(-1)!);
+    return route.fulfill({json:{apiVersion:'1',requestId:'receipt',data:{receipt:confirmed?
+      {turnId:'earlier_turn',connectorId:'codex',revision:1,status:'completed'}:null}}});
+  });
+  await page.goto('/task-chat?group=my_chats&chat=chat_A');
+  const composer=page.getByRole('textbox',{name:'Message Pritha',exact:true});
+  await composer.fill('Run the original test once');
+  await page.getByRole('button',{name:'Send',exact:true}).click();
+  await expect.poll(()=>f.requests.length).toBe(1);
+  const original=f.requests[0];
+  await original.route.abort('failed');
+  const check=page.getByRole('button',{name:'Check and retry same message'});
+  await expect(check).toBeVisible();
+  expect(original.body.expectedConversationRevision).toBe(1);
+  f.overrides.chat_A={conversation:{revision:2,segmentCount:2,connectorId:'neuraldeep'}};
+  await page.reload();
+  const checkOriginal=page.getByRole('button',{name:'Check original delivery'});
+  await checkOriginal.click();
+  await expect(page.getByText('Delivery to the original executor is still unconfirmed.',{exact:false})).toBeVisible();
+  await expect(composer).toHaveValue('Run the original test once');
+  expect(f.requests).toHaveLength(1);
+  await page.reload();
+  await expect(checkOriginal).toBeVisible();
+  confirmed=true;
+  await checkOriginal.click();
+  await expect(page.getByText('Message delivery confirmed in the original Codex session.')).toBeVisible();
+  await expect(composer).toHaveValue('');
+  await expect(checkOriginal).toHaveCount(0);
+  expect(receipts).toEqual([original.body.clientMessageId,original.body.clientMessageId]);
+  expect(f.requests).toHaveLength(1);
+});
+
+test('a switch racing an uncertain retry keeps the original revision and the pending message ID',async({page})=>{
+  const f=await fixture(page);
+  let lookups=0;
+  await page.route('**/api/task-chat/v2/threads/chat_A/messages/*',route=>{
+    lookups++;
+    return route.fulfill({json:{apiVersion:'1',requestId:'receipt',data:{receipt:null}}});
+  });
+  await page.goto('/task-chat?group=my_chats&chat=chat_A');
+  const composer=page.getByRole('textbox',{name:'Message Pritha',exact:true});
+  await composer.fill('Check the in-flight task');
+  await page.getByRole('button',{name:'Send',exact:true}).click();
+  await expect.poll(()=>f.requests.length).toBe(1);
+  await f.requests[0].route.abort('failed');
+  const check=page.getByRole('button',{name:'Check and retry same message'});
+  await check.click();
+  await expect.poll(()=>f.requests.length).toBe(2);
+  expect(f.requests[1].body).toEqual(f.requests[0].body);
+  expect(f.requests[1].body.expectedConversationRevision).toBe(1);
+  f.overrides.chat_A={conversation:{revision:2,segmentCount:2,connectorId:'neuraldeep'}};
+  await f.requests[1].route.fulfill({status:409,json:{apiVersion:'1',error:{
+    code:'conversation_revision_conflict',message:'Refresh the conversation before sending this message.',retryable:false,requestId:'switched'
+  }}});
+  await expect(page.getByText('The executor changed. Check delivery in the original session.')).toBeVisible();
+  await page.reload();
+  await page.getByRole('button',{name:'Check original delivery'}).click();
+  await expect(page.getByText('Delivery to the original executor is still unconfirmed.',{exact:false})).toBeVisible();
+  await expect(composer).toHaveValue('Check the in-flight task');
+  expect(lookups).toBe(2);
+  expect(f.requests).toHaveLength(2);
+});
+
 test('two new chats send independently and late creation never changes the selected conversation',async({page})=>{
   const f=await fixture(page);await page.goto('/task-chat?group=my_chats&chat=chat_A');
   const composer=page.locator('.codex-composer textarea');

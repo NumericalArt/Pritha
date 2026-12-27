@@ -9,14 +9,20 @@ export const CLAUDE_NATIVE_HOSTS=Object.freeze(['api.anthropic.com','claude.ai',
 // Personal Google sign-in and Antigravity inference, reviewed 2026-12-22.
 // https://antigravity.google/docs/business/networking/
 const googleHosts=Object.freeze(['oauth2.googleapis.com','cloudcode-pa.googleapis.com','daily-cloudcode-pa.googleapis.com','aicode.googleapis.com']);
-const cursorAccountHosts=Object.freeze(['cli-chat-proxy.grok.com','api2.cursor.sh','api5.cursor.sh','agent.api5.cursor.sh','agentn.api5.cursor.sh','accounts.x.ai','accounts.spacexsi.com','authenticate.cursor.sh','authenticator.cursor.sh','authentication.cursor.sh','prod.authentication.cursor.sh']);
+// Antigravity 1.6.2 fetches /oauth2/v2/userinfo after the browser grant.
+// CONNECT can restrict the host and port. Scope this shared Google APIs host to account operations.
+const googleAccountHosts=Object.freeze([...googleHosts,'www.googleapis.com']);
+// Grok Build's native account and agent services. No user-supplied endpoints.
+const cursorHosts=Object.freeze(['cli-chat-proxy.grok.com','api2.cursor.sh','api5.cursor.sh','agent.api5.cursor.sh','agentn.api5.cursor.sh']);
+const cursorAccountHosts=Object.freeze([...cursorHosts,'accounts.x.ai','accounts.spacexsi.com','authenticate.cursor.sh','authenticator.cursor.sh','authentication.cursor.sh','prod.authentication.cursor.sh']);
 
-/** CONNECT carries opaque TLS between the unmodified CLI and Anthropic.
+/** CONNECT carries opaque TLS between the unmodified CLI and its provider.
  * This process never terminates TLS, parses model bodies or sees OAuth tokens. */
 export const listenClaudeNativeTunnel=options=>listenNativeProviderTunnel('claude',options);
+export const listenGoogleAccountTunnel=options=>listenTunnel(googleAccountHosts,options);
 export const listenCursorAccountTunnel=options=>listenTunnel(cursorAccountHosts,options);
 export async function listenNativeProviderTunnel(connector,options){
-  const hosts=connector==='claude'?CLAUDE_NATIVE_HOSTS:connector==='google'?googleHosts:null;
+  const hosts=connector==='claude'?CLAUDE_NATIVE_HOSTS:connector==='google'?googleHosts:connector==='cursor'?cursorHosts:null;
   if(!hosts)throw new Error('Unsupported native provider tunnel.');
   return listenTunnel(hosts,options);
 }

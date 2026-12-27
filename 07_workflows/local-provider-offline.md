@@ -50,6 +50,20 @@ budget. The full conversation stays in local history. OpenRouter offers the
 same choices on an explicitly selected connection. Choose **Codex CLI · Agent
 tools** for Codex sessions, file attachments or agent creation.
 
+When a Task Chat returns to a saved Local lightweight agent, the model receives
+its completed exchanges as reference, the context selected in the switch review,
+and the current request. A request to run a command needs a fresh tool call,
+approval and result. A question about an earlier run can use the saved answer.
+If the model's first reply is text only, Pritha holds the draft while the same
+Local model checks whether the current request explicitly requires a fresh
+command. This check receives only the current request. If execution is needed,
+the model must propose a command for approval before Pritha can publish an answer.
+If the model writes command arguments as ordinary JSON text during this check,
+Pritha discards them and asks once for a structured decision using the original
+request. Only a genuine tool call can reach the approval card. A second invalid
+reply ends the turn without running a command.
+If space is tight, the harness drops the oldest complete exchanges first.
+
 The transport is pinned at creation. Save a preference in **Settings →
 Providers → Default route for new Task Chats**.
 

@@ -21,7 +21,8 @@ export interface AcpProfile {
   /** Exact ACP option value when the host catalogue maps an opaque value to modelId. */
   acpModelValue?: string;
   readOnlyRoots?: string[];
-  isolation?:'google-antigravity'|'google-linux';
+  isolation?:'google-antigravity'|'google-linux'|'cursor-grok';
+  sessionModelOptions?(result:Record<string,unknown>,config:unknown):unknown;
   prepareHome?(home:string):string[];
   classifyError?(method:string,error:{code:number;message?:unknown}):string|undefined;
   describeNativeTool?(

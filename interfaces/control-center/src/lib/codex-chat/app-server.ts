@@ -2,13 +2,13 @@ import { prithaEnvValue } from "@/lib/pritha-env";
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { getPrithaRuntimeSettings } from "@/lib/realtime/pritha-runtime";
 import { DESKTOP_CODEX_BIN_CANDIDATES } from "@/lib/settings/codex-binaries";
-import { codexAppTurnSettings } from "@/lib/settings/codex-model-catalog";
+import { codexAppTurnSettings,normalizeCodexModelList } from "@/lib/settings/codex-model-catalog";
 import { resolvePrithaRoot } from "@/lib/pritha-paths";
 import { captureNativeRequest, expireNativeRequests } from "./native-requests";
 import { CodexChatPrivateStore } from "./private-store";
@@ -194,6 +194,7 @@ export class AppServerConnection {
   private pending = new Map<string | number, PendingRequest>();
   private loadedThreads = new Set<string>();
   private loadedModels = new Map<string, string>();
+  private emptyHandoffs = new Map<string,{cwd:string;model:string;file:string;stamp:string}>();
   private startPromise: Promise<void> | null = null;
   private notificationHandler: NotificationHandler;
   private disposing = false;
@@ -246,6 +247,7 @@ export class AppServerConnection {
     await this.start();
     const stdin = this.child?.stdin;
     if (!stdin?.writable) throw new Error("Codex App Server is unavailable.");
+    if (method==='turn/start') this.emptyHandoffs.delete(String((params as {threadId?:string})?.threadId));
     const id = this.nextId++;
     return new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -267,6 +269,22 @@ export class AppServerConnection {
     if (threadId) this.loadedThreads.add(threadId);
     if (model) this.loadedModels.set(threadId, model);
   }
+  rememberEmptyHandoff(thread:Record<string,unknown>,model:string,cwd:string) {
+    const stamp=this.rolloutStamp(thread.path);
+    if (typeof thread.id==='string' && Array.isArray(thread.turns) && thread.turns.length===0 &&
+        stamp && typeof thread.path==='string' && verifyNativeThreadIdentity(thread,thread.id,cwd))
+      this.emptyHandoffs.set(thread.id,{model,cwd,file:thread.path,stamp});
+  }
+  private rolloutStamp(file:unknown) {
+    if(typeof file!=='string' || path.resolve(file)!==file || !file.startsWith(path.resolve(effectiveCodexHome(),'sessions')+path.sep))return null;
+    try {const stat=lstatSync(file,{bigint:true});return stat.isFile()?[stat.dev,stat.ino,stat.size,stat.ctimeNs].join(':'):null;}
+    catch(error){return (error as NodeJS.ErrnoException).code==='ENOENT'?'absent':null;}
+  }
+  ownsEmptyHandoff(thread:Record<string,unknown>,model:string,cwd:string) {
+    const saved=this.emptyHandoffs.get(String(thread.id));
+    return this.isRunning() && saved?.model===model && saved.cwd===cwd && saved.file===thread.path && this.rolloutStamp(thread.path)===saved.stamp &&
+      thread.preview==='' && verifyNativeThreadIdentity(thread,String(thread.id),cwd);
+  }
 
   async ensureThreadLoaded(threadId: string, expectedWorkspace?:string) {
     if (!expectedWorkspace && this.loadedThreads.has(threadId)) return this.loadedModels.get(threadId) || null;
@@ -287,6 +305,7 @@ export class AppServerConnection {
     this.pending.clear();
     this.loadedThreads.clear();
     this.loadedModels.clear();
+    this.emptyHandoffs.clear();
     this.child?.stdin.end();
     this.child?.kill("SIGTERM");
     this.child = null;
@@ -427,6 +446,8 @@ export class AppServerConnection {
       return;
     }
 
+    if (message.method==='turn/started' || message.method==='turn/completed' || message.method==='thread/closed')
+      this.emptyHandoffs.delete(String(message.params?.threadId));
     if (message.method) void this.notificationHandler(this.providerId, message, this.notificationOrigin());
   }
 }
@@ -521,8 +542,7 @@ export class CodexRuntimeManager {
     return this.connections.get(providerId)?.notificationOrigin() || null;
   }
 
-  async modelInputModalities(providerId: RuntimeProviderId, modelId: string | undefined): Promise<string[] | null> {
-    if (!modelId) return null;
+  private async modelRows(providerId:RuntimeProviderId) {
     try {
       const probe = await this.probe(providerId);
       const key = `${providerId}:${probe.view.stateIdentityHash}:${probe.view.version}`;
@@ -540,9 +560,27 @@ export class CodexRuntimeManager {
         }
         cached = { at: Date.now(), rows }; this.modelViews.set(key, cached);
       }
-      const model = cached.rows.find(row => row.id === modelId || row.model === modelId);
-      return Array.isArray(model?.inputModalities) ? model.inputModalities.filter((value): value is string => typeof value === "string").map(value => value.toLowerCase()) : null;
+      return cached.rows;
     } catch { return null; }
+  }
+
+  private modalities(row?:Record<string,unknown>) {
+    return Array.isArray(row?.inputModalities)?row.inputModalities.filter((v):v is string=>typeof v==='string').map(v=>v.toLowerCase()):null;
+  }
+  async modelInputModalities(providerId:RuntimeProviderId,modelId:string|undefined) {
+    if(!modelId)return null;
+    return this.modalities((await this.modelRows(providerId))?.find(row=>row.id===modelId || row.model===modelId));
+  }
+  async modelOptions(providerId:RuntimeProviderId):Promise<RuntimeStatus['models']> {
+    const data=await this.modelRows(providerId);
+    if(!data)return [];
+    const positive=(n:unknown)=>typeof n==='number' && Number.isSafeInteger(n) && n>0?n:undefined;
+    return normalizeCodexModelList({data}).map(model=>{
+      const row=data.find(value=>value.id===model.id || value.model===model.id);
+      return {id:model.id,label:model.label,inputModalities:this.modalities(row),effortIds:model.supportedReasoningEfforts.map(e=>e.id),
+        defaultEffortId:model.defaultReasoningEffort,serviceTierIds:['default',...(model.serviceTiers.some(t=>t.id==='fast' || t.id==='priority')?['priority']:[])],
+        contextTokens:positive(row?.contextWindow ?? row?.contextWindowTokens),outputTokens:positive(row?.maxOutputTokens)};
+    });
   }
 
   async canRecoverIdentity(providerId: RuntimeProviderId, identity: string | null) {

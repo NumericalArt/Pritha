@@ -7,7 +7,7 @@ import { listenProviderToolServer } from '../provider-tool-server.mjs';
 const fail = code => Object.assign(new Error('The ACP Task Chat turn could not complete.'), {code});
 const sessionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
-export async function startAcpTaskRun(options, {connectorId, segmentId, profile, connect}) {
+export async function startAcpTaskRun(options, {connectorId, segmentId, profile, connect, streamText=false}) {
   const {root, stateRoot, cwd, privateRoot, model, timeoutMs, hostExecutionContext: context} = options;
   if (options.transport!==segmentId || !context || context.factory || options.factorySubject || options.tokenBudget!==undefined ||
       options.baseUrl!==undefined || (options.resume && !sessionId.test(options.resume)) ||
@@ -68,7 +68,16 @@ export async function startAcpTaskRun(options, {connectorId, segmentId, profile,
       await options.beforeRequest?.();
     };
     transport = await connect({tools:hostTools.definitions.map(tool=>'mcp__pritha__'+tool.name),check,signal:controller.signal});
-    client = await openAcpClient({...transport.clientOptions,root,stateRoot,cwd,profile,modelId:model,expectedSessionId:options.resume,
+    let partial='',lastPublished=0;
+    client = await openAcpClient({...transport.clientOptions,root,stateRoot,cwd,profile:transport.profile ?? profile,modelId:model,expectedSessionId:options.resume,
+      onUpdate:streamText?({text})=>{
+        partial+=text;
+        const now=Date.now();
+        if(now-lastPublished>=250){
+          options.onEvent?.({type:lastPublished?'item.updated':'item.started',item:{type:'agent_message',id:'answer',status:'in_progress',text:partial}});
+          lastPublished=now;
+        }
+      }:undefined,
       mcpServers:[{type:'http',name:'pritha',url:server.url,token:server.token}],
       chatId:context.chatId,segmentId,turnTimeoutMs:Math.min(timeoutMs,600000),
       beforeStart:async evidence => {

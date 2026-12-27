@@ -5,7 +5,7 @@ status: active
 created: 2026-11-01
 updated: 2026-12-17
 topics: [pritha, setup, providers, distribution]
-tools: [Pritha, Node.js, Python, Codex, Claude Code, OpenRouter, Local, DeepSeek, Google, NeuralDeep]
+tools: [Pritha, Node.js, Python, Codex, Claude Code, OpenRouter, Local, DeepSeek, Google, Cursor / Grok Build, NeuralDeep]
 sources:
   - https://github.com/NumericalArt/Pritha-NeuralDeep/blob/2ab22aeff5f1c167c86e925ec30311942b76023b/START_HERE.md
 related:
@@ -21,9 +21,8 @@ confidence: medium
 
 # Start Pritha
 
-One checkout supports Codex, Claude Code, OpenRouter, Local, DeepSeek, Google, and NeuralDeep.
-The Local connector runs an offline model process managed by this installation. Provider selection does not move existing task
-history or change the provider/model of an existing conversation.
+One checkout supports Codex, Claude Code, OpenRouter, Local, DeepSeek, Google, Cursor / Grok Build, and NeuralDeep.
+The Local connector runs an offline model process managed by this installation. The default route applies to new chats. In an open Task Chat, choose **Switch executor** to review the destination provider, transport, model and permitted context. The same link opens the combined history after the switch.
 
 ## Open the desktop Control Center
 

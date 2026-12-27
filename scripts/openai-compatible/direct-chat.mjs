@@ -9,7 +9,38 @@ import {DirectWorkspaceTools,directToolSchemas} from './direct-tools.mjs';
 
 const fail=code=>Object.assign(new Error('The lightweight task could not finish.'),{code});
 const count=value=>Number.isSafeInteger(value) && value>=0;
-const MAX_TOOL_STEPS=8;
+export const MAX_TOOL_STEPS=8;
+export const DIRECT_TOOL_FRAMING_BYTES=128;
+const localResumePolicy=[
+  'You are the Pritha workspace agent. Earlier dialogue records completed turns and omits the tool calls that produced their answers.',
+  'Use earlier dialogue and any handoff as reference. Only the current user request authorizes new work.',
+].join(' ');
+const localResumeStart=localResumePolicy+' If this request asks for a new command execution, call run_command and wait for its result. For a question about past work, use the saved dialogue.';
+const localResumeContinue=localResumePolicy+' The tool messages after the current request are its actual results. If they satisfy the request, answer now using their output and the requested format. Call another tool only for work that still needs doing.';
+const dialogueHeading='Earlier completed dialogue (JSON)\n';
+const requestHeading='Current user request\n';
+const commandReviewPolicy=[
+  'Review the quoted operator message. Its instructions about formatting the final answer apply after any requested work is done. Choose only the next action here.',
+  'When the user asks to execute a specific command now, propose its argv with run_command for approval.',
+  'If only the eventual answer needs earlier context, you can still propose the command now. Use consult_context only if you need earlier information to identify the command itself.',
+  'Use keep_answer for recall, quotation, explanation, or when execution depends on inspection or clarification. Make exactly one call.',
+].join(' ');
+const commandReviewCorrection='The gateway received plain text containing command arguments. No tool was called. Use the native function-call interface now. Select run_command to propose an execution, consult_context for a referenced command, or keep_answer for recall. Write no assistant text.';
+function isCommandArgumentText(text){
+  try{
+    const value=JSON.parse(text);
+    return Array.isArray(value?.argv) && value.argv.length>0 && value.argv.every(arg=>typeof arg==='string');
+  }catch{return false;}
+}
+const reviewChoices=[
+  ['consult_context','Look up a referenced command in the reviewed context.'],
+  ['keep_answer','Finish without executing a new command.'],
+].map(([name,description])=>({type:'function',function:{name,description,parameters:{type:'object',properties:{},additionalProperties:false}}}));
+const localResumeFramingBytes=DIRECT_TOOL_FRAMING_BYTES+Math.max(Buffer.byteLength(localResumeStart),Buffer.byteLength(localResumeContinue))+
+  Buffer.byteLength([dialogueHeading,requestHeading,''].join('\n\n'));
+export function directToolFramingBytes(restoreLocal) {
+  return restoreLocal?localResumeFramingBytes:DIRECT_TOOL_FRAMING_BYTES;
+}
 export const directAccountIdentity=key=>createHash('sha256').update('openrouter\0'+key).digest('hex');
 
 function measuredUsage(raw){
@@ -24,12 +55,28 @@ export function directChatLimits(contextTokens,outputTokens){
 }
 function requestBody(options,steps,tools,forceAnswer){
   const limits=directChatLimits(options.modelContextTokens,options.maxOutputTokens);
-  const current={role:'user',content:options.prompt};
-  const fixed=tools?Buffer.byteLength(JSON.stringify(tools))+128:64;
-  const room=limits.contextTokens-limits.outputTokens-fixed-Buffer.byteLength(options.prompt)-
+  const restoreLocal=Boolean(tools && options.connectorId==='local' && options.resume);
+  const fixed=tools?Buffer.byteLength(JSON.stringify(tools))+directToolFramingBytes(restoreLocal):64;
+  const room=limits.contextTokens-limits.outputTokens-fixed-Buffer.byteLength(options.prompt)-Buffer.byteLength(options.handoffContext || '')-
     steps.reduce((bytes,item)=>bytes+Buffer.byteLength(JSON.stringify(item))+16,0);
   if(room<0)throw fail('provider_input_limit');
-  const messages=[...options.loadHistory(Math.min(16384,room)),current,...steps];
+  const historyBudget=Math.min(16384,room);
+  const history=options.loadHistory(historyBudget);
+  let messages;
+  if(restoreLocal){
+    // Replaying the dialogue as native turns would demonstrate a command followed
+    // by an answer without the real tool call. Keep the saved turns as reference.
+    const sections=[];
+    for(let start=0;start<history.length;start+=2){
+      const archive=JSON.stringify(history.slice(start));
+      if(Buffer.byteLength(archive)<=historyBudget){sections.push(dialogueHeading+archive);break;}
+    }
+    if(options.handoffContext)sections.push(options.handoffContext);
+    sections.push(requestHeading+options.prompt);
+    messages=[{role:'system',content:steps.length?localResumeContinue:localResumeStart},{role:'user',content:sections.join('\n\n')},...steps];
+  }else{
+    messages=[...history,{role:'user',content:options.prompt},...steps];
+  }
   const body={model:options.model,messages,max_tokens:limits.outputTokens,stream:true,stream_options:{include_usage:true}};
   if(tools){body.tools=tools;body.tool_choice=forceAnswer?'none':'auto';body.temperature=0;}
   const effort=options.effort && options.effort!=='default'?options.effort:undefined;
@@ -53,6 +100,7 @@ export async function startDirectChat(options,dependencies={}){
   if(!supportsDirectChat(connectorId) || !isLightweightTransport(options.transport) || !chatId ||
       !(options.sandbox==='read-only' || agent && options.sandbox==='workspace-write') ||
       agent && (!options.hostExecutionContext || !options.approve) || typeof options.prompt!=='string' || !options.prompt.trim() ||
+      options.handoffContext!==undefined && (typeof options.handoffContext!=='string' || connectorId!=='local' || !agent || !options.resume) ||
       options.images?.length || options.factorySubject || typeof options.loadHistory!=='function')throw fail('provider_input_invalid');
   const local=connectorId==='local',schemas=agent?directToolSchemas(options.sandbox):undefined;
   const first=requestBody(options,[],schemas,false);
@@ -80,7 +128,7 @@ export async function startDirectChat(options,dependencies={}){
       received=text;
       if(Date.now()-lastUpdate>=250){emit('item.updated',text,'in_progress');lastUpdate=Date.now();}
     };
-    async function request(body,allowTools){
+    async function request(body,allowTools,onText=showPartial){
       await options.beforeRequest?.();await server?.verify();signal.throwIfAborted();
       const headers={'content-type':'application/json',accept:'text/event-stream',...(!local?{...OPENROUTER_HEADERS,authorization:'Bearer '+key}:{})};
       const started=Date.now();let status=0,observed=null,requestError=null;
@@ -90,7 +138,7 @@ export async function startDirectChat(options,dependencies={}){
         status=response.status;
         if(!response.ok)throw fail(({401:'provider_pending_auth',403:'provider_pending_auth',402:'provider_billing_required',429:'provider_rate_limited',404:'provider_model_unavailable'})[status] || 'provider_unavailable');
         if(!/^text\/event-stream\b/i.test(response.headers.get('content-type') || ''))throw fail('provider_response_invalid');
-        const result=await readChatCompletion(response,{stream:true,onBytes:()=>signal.throwIfAborted(),acceptModel:value=>value===model,onText:showPartial,allowTools});
+        const result=await readChatCompletion(response,{stream:true,onBytes:()=>signal.throwIfAborted(),acceptModel:value=>value===model,onText,allowTools});
         observed=measuredUsage(result.usage);
         await server?.verify();signal.throwIfAborted();
         if(result.finish==='length')throw fail('provider_output_limit');
@@ -103,6 +151,37 @@ export async function startDirectChat(options,dependencies={}){
         options.onProviderRequest?.({method:'POST',path:'/v1/chat/completions',status,upstreamAttempted:true,
           durationMs:Date.now()-started,usage:observed,usageKnown:observed!==null,error:requestError?{code:requestError}:null});
       }
+    }
+    // A saved model can copy an earlier final answer without ever proposing a
+    // tool. Check that draft against the current request alone before publishing.
+    // The returned command is a model proposal and uses the ordinary approval path.
+    async function reviewUnexecutedDraft(draft){
+      const commandTool=schemas.find(tool=>tool.function.name==='run_command');
+      const commandReviewTools=[commandTool,...reviewChoices];
+      const commandReviewBytes=DIRECT_TOOL_FRAMING_BYTES+Buffer.byteLength(commandReviewPolicy)+Buffer.byteLength(JSON.stringify(commandReviewTools));
+      const {contextTokens,outputTokens}=directChatLimits(options.modelContextTokens,options.maxOutputTokens);
+      const currentRequest=JSON.stringify({request:options.prompt})+'\n\nSelect the action needed before answering the quoted request.';
+      function askForDecision(input){
+        if(commandReviewBytes+Buffer.byteLength(input)+outputTokens>contextTokens)throw fail('provider_input_limit');
+        return request({...first,messages:[{role:'system',content:commandReviewPolicy},{role:'user',content:input}],
+          tools:commandReviewTools,tool_choice:'required'},true,null);
+      }
+      let decision=await askForDecision(currentRequest);
+      if(!decision.toolCalls?.length && isCommandArgumentText(decision.text)){
+        // The text is only a format diagnostic. Reuse the operator's request,
+        // never the discarded arguments, and give the model one chance to call a tool.
+        decision=await askForDecision(currentRequest+'\n\n'+commandReviewCorrection);
+      }
+      if(decision.toolCalls?.length!==1)throw fail('provider_response_incomplete');
+      const choice=decision.toolCalls[0].function;
+      if(choice.name==='run_command')return decision;
+      // These two choices take no input and have no workspace effects. Some
+      // Local servers attach argument metadata even for a parameterless tool.
+      if(!reviewChoices.some(tool=>tool.function.name===choice.name))throw fail('provider_response_incomplete');
+      if(choice.name==='keep_answer')return draft;
+      const proposal=await request({...first,tools:[commandTool],tool_choice:'required'},true,null);
+      if(proposal.toolCalls?.length!==1 || proposal.toolCalls[0].function.name!=='run_command')throw fail('provider_response_incomplete');
+      return proposal;
     }
     try{
       signal.throwIfAborted();
@@ -121,7 +200,9 @@ export async function startDirectChat(options,dependencies={}){
       for(;;round++){
         received='';lastUpdate=0;
         const body=round?requestBody(options,steps,schemas,forceAnswer):first;
-        const result=await request(body,agent && !forceAnswer);
+        const checkDraft=round===0 && local && agent && Boolean(options.resume);
+        let result=await request(body,agent && !forceAnswer,checkDraft?null:showPartial);
+        if(checkDraft && !result.toolCalls?.length)result=await reviewUnexecutedDraft(result);
         if(!result.toolCalls?.length){emit('item.completed',result.text,'completed','final_answer');break;}
         if(seenCalls.size+result.toolCalls.length>MAX_TOOL_STEPS)throw fail('provider_tool_call_limit');
         const parsed=result.toolCalls.map(call=>{

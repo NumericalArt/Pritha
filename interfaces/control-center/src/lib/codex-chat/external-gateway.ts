@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { conversationWorkspace, type TaskSession, type WorkspaceRoute } from '../../../../../scripts/lib/task-conversations.mjs';
 import { ProviderTaskRuntime, providerTurnText, providerTurnView, type ProviderTaskOptions } from '../../../../../scripts/lib/provider-task-runtime.mjs';
 import type { ProviderChatBinding } from '../../../../../scripts/lib/provider-chat-registry.mjs';
@@ -11,11 +11,11 @@ import type {LightweightTransport,ProviderPreset} from '../settings/provider-pro
 import { providerVoiceTaskBackend } from '../../../../../scripts/lib/provider-voice-task-backend.mjs';
 import {factoryControlView} from '../../../../../scripts/lib/provider-factory-control.mjs';
 import type {TaskWorkspace} from '../../../../../scripts/lib/task-workspace.mjs';
-type CatalogHealth=TaskProviderHealth & {model?:{id:string}|null;models?:Array<{id:string;label?:string;efforts?:string[];tools?:boolean;responses?:boolean;chatCompletions?:boolean;inputModalities?:string[]|null;available?:boolean|null}>};
+type CatalogHealth=TaskProviderHealth & {billing?:{mode?:string;source?:string;tier?:string|null}|null;model?:{id:string}|null;models?:Array<{id:string;label?:string;efforts?:string[];tools?:boolean;responses?:boolean;chatCompletions?:boolean;inputModalities?:string[]|null;available?:boolean|null}>};
 
 function runtimeProtocol(connector:string,transport?:string){
   if(isLightweightTransport(transport))return 'chat_completions' as const;
-  return connector==='google' || transport==='deepseek-harness'?'acp' as const:'exec_resume' as const;
+  return connector==='google' || connector==='cursor' || transport==='deepseek-harness'?'acp' as const:'exec_resume' as const;
 }
 
 /** UI protocol adapter for private provider history. Native history is never mirrored here. */
@@ -32,17 +32,19 @@ export class ExternalChatGateway implements TaskChatBackend {
       taskLinks:this.core.voiceTaskLinks(binding.chatId),continuationState:active?'blocked_active_turn':binding.continuationEnabled?'continuation_enabled':'read_only'};
   }
   runtimeStatus:TaskChatBackend['runtimeStatus']=chatId=>this.runtimeView(chatId);
-  previewRuntime=(preset:ProviderPreset & {transport?:LightweightTransport})=>this.runtimeView(undefined,preset);
-  private async runtimeView(chatId?:string,preset?:ProviderPreset & {transport?:LightweightTransport}):Promise<RuntimeStatus>{
+  previewRuntime=(preset:ProviderPreset & {transport?:LightweightTransport|'deepseek-harness'})=>this.runtimeView(undefined,preset);
+  private async runtimeView(chatId?:string,preset?:ProviderPreset & {transport?:LightweightTransport|'deepseek-harness'}):Promise<RuntimeStatus>{
     const binding=chatId?this.core.require(chatId):null,selected=binding?.executionConfig || {...this.options.configuration(),...preset},status=await this.health(binding?.modelId || selected.modelId,selected);
     const providerId=(this.options.connectorId+'_runtime') as NonNullable<RuntimeStatus['effectiveProvider']> & `${string}_runtime`;
     const protocol=runtimeProtocol(this.options.connectorId,selected.transport);
     const c=status.capabilities,availability=status.status==='ready'?'ready':status.status==='not-configured' || status.status==='unavailable'?'unavailable':'degraded';
     const selectedModelId=binding?.modelId || (status.status==='ready'?status.model?.id:null) || selected.modelId;
+    const nativeAcp=this.options.connectorId==='google' || this.options.connectorId==='cursor';
+    const boundLabel=this.options.connectorId==='cursor' && /^(auto|default|automatic)$/i.test(selectedModelId)?'Model chosen by client':selectedModelId;
     return {connectorId:this.options.connectorId,preferredProvider:providerId,effectiveProvider:providerId,effectiveProtocol:protocol,availability,fallbackEnabled:false,
       providers:[{providerId,label:this.options.connectorId,availability,version:status.version,protocol,locationLabel:this.options.connectorId==='local'?'Local model':this.options.connectorId,stateIdentityHash:binding?.stateIdentityHash || null,warning:status.error?.message || null,
-        capabilities:{fullChat:status.status==='ready',nativeHistory:false,listThreads:true,readThread:true,forkThread:false,archiveThread:true,unarchiveThread:true,renameThread:false,pinThread:false,steerTurn:c.steer,interruptTurn:c.interrupt,commandApprovals:c.approvals,...(isLightweightTransport(selected.transport)?{factoryTools:false}:{}),fileChangeApprovals:c.approvals,permissionApprovals:c.approvals,requestUserInput:c.approvals,historyPagination:true,audioInput:false,imageInput:c.attachments.images,fileMetadata:c.attachments.files,goalControl:false}}],
-      models:(binding || this.options.connectorId!=='google' && !status.models?.length?[{id:selectedModelId,efforts:selected.reasoningEffort?[selected.reasoningEffort]:[]}]:(status.models || []).filter(row=>row.available!==false && (protocol==='chat_completions'?row.chatCompletions!==false && row.inputModalities?.includes('text') && (selected.transport===DIRECT_CHAT_TRANSPORT || row.tools===true):row.tools!==false && row.responses!==false))).map(row=>({id:row.id,label:('label' in row && typeof row.label==='string'?row.label:row.id),effortIds:row.efforts || (selected.reasoningEffort?[selected.reasoningEffort]:[]),serviceTierIds:[],defaultEffortId:selected.reasoningEffort || null,inputModalities:c.attachments.images?['text','image']:['text']})),
+        capabilities:{fullChat:status.status==='ready',nativeHistory:false,listThreads:true,readThread:true,forkThread:false,archiveThread:true,unarchiveThread:true,renameThread:false,pinThread:false,steerTurn:c.steer,interruptTurn:c.interrupt,commandApprovals:c.approvals,...(isLightweightTransport(selected.transport) || nativeAcp?{factoryTools:false}:{}),fileChangeApprovals:c.approvals,permissionApprovals:c.approvals,requestUserInput:c.approvals,historyPagination:true,audioInput:false,imageInput:c.attachments.images,fileMetadata:c.attachments.files,goalControl:false}}],
+      models:(binding || !nativeAcp && !status.models?.length?[{id:selectedModelId,label:boundLabel,efforts:selected.reasoningEffort?[selected.reasoningEffort]:[]}]:(status.models || []).filter(row=>row.available!==false && (protocol==='chat_completions'?row.chatCompletions!==false && row.inputModalities?.includes('text') && (selected.transport===DIRECT_CHAT_TRANSPORT || row.tools===true):row.tools!==false && row.responses!==false))).map(row=>({id:row.id,label:('label' in row && typeof row.label==='string'?row.label:row.id),effortIds:row.efforts || (selected.reasoningEffort?[selected.reasoningEffort]:[]),serviceTierIds:[],defaultEffortId:selected.reasoningEffort || null,inputModalities:c.attachments.images?['text','image']:['text']})),
       selected:{transport:selected.transport || TASK_TRANSPORTS[this.options.connectorId],modelId:selectedModelId,effortId:binding?.effortId || selected.reasoningEffort || null,serviceTierId:null,sandboxMode:selected.transport!==DIRECT_CHAT_TRANSPORT && selected.sandbox==='workspace-write'?'workspace_write':'read_only',approvalMode:c.approvals?'on_request':'never'},probedAt:status.checkedAt};
   }
   listThreads:TaskChatBackend['listThreads']=async(input={})=>{
@@ -85,15 +87,32 @@ export class ExternalChatGateway implements TaskChatBackend {
   async taskSession(chatId:string):Promise<TaskSession> {
     const binding = this.core.registry.verifiedSession(chatId);
     return {chatId,clientThreadId:binding.clientThreadId,connectorId:binding.connectorId,transport:runtimeProtocol(binding.connectorId,binding.executionConfig?.transport),runtimeId:binding.providerId,modelId:binding.modelId,
+      routeTransport:binding.executionConfig.transport || TASK_TRANSPORTS[binding.connectorId] as WorkspaceRoute['transport'],
       nativeId:binding.nativeThreadId || null,storage:binding.stateIdentityHash,account:binding.profileIdentity,
-      ...(['deepseek','google'].includes(binding.connectorId) && binding.executionConfig?.credentialIdentity ? {connectionIdentity:binding.executionConfig.credentialIdentity} : {}),
+      ...(['deepseek','google','cursor'].includes(binding.connectorId) && binding.executionConfig?.credentialIdentity ? {connectionIdentity:binding.executionConfig.credentialIdentity} : {}),
       consentProjectVerified:binding.origin==='chat' && Boolean(binding.workspace?.source || binding.workspacePath===this.options.root),
       ...conversationWorkspace(binding.workspace?.source || binding.workspacePath,binding.workspacePath)};
   }
   set handoffs(value:TaskChatBackend['handoffs']) { this.core.handoffs = value; }
   workspaceObservations(chat:string,turn:string) { return this.core.workspaceObservations(chat,turn); }
   workspaceForHandoff(chatId:string) { return this.core.workspaceForHandoff(chatId); }
-  checkWorkspaceAccess = async (chatId?:string,route?:WorkspaceRoute) => { await this.core.workspaceHandoffProfile(chatId ? this.core.require(chatId).executionConfig : undefined,route); };
+  branchWorkspace(...args:Parameters<ProviderTaskRuntime['branchWorkspace']>) {return this.core.branchWorkspace(...args);}
+  checkWorkspaceAccess = async (chatId?:string,route?:WorkspaceRoute) => {
+    const binding=chatId ? this.core.require(chatId) : undefined;
+    await this.core.workspaceHandoffProfile(binding?.executionConfig,route,Boolean(binding?.nativeThreadId));
+  };
+  async reviewWorkspaceRoute(route:WorkspaceRoute,chatId?:string) {
+    const binding=chatId ? this.core.require(chatId) : undefined;
+    const {executionConfig,budget,task}=await this.core.workspaceHandoffProfile(binding?.executionConfig,route,Boolean(binding?.nativeThreadId));
+    const id=this.options.connectorId;
+    const report=(id==='neuraldeep' || id==='cursor')?(await this.health(executionConfig.modelId,executionConfig)).billing:null;
+    let billing=id==='local'?'Local runtime':id==='cursor' || id==='google' || executionConfig.authMode==='local-cli-session'?'Native provider account':'Provider API account';
+    if (report?.mode==='subscription') billing='Provider subscription';
+    if (report?.mode==='wallet') billing='Provider wallet';
+    if (report?.tier && /^[\w +.-]{1,48}$/.test(report.tier)) billing+=' · '+report.tier;
+    const identity=createHash('sha256').update(JSON.stringify(executionConfig)).digest('hex');
+    return {identity,billing,permissions:'Workspace tools with host approvals',...budget,task};
+  }
   prepareWorkspaceSession = (clientId:string,workspace:TaskWorkspace,route?:WorkspaceRoute) => this.core.prepareWorkspaceSession(clientId,workspace,route);
   holdTaskSession(session:TaskSession, workspace?:TaskWorkspace) {
     const resources = ['chat-binding:' + session.chatId];

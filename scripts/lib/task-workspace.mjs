@@ -155,6 +155,24 @@ export function taskWorkspaceResources(workspace, sandbox) {
 }
 
 /** Read-only review; no merge, ref update, removal or auto-cleanup. */
+export async function handoffWorkspaceVersion(workspace) {
+  const options={cwd:workspace.cwd,encoding:'utf8',timeout:30000,maxBuffer:16*1024*1024};
+  const [head,status,index]=await Promise.all([
+    git(workspace.cwd,['rev-parse','HEAD']),
+    execute('git',['status','--porcelain=v1','-z','--no-renames','--untracked-files=all'],options),
+    execute('git',['diff','--cached','--raw','--no-abbrev','-z','HEAD','--'],options)
+  ]);
+  const entries=status.stdout.split('\0').filter(Boolean);
+  const version=createHash('sha256').update(JSON.stringify([workspace.id,workspace.branch,head,index.stdout,status.stdout]));
+  for (const entry of entries) {
+    try {
+      const st=lstatSync(path.join(workspace.cwd,entry.slice(3)),{bigint:true});
+      version.update([st.dev,st.ino,st.mode,st.size,st.mtimeNs,st.ctimeNs].join(':')+'\0');
+    } catch (error) {if(error.code!=='ENOENT')throw error;version.update('missing\0');}
+  }
+  return {version:version.digest('hex'),branch:workspace.branch,changedFiles:entries.length};
+}
+
 export async function reviewTaskWorkspace(workspace) {
   await verifyTaskWorkspace(workspace);
   if(workspace.mode!=='worktree')return {mode:workspace.mode,retained:true};

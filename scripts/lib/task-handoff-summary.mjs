@@ -96,13 +96,13 @@ export function completedHandoffPacket(db,plan) {
   return text;
 }
 
-export async function ensureHandoffSummary(db,runtime,plan,currentKey) {
+export async function ensureHandoffSummary(db,runtime,plan,currentKey,{preview=false,approval}={}) {
   const check=()=>{if(currentKey()!==plan.key) changed();};
   const job=db.transaction(()=>{
     check();
     db.statement("INSERT OR IGNORE INTO handoff_summaries(id,state,model,recent,input_count,input_bytes) VALUES(?,'pending',?,?,?,?)")
       .run(plan.key,plan.assignment.modelId,JSON.stringify(plan.recentIds),plan.rows.length,bytes(plan.input));
-    db.statement('INSERT INTO handoff_controls(chat,revision,job) VALUES(?,?,?) ON CONFLICT(chat,revision) DO UPDATE SET job=excluded.job')
+    if (!preview) db.statement('INSERT INTO handoff_controls(chat,revision,job) VALUES(?,?,?) ON CONFLICT(chat,revision) DO UPDATE SET job=excluded.job')
       .run(plan.chat,plan.revision,plan.key);
     return savedJob(db,plan.key);
   });
@@ -112,7 +112,7 @@ export async function ensureHandoffSummary(db,runtime,plan,currentKey) {
     check();
     const row=savedJob(db,plan.key);
     if (['ready','failed','sending'].includes(row.state)) {requireReady(row);return null;}
-    const confirm=row.state==='approved' && JSON.parse(row.review).reviewId===review.reviewId;
+    const confirm=(row.state==='approved' || preview && row.state==='awaiting' && approval===review.reviewId) && JSON.parse(row.review).reviewId===review.reviewId;
     db.statement('UPDATE handoff_summaries SET state=?,review=? WHERE id=?')
       .run(confirm?'approved':review.requiresConfirmation?'awaiting':'pending',JSON.stringify(review),plan.key);
     return {...review,confirm};

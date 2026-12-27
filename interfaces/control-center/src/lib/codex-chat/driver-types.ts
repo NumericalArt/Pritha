@@ -40,7 +40,7 @@ export interface TaskChatBackendDriver {
   resolveApproval: TaskChatBackend["answerRequest"];
   getRuntimeHealth(): Promise<TaskProviderHealth>;
   getSettingsSnapshot?(): Promise<TaskProviderHealth & Record<string,unknown>>;
-  previewRuntime?(preset:ProviderPreset & {transport?:LightweightTransport}):Promise<RuntimeStatus>;
+  previewRuntime?(preset:ProviderPreset & {transport?:LightweightTransport|'deepseek-harness'}):Promise<RuntimeStatus>;
   verifyAttachments?(modelId:string,options?:{signal?:AbortSignal}):Promise<Record<string,unknown>>;
   getRateLimitsAndUsage(): Promise<ProviderUsageView>;
 }

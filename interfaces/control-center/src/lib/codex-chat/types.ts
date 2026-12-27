@@ -1,7 +1,9 @@
 import type {ProviderConnectorId} from '../settings/provider-profile';
+export type {TransitionInput,TransitionPreview,TransitionRoute,ContextSelection,SessionReceipt,TaskNeeds,TaskNeed,TaskFit,RecoveryChoice,BranchAnchor,BranchPoint,MessageBranch} from '../../../../../scripts/lib/task-conversations.mjs';
+export type RouteMarker={revision:number;connectorId:ProviderConnectorId;modelId:string;transport:string;waiting:boolean};
 import type {ChatSubject} from '../../../../../scripts/lib/chat-subject.mjs';
 export type RuntimeProviderId = "desktop_bundled" | "standalone_cli";
-export type ExternalRuntimeProviderId = "neuraldeep_runtime" | "claude_runtime" | "openrouter_runtime" | "local_runtime" | "deepseek_runtime" | "google_runtime";
+export type ExternalRuntimeProviderId = "neuraldeep_runtime" | "claude_runtime" | "openrouter_runtime" | "local_runtime" | "deepseek_runtime" | "google_runtime" | "cursor_runtime";
 export type RuntimeProtocol = "app_server" | "exec_resume" | "queue" | "acp" | "chat_completions";
 export type Availability = "ready" | "degraded" | "unavailable";
 
@@ -31,6 +33,8 @@ export type RuntimeCapabilityMap = {
 
 export type RuntimeModelOption = {
   inputModalities?: string[] | null;
+  contextTokens?:number;
+  outputTokens?:number;
   id: string;
   label: string;
   effortIds: string[];
@@ -175,16 +179,23 @@ export type ChatItemView =
       changes: Array<{ path: string; operation: "add" | "modify" | "delete" | "rename" | "unknown" }>;
       diffPreview: string | null;
     })
-  | (BaseItemView & { kind: "tool"; toolName: string; displayName: string; summary: string | null })
+  | (BaseItemView & { kind: "tool"; toolName: string; toolOrigin?:"workspace"|"external"|"unverified"; displayName: string; summary: string | null })
   | (BaseItemView & { kind: "web_search"; query: string; statusText: string | null })
   | (BaseItemView & { kind: "plan"; steps: Array<{ label: string; status: "pending" | "in_progress" | "completed" }> })
   | (BaseItemView & { kind: "task_link"; task: TaskLinkView })
   | (BaseItemView & { kind: "notice"; tone: "info" | "warning" | "error"; text: string })
   | (BaseItemView & { kind: "unsupported"; label: string });
 
+export type TaskChatMessageReceipt = {
+  turnId: string;
+  revision: number;
+  connectorId: ProviderConnectorId;
+  status: TurnView["status"];
+};
+
 export type TurnView = {
   conversation?: {order:number;revision:number;connectorId:string;earlierMessages:string|null};
-  history?: { itemsRef: string; itemsState: "not_loaded" | "partial" | "complete"; sourceMode: "native" | "compatibility" };
+  history?: { itemsRef: string; itemsState: "not_loaded" | "partial" | "complete"; sourceMode: "native" | "compatibility";moreDialogue?:boolean;firstUserItemId?:string|null };
   turnId: string;
   clientMessageId?: string | null;
   status: TurnStatus;
@@ -211,7 +222,7 @@ export type PendingRequestView = {
 
 export type FactoryMilestone={kind:string;label:string;summary:string};
 export type ThreadDetail = {
-  conversation?: {revision:number; segmentCount:number; connectorId:string};
+  conversation?: {revision:number; segmentCount:number; connectorId:string;segments?:RouteMarker[];parent?:{chatId:string;event:number;point?:import('../../../../../scripts/lib/task-conversations.mjs').BranchPoint}|null;pendingRecovery?:{id:string;version:string}|null};
   factoryControl?:{available:false;errorCode:string}|{available:true;slug:string;phase:string;running:boolean;documentsApproved:boolean;workflowBudget?:import("../../../../../scripts/agents-mother/factory-budget.mjs").FactoryBudgetView;milestone:FactoryMilestone;builder:{provider:string;modelId:string;effort:string};delivery:null|import('../../../../../scripts/agents-mother/task-delivery.mjs').DeliveryExplanation;firstUse?:null|{unverifiedRequirements?:string[];directory:string;commit:string;interactionHref?:string;modelVerification?:'protected-local-responder';liveModelVerified?:false;disposition?:'verified-worktree'|'applied-local-project';commands:{cli?:string;server:string;http:string};observed:{cli?:unknown;http:unknown}}};
   voiceWorkflow?: {taskId:string;state:string;revision:number;question:string|null;questionId:string|null} | null;
   queued?: Array<{id:string;revision:number;state:string;text:string;clientMessageId:string;createdAt:string;reason:string|null;attachments?:AttachmentView[];attachmentsUnavailable?:boolean}>;

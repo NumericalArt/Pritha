@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer,connect} from 'node:net';
 import {once} from 'node:events';
-import {listenClaudeNativeTunnel} from '../scripts/claude/native-tunnel.mjs';
+import {listenClaudeNativeTunnel,listenCursorAccountTunnel,listenNativeProviderTunnel} from '../scripts/claude/native-tunnel.mjs';
 
 async function exchange(port,request,payload){
   const socket=connect({host:'127.0.0.1',port});socket.setTimeout(3000,()=>socket.destroy(new Error('timeout')));await once(socket,'connect');
@@ -24,4 +24,25 @@ test('mixed or private DNS answers fail before any connection and close tears do
   let connects=0;const tunnel=await listenClaudeNativeTunnel({lookupImpl:async()=>[{address:'93.184.216.34',family:4},{address:'::ffff:127.0.0.1',family:6}],connectImpl:()=>{connects++;throw Error('must not connect');}});t.after(()=>tunnel.close());
   const result=await exchange(tunnel.port,'CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: api.anthropic.com:443\r\n\r\n');assert.match(result.toString(),/403 Forbidden/);assert.equal(connects,0);
   const socket=connect({host:'127.0.0.1',port:tunnel.port});await once(socket,'connect');socket.on('error',error=>assert.equal(error.code,'ECONNRESET'));const closed=new Promise(resolve=>socket.once('close',resolve));await tunnel.close();await closed;
+});
+
+test('Cursor account and task commands reach only their reviewed first-party TLS hosts',async t=>{
+  const upstream=createServer(socket=>socket.resume());
+  upstream.listen(0,'127.0.0.1');await once(upstream,'listening');
+  const lookups=[],tunnels=[];
+  t.after(async()=>{await Promise.all(tunnels.map(tunnel=>tunnel.close()));await new Promise(resolve=>upstream.close(resolve));});
+  const options={lookupImpl:async host=>{lookups.push(host);return [{family:4,address:'93.184.216.34'}];},
+    connectImpl:()=>connect({host:'127.0.0.1',port:upstream.address().port})};
+  const login=await listenCursorAccountTunnel(options);tunnels.push(login);
+  const runtime=await listenNativeProviderTunnel('cursor',options);tunnels.push(runtime);
+  const status=async(tunnel,authority)=>(await exchange(tunnel.port,`CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`)).toString().slice(9,12);
+  assert.equal(await status(login,'api2.cursor.sh:443'),'200');
+  assert.equal(await status(login,'accounts.x.ai:443'),'200');
+  assert.equal(await status(runtime,'cli-chat-proxy.grok.com:443'),'200');
+  assert.equal(await status(runtime,'accounts.x.ai:443'),'403');
+  for(const tunnel of tunnels){
+    for(const host of ['oauth2.googleapis.com:443','api.anthropic.com:443','api2.cursor.sh.invalid:443','api2.cursor.sh:80'])
+      assert.equal(await status(tunnel,host),'403');
+  }
+  assert.deepEqual(lookups,['api2.cursor.sh','accounts.x.ai','cli-chat-proxy.grok.com']);
 });

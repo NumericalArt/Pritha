@@ -37,6 +37,22 @@ for (const [name, data] of scaffoldTemplateCases()) {
   });
 }
 
+test("the emitted redactor keeps the public input limit and cleans long private transcripts before paging", async t => {
+  const data = scaffoldTemplateCases().find(([name]) => name === "cli")[1];
+  const script = generatedAgentFiles(data).find(file => file.path === "scripts/redaction.mjs");
+  const root = mkdtempSync(path.join(os.tmpdir(), "pritha-scaffold-redaction-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, "redaction.mjs");
+  writeFileSync(file, script.content);
+  const { redactSensitiveText, redactPrivateTranscriptText } = await import(pathToFileURL(file).href);
+
+  // Place the header across a 64 KiB content-page boundary beyond the public limit.
+  const prefix = "one checkpoint.\n".repeat(65536).slice(0, 1024 * 1024 - 8);
+  const input = prefix + " Authorization: Bearer " + "test".repeat(6) + "\nPublic end";
+  assert.equal(redactSensitiveText(input), "[REDACTED_OVERSIZED_INPUT]");
+  assert.equal(redactPrivateTranscriptText(input), prefix + " Authorization: [REDACTED]\nPublic end");
+});
+
 test("fixed scaffold clock restores Date and does not hide content changes", () => {
   const realDate = globalThis.Date;
   assert.throws(() => withCaptureDate(() => { throw new Error("render failed"); }), /render failed/);

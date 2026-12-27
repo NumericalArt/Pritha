@@ -21,12 +21,13 @@ export function providerSandboxDependency(root){
 }
 
 /** A host-authored, bounded plan. The sandboxed program never reads or edits it. */
-export function prepareProviderSandbox({root,stateRoot,privateRoot,command,args,cwd,temporary,readRoots=[],readOnlyRoots=[],writeRoots=[],denyWriteRoots=[],loopbackPorts=[],runtime}){
+export function prepareProviderSandbox({root,stateRoot,privateRoot,command,args,cwd,temporary,readRoots=[],readOnlyRoots=[],writeRoots=[],denyWriteRoots=[],loopbackPorts=[],runtime,grokAgentSocket}){
   const dependency=providerSandboxDependency(root);
   if(typeof command!=='string' || !path.isAbsolute(command) || !Array.isArray(args) || args.some(arg=>typeof arg!=='string' || arg.includes('\0'))
       || Buffer.byteLength(JSON.stringify(args))>128000 || readRoots.length>32 || readOnlyRoots.length>10 || writeRoots.length>16 || denyWriteRoots.length>256 || loopbackPorts.length>2
       || loopbackPorts.some(port=>!Number.isSafeInteger(port) || port<1 || port>65535) || runtime!==undefined && !['codex','claude-native','google-acp','grok-acp','omlx-metal'].includes(runtime))failure();
   const binary=realpathSync(command),working=realpathSync(cwd),scratch=realpathSync(temporary);
+  if(grokAgentSocket!==undefined && (runtime!=='grok-acp' || grokAgentSocket!==path.join(scratch,'grok.sock')))failure();
   if(runtime==='omlx-metal'){
     const [bundle,model]=readOnlyRoots;
     if(readRoots.length!==2 || readOnlyRoots.length!==2 || readRoots[0]!==bundle || readRoots[1]!==model ||
@@ -41,7 +42,7 @@ export function prepareProviderSandbox({root,stateRoot,privateRoot,command,args,
   const read=[...system,binary,realpathSync(process.execPath),...(['google-acp','grok-acp'].includes(runtime)?[]:[working]),scratch,...readRoots,...readOnlyRoots];
   const policyFiles=runtime==='codex'?['/etc/codex/requirements.toml','/private/etc/codex/requirements.toml','/etc/codex/config.toml','/private/etc/codex/config.toml']
     :runtime==='grok-acp'?['/etc/grok/requirements.toml','/private/etc/grok/requirements.toml']:[];
-  const config={network:{allowedDomains:[],deniedDomains:[],strictAllowlist:true,allowLocalBinding:false,allowUnixSockets:[],allowAllUnixSockets:false,
+  const config={network:{allowedDomains:[],deniedDomains:[],strictAllowlist:true,allowLocalBinding:false,allowUnixSockets:grokAgentSocket?[grokAgentSocket]:[],allowAllUnixSockets:false,
       ...(loopbackPorts[0]?{httpProxyPort:loopbackPorts[0],socksProxyPort:loopbackPorts[1] || loopbackPorts[0]}:{})},
     filesystem:{denyRead:[{path:'/',literal:true},...protectedNames],allowRead:[...[...new Set(read)].map(literal),...policyFiles.map(value=>({path:value,literal:true}))],allowWrite:[scratch,...writeRoots].map(literal),denyWrite:[...protectedNames,...protectedFiles.map(literal),...immutable]},
     enableWeakerNetworkIsolation:false,enableWeakerNestedSandbox:false,allowAppleEvents:false,allowPty:false};

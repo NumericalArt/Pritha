@@ -27,7 +27,7 @@ export async function updateProviderSettings(patch: ProviderSettingsPatch) {
     if (patch.preset !== undefined || patch.connectorId !== undefined) throw new ProviderConfigurationError("provider_default_requires_saved_preset", "Save the provider preset first, then set it as the default for new tasks and Voice Control.");
     const saved = getProviderSettings();
     if (patch.expectedRevision !== saved.revision) throw new ProviderConfigurationError("provider_settings_revision_conflict", "Settings changed in another window. Reload before saving.");
-    if (patch.activeConnectorId === "google") throw new ProviderConfigurationError("provider_scope_unavailable", "Choose Google in the default route for new Task Chats. This connection currently supports Task Chat workspaces.");
+    if (patch.activeConnectorId === "google" || patch.activeConnectorId === "cursor") throw new ProviderConfigurationError("provider_scope_unavailable", "Choose this connection in the default route for new Task Chats. This connection currently supports Task Chat workspaces.");
     let ready = false;
     if (saved.providerPresets[patch.activeConnectorId].modelId) {
       try {

@@ -9,9 +9,9 @@ export const apiRequirement = 'Preserve the public API response shape with exact
 
 // Each test owns a fresh repository and coordinator. The standalone generator also
 // produces a retained copy for inspecting the state immediately before the handoff.
-export function createHandoffFixture(t) {
-  const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'pritha-handoff-test-')));
-  t.after(() => rmSync(parent, { recursive: true, force: true }));
+export function createHandoffFixture(t, retainedParent) {
+  const parent = realpathSync(retainedParent || mkdtempSync(path.join(tmpdir(), 'pritha-handoff-test-')));
+  if (!retainedParent) t.after(() => rmSync(parent, { recursive: true, force: true }));
   const directory = execFileSync(process.execPath, [handoffSetup, '--parent', parent], {
     encoding: 'utf8', timeout: 45_000,
   }).trim();

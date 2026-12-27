@@ -81,11 +81,11 @@ export async function connectLoopbackCodex(h, root, binary) {
     historyRequest:(_provider,method,params)=>connection.request(method,params),dispose,
   };
   connection.setNotificationHandler((...args)=>h.native.handleNotification(...args));
-  return {calls,threadId:thread.id,async completed(count) {
+  return {calls,threadId:thread.id,async completed(count,sessionId=thread.id) {
     for(let i=0;i<200;i++){
       if(serverError)throw serverError;
       let response;
-      try{response=await connection.request('thread/read',{threadId:thread.id,includeTurns:true});}
+      try{response=await connection.request('thread/read',{threadId:sessionId,includeTurns:true});}
       catch(error){
         // The app server can acknowledge the first turn before its history page exists.
         if(error.rpcCode!==-32601 || error.message!=='list_turns is not supported yet' || i===199)throw error;

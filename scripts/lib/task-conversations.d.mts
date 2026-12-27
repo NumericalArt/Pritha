@@ -1,16 +1,28 @@
 import type { ProviderConnectorId } from './provider-profile.mjs';
-import type { HistoryContentPage, HistoryItemsPage, RuntimeProtocol, ThreadPage, ThreadSummary, TurnPage, TurnView } from '../../interfaces/control-center/src/lib/codex-chat/types';
+import type {BranchFiles,BranchMode} from './task-branch-workspace.mjs';
+import type { HistoryContentPage, HistoryItemsPage, RuntimeProtocol, TaskChatMessageReceipt, ThreadPage, ThreadSummary, TurnPage, TurnView } from '../../interfaces/control-center/src/lib/codex-chat/types';
 
 export type TaskSession = {
   chatId:string; clientThreadId:string; connectorId:ProviderConnectorId; modelId:string; transport:RuntimeProtocol; runtimeId:string;
-  nativeId:string|null; storage:string; account:string|null; connectionIdentity?:string; workspace:string; project:string; consentProjectVerified?:boolean; aliases?:{chatId:string;clientThreadId:string}[];
+  nativeId:string|null; storage:string; account:string|null; connectionIdentity?:string; routeTransport?:string; workspace:string; project:string; consentProjectVerified?:boolean; aliases?:{chatId:string;clientThreadId:string}[];
 };
 export type Conversation = {chatId:string; revision:number; session:TaskSession; summary:ThreadSummary};
 export type ContextSelection = {messages:'visible'|string[]; commandResults:boolean; workspaceObservations?:boolean};
+export type TaskNeed='read'|'edit'|'command'|'ask'|'web'|'external'|'image'|'file'|'chain'|'json';
+export type TaskNeeds={required?:TaskNeed[];draftHints?:('json'|'chain')[];minCalls?:number;minOutput?:number;draftBytes?:number;attachmentBytes?:number;images?:number;files?:number};
+export type RouteCapabilities={capabilities:Partial<Record<TaskNeed,boolean|null>>;maxCalls:number|null;maxOutput:number|null;reasoningOff?:boolean};
+export type TaskGuard={capabilities:RouteCapabilities;relevant:TaskNeed[];output:number;calls:number;reservedOutput:number};
+export type TaskFit={status:'ready'|'review'|'blocked';issues:{severity:'review'|'blocked';text:string}[];
+  checks:{id:TaskNeed;label:string;observed:boolean;inDraft:boolean;required:boolean;usedByRecipient:boolean;state:'supported'|'unavailable'|'unverified'}[];
+  availableBytes:number;remainingBytes:number|null;window:number|null;maxOutput:number|null;maxCalls:number|null;observedCalls:number;recipientCalls:number;observedOutput:number};
+export type TurnWork={used:TaskNeed[];completed:TaskNeed[];calls:number;completedCalls:number;validJson:boolean};
+export function taskNeeds(value?:TaskNeeds):Required<TaskNeeds>;
+export function turnWorkload(turn:TurnView):{item(row:TurnView['items'][number]):void;finish():TurnWork};
+export function contextSelection(value:unknown):ContextSelection|null;
 export type CommandObservation = {operationId:string;exitCode:number;output:string;truncated:boolean;files:{path:string;sha256:string}[]};
 export type LocalObservation = {kind:'verified_file_change';operationId:string;path:string;sha256:string;operation:'modify'|'unknown'} | {kind:'declined_operation';operationId:string;tool:string};
 export type WorkspaceObservations = {observations?:LocalObservation[];commands:CommandObservation[];recoveredFiles:{operationId:string;path:string;sha256:string;operation:'modify'|'unknown'}[]};
-export type HandoffCosts = {inputBytes:number;contextTokens?:number;outputTokens?:number;transportBytes?:number;toolBytes?:number;attachmentBytes?:number;residentTokens?:number};
+export type HandoffCosts = {inputBytes:number;contextTokens?:number;outputTokens?:number;framingBytes?:number;transportBytes?:number;toolBytes?:number;attachmentBytes?:number;residentTokens?:number};
 export type HandoffCitation={messageId:string;turnId:string;role:string;source:string;quote:string};
 export type HandoffSummaryView={
   revision:number;version:number;delivery:string|null;choices:{id:string;role:string;preview:string;included:boolean}[];more:boolean;
@@ -18,6 +30,14 @@ export type HandoffSummaryView={
     body:Record<'requirements'|'decisions'|'openQuestions',HandoffCitation[]>|null;usage:{inputTokens:number;outputTokens:number;totalTokens:number}|null;error:string|null}|null;
 };
 export type ContextHandoffs = {
+  hasWork(chat:string,turn:string):boolean;
+  recordWork(chat:string,turn:string,work:TurnWork):void;
+  inspectSelection(input:{chat:string;id:string;revision:number;target:{chatId:string;connectorId:ProviderConnectorId;modelId:string};project:string|null;context:ContextSelection;excluded?:string[];offset?:number;sourceId?:string;showPacket?:boolean;costs:WorkspaceReviewProfile;needs?:TaskNeeds;resumes?:boolean;point?:ResolvedBranchPoint}):Promise<{selection:ContextSelection;history:string;plan:{key:string}|null;fit:TaskFit;view:TransitionContextView}>;
+  prepareReviewedSummary(plan:{key:string},current:()=>string|undefined,approval?:string):Promise<void>;
+  reviewRecord(chat:string,id:string):{version:string;expires:number;request:TransitionInput;summary:string|null;receipt:SessionReceipt|null;attempt:string|null}|undefined;
+  saveReview(chat:string,id:string,version:string,request:TransitionInput,summary:string|null,fit:TaskFit,profile:WorkspaceReviewProfile):number;
+  pendingTaskGuard(session:string):TaskGuard|null;
+  verifyTaskGuard(guard:TaskGuard,capabilities:RouteCapabilities):void;
   configureSummary(factory:()=>Promise<{actor:string;store:import('./runtime-settings-store.mjs').RuntimeSettingsStore;transport:import('./context-summary-transport.mjs').ContextSummaryTransport}>):void;
   preflight(session:string,client:string,costs:HandoffCosts,verify?:()=>void):Promise<{text:string;digest:string}|null>;
   summaryView(chat:string,offset?:number):HandoffSummaryView|null;
@@ -28,13 +48,31 @@ export type ContextHandoffs = {
   recordResults(chat:string,turn:string,observations:WorkspaceObservations):void;
 };
 export type DeepSeekTransport = 'codex-cli'|'deepseek-harness';
-export type WorkspaceTransport = DeepSeekTransport|'antigravity-cli';
+export type WorkspaceTransport = DeepSeekTransport|'antigravity-cli'|'grok-build'|'codex-app-server'|'claude-code'|'chat-completions-tools';
 export type WorkspaceRoute = {transport:WorkspaceTransport; modelId?:string; connectionIdentity?:string};
-export type SessionTransition = {context?:ContextSelection;transitionId:string; expectedRevision:number; destination:{chatId:string;connectorId:ProviderConnectorId;transport?:WorkspaceTransport}};
-export type WorkspaceTransition = Omit<SessionTransition,'destination'> & {destination:{connectorId:'neuraldeep'|'claude'|'deepseek'|'google';chatId?:never;transport?:WorkspaceTransport}};
+export type SessionTransition = {context?:ContextSelection;transitionId:string; expectedRevision:number; destination:{chatId:string;connectorId:ProviderConnectorId;transport?:WorkspaceTransport;modelId?:string}};
+export type WorkspaceTransition = Omit<SessionTransition,'destination'> & {destination:Omit<SessionTransition['destination'],'chatId'> & {chatId?:never}};
+export type WorkspaceReviewProfile = {identity:string;billing:string;permissions:string;contextTokens?:number;outputTokens?:number;framingBytes?:number;toolBytes?:number;transportBytes?:number;residentTokens?:number;task:RouteCapabilities};
+export type TransitionRoute = {connectorId:ProviderConnectorId;transport:WorkspaceTransport;modelId:string};
+export type BranchAnchor={turnId:string;messageId:string|null;headerItemId?:string};
+export type BranchPoint={turnId:string;messageId:string;role:'user'|'assistant';preview:string};
+export type ResolvedBranchPoint=BranchPoint & {turnSequence:number;itemSequence:number;work:TurnWork};
+export type MessageBranch=BranchAnchor & {mode:BranchMode;files:string[]};
+export type RecoveryChoice={missingRevision:number;action:'replace'}|{missingRevision:number;action:'branch';mode:BranchMode;files:string[]};
+export type TransitionInput = {id:string;revision:number;route:TransitionRoute;context:ContextSelection;excluded?:string[];needs?:TaskNeeds;recovery?:RecoveryChoice;branch?:MessageBranch};
+export type TransitionContextView = {
+  choices:{id:string;role:string;preview:string;included:boolean}[];evidence:{kind:string;preview:string}[];total:number;selected:number;commands:number;observations:number;
+  bytes:number;offset:number;more:boolean;source:string|null;sourceTruncated:boolean;outgoing:unknown[]|null;direct:boolean;problem:string|null;
+  policy:{model:string|null;connector:ProviderConnectorId|null;mode:string;source:string;revision:number;maxInputBytes?:number;maxOutputTokens?:number}|null;
+  summary:HandoffSummaryView['summary'];
+};
+export type TransitionPreview = {id:string;version:string;expires:number;revision:number;branch?:BranchFiles;branchPoint?:BranchPoint;current:{connectorId:ProviderConnectorId;transport:string|null;modelId:string};
+  destination:TransitionRoute;resumes:boolean;workspace:{branch:string|null;changedFiles:number};permissions:string;billing:string;context:TransitionContextView;fit:TaskFit};
+export function workspaceSessionId(connector:ProviderConnectorId,clientId:string):string;
+export function sessionTransport(session:TaskSession):string|null;
 export function workspaceSessionRoute(chat:string,transitionId:string,connectorId:ProviderConnectorId,transport?:WorkspaceTransport):{clientId:string;chatId:string};
 export function isWorkspaceSessionClient(id:unknown):boolean;
-export type SessionReceipt = {transitionId:string;chatId:string;revision:number;connectorId:ProviderConnectorId};
+export type SessionReceipt = {transitionId:string;chatId:string;revision:number;connectorId:ProviderConnectorId;branchPoint?:BranchPoint};
 export function conversationText(text:string):string;
 export function conversationWorkspace(source:string,cwd:string):{project:string;workspace:string};
 export function conversationId(kind:'turn'|'item', chat:string,session:string,id:string):string;
@@ -42,6 +80,9 @@ export function sourceTurnId(chat:string,session:string,id:string):string;
 export class TaskConversations {
   constructor(options:{stateRoot:string;file:string});
   readonly handoffs:ContextHandoffs;
+  switchAdmissionStatus():{enabled:boolean;pendingSwitches:number;pendingDeliveries:number;pendingSummaries:number};
+  setSwitchAdmission(enabled:boolean):ReturnType<TaskConversations['switchAdmissionStatus']>;
+  assertSwitchAdmission(chat:string,id:string):void;
   close():void;
   active(chat:string):Conversation|null;
   hasConversations():boolean;
@@ -49,6 +90,14 @@ export class TaskConversations {
   creationOwner(client:string):string|null;
   verifyDestination(chat:string,session:TaskSession):void;
   segments(chat:string):{revision:number;session:string;firstEvent:number;lastEvent:number|null}[];
+  savedSessions(chat:string):TaskSession[];
+  routeMarkers(chat:string):import('../../interfaces/control-center/src/lib/codex-chat/types').RouteMarker[];
+  branchPoint(chat:string,selection:BranchAnchor):ResolvedBranchPoint;
+  branchParent(chat:string):{chatId:string;event:number;point?:BranchPoint}|null;
+  pendingRecovery(chat:string):{id:string;version:string}|null;
+  recoveryEvidence(chat:string,session:string):{commands:number;lastExitCode:number|null};
+  assertRecoverySettled(chat:string,except?:string):void;
+  activateBranch(parent:string,child:string,request:SessionTransition,source:TaskSession,target:TaskSession,summary:ThreadSummary,selection?:BranchAnchor):SessionReceipt;
   verifyActive(chat:string,revision:number,current:TaskSession):void;
   attempt(chat:string,request:SessionTransition):SessionReceipt|null;
   reserve(chat:string,request:SessionTransition,prepareWorkspace?:boolean):void;
@@ -56,6 +105,7 @@ export class TaskConversations {
   activate(chat:string,request:SessionTransition,source:TaskSession,target:TaskSession,summary:ThreadSummary):SessionReceipt;
   known(session:string,source:string):{status:string;revision:number}|null;
   pinMessage(chat:string,revision:number,client:string):void;
+  messageReceipt(chat:string,client:string):TaskChatMessageReceipt|null;
   sourceCount(session:string):number;
   turn(chat:string,id:string):TurnView|null;
   saveTurn(chat:string,revision:number,session:string,source:string,turn:TurnView,bodies:Map<string,string>, options?:{provisional?:boolean;usage?:Record<string,number>|null}):void;

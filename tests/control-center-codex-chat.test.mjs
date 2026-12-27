@@ -360,7 +360,7 @@ test("Codex Chat navigation, editable dictation and 320px-safe layout are presen
   assert.match(chatPageSource, /SpeechRecognition/);
   assert.match(chatPageSource, /updateDraftForChat\(dictationDraftKey/);
   assert.doesNotMatch(chatPageSource, /recognition\.onresult[\s\S]{0,700}sendMessage\(/);
-  assert.doesNotMatch(chatPageSource, /navigator\.language/);
+  assert.match(chatPageSource, /recognitionLanguageTag\(dictationLanguage\)/);
   assert.match(chatPageSource, /if \(languageTag\) recognition\.lang = languageTag/);
   assert.match(chatPageSource, /aria-label="Dictation language"/);
   assert.match(chatPageSource, /new EventSource\(`/);

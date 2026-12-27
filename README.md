@@ -64,7 +64,7 @@ agent projects, contracts, registry and history belong to each local installatio
 
 ### Choose the provider for Pritha and the model for the agent
 
-**Task Chat** supports Codex, Claude Code, OpenRouter, Local, DeepSeek, Google, and NeuralDeep. Choose the provider you prefer for new chats. Existing chats keep their provider and model. Settings shows the runtime, credentials and capabilities available for each. Local and OpenRouter also offer direct streaming chat and a lightweight agent with workspace files and approved commands. Offline knowledge search and the desktop text chat have different requirements. [Provider setup](START_HERE.md) · [Connect Claude](docs/claude-connection.md)
+**Task Chat** supports Codex, Claude Code, OpenRouter, Local, DeepSeek, Google, Cursor / Grok Build, and NeuralDeep. Choose the provider you prefer for new chats. To change an existing chat, choose **Switch executor** and review the context to share. Its link and history stay available. Settings shows the runtime, credentials and capabilities available for each. Local and OpenRouter also offer direct streaming chat and a lightweight agent with workspace files and approved commands. Offline knowledge search and the desktop text chat have different requirements. [Provider setup](START_HERE.md) · [Connect Claude](docs/claude-connection.md)
 
 Choose the model for the finished agent according to its job. A deterministic agent can run without a model. If the agent needs the built-in API client, specify the exact Anthropic, OpenRouter, or NeuralDeep model in its contract. The agent uses its own credentials, independently of the model that built it. [Child model setup](07_workflows/child-provider-setup.md)
 

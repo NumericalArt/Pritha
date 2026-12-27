@@ -417,16 +417,25 @@ test.describe("Control Center UI regression", () => {
   test("keeps a long Codex transcript scrollable, the composer reachable, and dictation language browser-local", async ({ page }) => {
     await page.addInitScript(() => {
       class TestSpeechRecognition {
-        lang = "";
+        lang = "browser-default";
         continuous = false;
         interimResults = false;
-        onresult: null = null;
-        onend: null = null;
-        onerror: null = null;
-        start() {}
+        onresult?: (event: { resultIndex: number; results: { isFinal: boolean; 0: { transcript: string } }[] }) => void;
+        onend?: () => void;
+        start() {
+          this.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: "Dictated in " + this.lang } }] });
+          this.onend?.();
+        }
         stop() {}
       }
-      Object.defineProperty(window, "webkitSpeechRecognition", { configurable: true, value: TestSpeechRecognition });
+      for (const name of ["SpeechRecognition", "webkitSpeechRecognition"]) {
+        Object.defineProperty(window, name, { configurable: true, value: TestSpeechRecognition });
+      }
+    });
+    const turnRequests: string[] = [];
+    page.on("request", request => {
+      const path = new URL(request.url()).pathname;
+      if (request.method() === "POST" && /\/threads(?:$|\/[^/]+\/(?:turns|messages)$)/.test(path)) turnRequests.push(path);
     });
 
     const now = new Date().toISOString();
@@ -549,7 +558,7 @@ test.describe("Control Center UI regression", () => {
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ apiVersion: "1", requestId, data }) });
     });
 
-    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 320, height: 640 }]) {
       await page.setViewportSize(viewport);
       await page.goto("/task-chat");
       const transcript = page.locator(".codex-transcript");
@@ -578,9 +587,19 @@ test.describe("Control Center UI regression", () => {
     }
 
     const language = page.getByLabel("Dictation language");
+    const draft = page.getByRole("textbox", { name: "Message Pritha" });
+    const dictate = page.getByRole("button", { name: "Dictate", exact: true });
+    await expect(language).toHaveValue("browser");
+    await draft.fill("Editable.");
+    await dictate.click();
+    await expect(draft).toHaveValue("Editable. Dictated in browser-default");
     await language.selectOption("ru-RU");
     await page.reload();
     await expect(language).toHaveValue("ru-RU");
+    await draft.fill("Edited.");
+    await dictate.click();
+    await expect(draft).toHaveValue("Edited. Dictated in ru-RU");
+    expect(turnRequests).toEqual([]);
   });
 
   test("keeps agents filters, credentials drawer, create-plan drawer, and voice-link modal interactive", async ({ page }) => {

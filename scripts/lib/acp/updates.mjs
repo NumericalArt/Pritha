@@ -24,6 +24,8 @@ export class AcpUpdates {
     this.pendingPermissions = 0;
     this.signal = new AbortController();
     this.output = '';
+    this.finalStart = 0;
+    this.nextResponse = false;
     this.echo = '';
     this.echoDone = false;
     this.frames = 0;
@@ -43,6 +45,11 @@ export class AcpUpdates {
     this.echoDone = true;
   }
 
+  // Grok announces separate model responses around tool calls. Keep all
+  // streamed text in history and use the last response for the completed item.
+  responseCompleted() { this.nextResponse = true; }
+  get finalText() { return this.output.slice(this.finalStart); }
+
   update(update) {
     const type = update.sessionUpdate;
     if (administrative(update)) return;
@@ -60,6 +67,10 @@ export class AcpUpdates {
       const chunk = textContent(update.content);
       this.history.append('assistant', chunk);
       if (this.text !== undefined) {
+        if (this.nextResponse && chunk.length) {
+          this.finalStart = this.output.length;
+          this.nextResponse = false;
+        }
         this.output += chunk;
         if (this.output.length > 512 * 1024) throw new AcpError('acp_output_limit');
         this.onUpdate?.({type: 'assistant_text', turnId: this.turnId, text: chunk});

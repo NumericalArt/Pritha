@@ -166,7 +166,7 @@ Pritha is not a hosted SaaS, a hardened public or multi-user control plane, or a
 single general assistant with unlimited context and tools. Control Center and
 Voice are available to desktop and source users. The Codex repository workflow
 also works without them. Task adapters support Codex, Claude Code, OpenRouter,
-Local, DeepSeek, Google, and NeuralDeep, with separate readiness and capability checks. An implemented adapter does not establish account access or
+Local, DeepSeek, Google, Cursor / Grok Build, and NeuralDeep, with separate readiness and capability checks. An implemented adapter does not establish account access or
 live acceptance. See [Start here](../START_HERE.md) for the current setup paths.
 
 See [Getting Started](getting-started.md) for the core and optional start paths,

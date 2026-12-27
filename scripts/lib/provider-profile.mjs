@@ -1,7 +1,7 @@
 /** Provider policy shared by the CLI, server and UI. No I/O or credentials here. */
 export const TASK_TRANSPORTS = Object.freeze({
   codex: "codex-app-server", claude: "claude-code", openrouter: "codex-cli", local: "codex-cli",
-  deepseek: "codex-cli", google: "antigravity-cli", neuraldeep: "codex-cli",
+  deepseek: "codex-cli", google: "antigravity-cli", cursor: "grok-build", neuraldeep: "codex-cli",
 });
 export const PROVIDER_CONNECTOR_IDS = Object.freeze(Object.keys(TASK_TRANSPORTS));
 export const DIRECT_CHAT_TRANSPORT = 'chat-completions';
@@ -14,12 +14,13 @@ export function supportsDirectChat(connectorId) {
 }
 export function isTaskChatTransport(connectorId, transport) {
   return isProviderConnectorId(connectorId) && (transport === TASK_TRANSPORTS[connectorId]
+    || connectorId === 'deepseek' && transport === 'deepseek-harness'
     || isLightweightTransport(transport) && supportsDirectChat(connectorId));
 }
-export const PROVIDER_LABELS = Object.freeze({ codex: "Codex", claude: "Claude Code", openrouter: "OpenRouter", local: "Local", deepseek: "DeepSeek", google: "Google", neuraldeep: "NeuralDeep" });
+export const PROVIDER_LABELS = Object.freeze({ codex: "Codex", claude: "Claude Code", openrouter: "OpenRouter", local: "Local", deepseek: "DeepSeek", google: "Google", cursor: "Cursor / Grok Build", neuraldeep: "NeuralDeep" });
 export const VOICE_ENGINES = Object.freeze(["auto", "openai", "neuraldeep"]);
 const EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
-const DEFAULT_MODELS = Object.freeze({ codex: "gpt-5.6-sol", neuraldeep: "qwen3.8-27b", claude: "sonnet", openrouter: "", local: "", deepseek: "deepseek-flash", google: "" });
+const DEFAULT_MODELS = Object.freeze({ codex: "gpt-5.6-sol", neuraldeep: "qwen3.8-27b", claude: "sonnet", openrouter: "", local: "", deepseek: "deepseek-flash", google: "", cursor: "" });
 
 export class ProviderConfigurationError extends Error {
   constructor(code, message) { super(message); this.name = "ProviderConfigurationError"; this.code = code; }
@@ -55,7 +56,7 @@ export function resolveProviderSelection({ connector, env = {}, instance = {}, s
 
 export function defaultProviderPreset(connectorId) {
   if (!isProviderConnectorId(connectorId)) invalid("provider_profile_invalid");
-  return { modelId: DEFAULT_MODELS[connectorId], reasoningEffort: connectorId === "neuraldeep" ? "xhigh" : ['openrouter','local','deepseek','google'].includes(connectorId) ? 'default' : "medium", timeoutMs: 1_800_000 };
+  return { modelId: DEFAULT_MODELS[connectorId], reasoningEffort: connectorId === "neuraldeep" ? "xhigh" : ['openrouter','local','deepseek','google','cursor'].includes(connectorId) ? 'default' : "medium", timeoutMs: 1_800_000 };
 }
 
 export function normalizeLocalProviderUrl(value) {
@@ -74,7 +75,7 @@ export function normalizeProviderPreset(connectorId, value, fallback = defaultPr
   const preset = { ...fallback, ...value };
   for (const key of ['thinkingBudget','baseUrl','authMode']) if (preset[key] === null) delete preset[key];
   if (typeof preset.modelId !== "string" || (preset.modelId !== "" && !/^[A-Za-z0-9][A-Za-z0-9._:/+\-]{0,199}$/.test(preset.modelId))) invalid("provider_model_invalid");
-  if (!EFFORTS.has(preset.reasoningEffort) && !(preset.reasoningEffort === 'default' && ['openrouter','local','deepseek','google'].includes(connectorId))) invalid("provider_effort_invalid");
+  if (!EFFORTS.has(preset.reasoningEffort) && !(preset.reasoningEffort === 'default' && ['openrouter','local','deepseek','google','cursor'].includes(connectorId))) invalid("provider_effort_invalid");
   if (!Number.isSafeInteger(preset.timeoutMs) || preset.timeoutMs < 10_000 || preset.timeoutMs > 3_600_000) invalid("provider_timeout_invalid");
   if (preset.thinkingBudget !== undefined && (!Number.isSafeInteger(preset.thinkingBudget) || preset.thinkingBudget < 0 || preset.thinkingBudget > 200_000)) invalid("provider_thinking_budget_invalid");
   if (preset.baseUrl !== undefined) {

@@ -1,4 +1,4 @@
-import {conversationWorkspace, type TaskSession} from '../../../../../scripts/lib/task-conversations.mjs';
+import {conversationWorkspace, isWorkspaceSessionClient, workspaceSessionId, type TaskSession, type WorkspaceRoute, type WorkspaceReviewProfile} from '../../../../../scripts/lib/task-conversations.mjs';
 import {readBoundFactoryProgress} from '../../../../../scripts/agents-mother/factory-progress.mjs';
 import { HistoryReader, HistoryError, HISTORY_READ_MS, type HistoryContext } from "./history-reader";
 import { planOperationDecision, resolveOperationDecision, type OperationAction, type OperationRequest } from "../../../../../scripts/agents-mother/operation-decisions.mjs";
@@ -12,6 +12,7 @@ import {nativeVoiceTaskBackend} from './native-voice-backend';
 import type {VoiceTaskBackend} from '../../../../../scripts/lib/voice-task-bridge.mjs';
 import path from "node:path";
 import { assertHandoffTurnSettled, prepareTaskWorkspace, inspectTaskWorkspace, taskWorkspaceResources, verifyHandoffWorkspace, verifyTaskWorkspace, type TaskWorkspace } from "../../../../../scripts/lib/task-workspace.mjs";
+import {prepareBranchWorkspace,type BranchFiles} from "../../../../../scripts/lib/task-branch-workspace.mjs";
 import { resolvePrithaRoot } from "@/lib/pritha-paths";
 import { AppServerConnection, CodexRuntimeManager, type RpcMessage, type RuntimeNotificationOrigin } from "./app-server";
 import { verifyNativeThreadIdentity } from "./storage-identity";
@@ -48,7 +49,7 @@ import type {
   ChatEventRecord,
   RuntimeProviderId,
   RuntimeProviderView,
-  RuntimeStatus,
+  RuntimeStatus,RuntimeCapabilityMap,
   ThreadDetail,
   ThreadPage,
   ThreadSummary,
@@ -413,16 +414,28 @@ export class CodexChatGateway {
   }
 
   async runtimeStatus(chatId?: string) {
-    if (!chatId) return this.runtime.status();
+    if (!chatId) {
+      const status = await this.runtime.status();
+      const id=status.effectiveProvider;
+      const offered=id==='desktop_bundled' || id==='standalone_cli'?await this.runtime.modelOptions?.(id):undefined;
+      return offered?.length?{...status,models:offered}:status;
+    }
     const binding = await this.requireBinding(chatId);
     const status = await this.runtime.status(binding.providerId);
     const bound = (await this.runtime.provider(binding.providerId)).view;
     const modelId = binding.modelId || status.selected.modelId;
-    const effortId=binding.workspace?.factorySlug ? binding.factoryEffortId || null : status.selected.effortId;
+    const switchedModel=isWorkspaceSessionClient(binding.clientThreadId)?
+      ((await this.runtime.modelOptions?.(binding.providerId))?.find(row=>row.id===modelId) || status.models.find(row=>row.id===modelId)):undefined;
+    const effortId=binding.workspace?.factorySlug ? binding.factoryEffortId || null
+      : switchedModel?.effortIds?.length && !switchedModel.effortIds.includes(status.selected.effortId || '')
+        ? switchedModel.defaultEffortId || switchedModel.effortIds[0] : status.selected.effortId;
+    const tier=status.selected.serviceTierId;
+    const serviceTierId=tier && switchedModel?.serviceTierIds?.length && !switchedModel.serviceTierIds.includes(tier)
+      ? switchedModel.serviceTierIds[0] : tier;
     const modalities = modelId ? await this.runtime.modelInputModalities(binding.providerId, modelId) : null;
     return { ...status, effectiveProvider: binding.providerId, availability: status.desktopCodexAccount ? status.availability : bound.availability, fallbackEnabled: false,
-      selected: { ...status.selected, modelId,effortId,...(binding.workspace?.factorySlug?{sandboxMode:'read_only' as const}: {}) },
-      models: modelId ? [{ id: modelId, label: modelId, inputModalities: modalities, effortIds: [effortId || "medium"], serviceTierIds: [status.selected.serviceTierId || "standard"], defaultEffortId: effortId }] : [],
+      selected: { ...status.selected, modelId,effortId,serviceTierId,...(binding.workspace?.factorySlug?{sandboxMode:'read_only' as const}: {}) },
+      models: modelId ? [{ id: modelId, label: modelId, inputModalities: modalities, effortIds: [effortId || "medium"], serviceTierIds: [serviceTierId || "standard"], defaultEffortId: effortId }] : [],
     };
   }
 
@@ -504,16 +517,27 @@ export class CodexChatGateway {
   }
 
   async createThread(input: CreateThreadInput) {
+    return this.createInWorkspace(input);
+  }
+
+  async prepareWorkspaceSession(clientId:string,workspace:TaskWorkspace,route?:WorkspaceRoute) {
+    if (!isWorkspaceSessionClient(clientId) || route?.transport!=='codex-app-server' || !route.modelId)
+      throw new CodexChatGatewayError('invalid_request','A verified Codex workspace and model are required.',400);
+    const result=await this.createInWorkspace({clientThreadId:clientId,source:'chat',settings:{modelId:route.modelId}},workspace);
+    return result.detail.thread.chatId;
+  }
+
+  private async createInWorkspace(input:CreateThreadInput,handoff?:TaskWorkspace) {
     const factoryIntent=normalizeFactoryIntent(input.factoryIntent);
     if(input.workspace?.factorySlug!==undefined)throw new CodexChatGatewayError('factory_intent_invalid','Use the new agent action with an exact child name.',422);
     if(factoryIntent && (input.subject!=null || input.workspace && (Object.keys(input.workspace).some(key=>key!=='mode') || input.workspace.mode!=='read-only')))throw new CodexChatGatewayError('factory_intent_invalid','Create an agent separately from subject and workspace settings.',400);
     if(input.workspace?.agentId!==undefined)throw new CodexChatGatewayError('native_agent_workspace_route_required','Use the existing native child task route for this workspace.',409);
     const subject=factoryIntent?normalizeChatSubject({kind:'child',slug:factoryIntent.slug,phase:'interview'}):normalizeChatSubject(input.subject);
-    if (!validClientId(input.clientThreadId) || input.source !== "chat") {
+    if (!(handoff ? isWorkspaceSessionClient(input.clientThreadId) : validClientId(input.clientThreadId)) || input.source !== "chat") {
       throw new CodexChatGatewayError("invalid_request", "A valid clientThreadId and source=chat are required.", 400);
     }
     if(input.workspace?.mode!==undefined && !["isolated","configured","read-only"].includes(input.workspace.mode))throw new CodexChatGatewayError("invalid_request","Unknown workspace mode.",400);
-    const createHash = hash({ clientThreadId: input.clientThreadId, source: input.source, title: input.title, settings: input.settings, ...(input.workspace ? {workspace:input.workspace} : {}),...(subject?{subject}:{}),...(factoryIntent?{factoryIntent}:{}) });
+    const createHash = hash({ clientThreadId: input.clientThreadId, source: input.source, title: input.title, settings: input.settings, ...(input.workspace ? {workspace:input.workspace} : {}),...(subject?{subject}:{}),...(factoryIntent?{factoryIntent}:{}),...(handoff?{handoffWorkspace:handoff.id}:{}) });
     const existing = await this.store.findByClientThreadId(input.clientThreadId);
     if (existing) {
       if (existing.createHash !== createHash && existing.createHash !== hash(input)) throw new CodexChatGatewayError("idempotency_conflict", "This clientThreadId was already used with different values.", 409);
@@ -543,10 +567,10 @@ export class CodexChatGateway {
       const requestedTitle = titleText(input.title);
       const defaults = this.runtime.threadDefaults();
       const factory=factoryIntent?prepareFactoryBinding({root:this.root,stateRoot:this.store.stateRoot,slug:factoryIntent.slug}):null;
-      const mode=factory ? 'read-only' : input.workspace?.mode || "configured";
+      const mode=handoff ? 'isolated' : factory ? 'read-only' : input.workspace?.mode || "configured";
       const configured=defaults.sandbox || "read-only";
       const sandbox=mode === "read-only" ? "read-only" : mode === "isolated" && configured !== "read-only" ? "workspace-write" : configured;
-      const workspace = await prepareTaskWorkspace({coordinator:this.store.execution,source:this.root,directory:path.join(this.store.root,"workspaces"),id:input.clientThreadId,
+      const workspace = handoff ? await verifyHandoffWorkspace(this.store.execution,handoff,this.root,sandbox) : await prepareTaskWorkspace({coordinator:this.store.execution,source:this.root,directory:path.join(this.store.root,"workspaces"),id:input.clientThreadId,
         mode:sandbox === "read-only" ? "read-only" : sandbox === "workspace-write" ? "worktree" : "serialized",baseRevision:input.workspace?.baseRevision});
       if(factory){workspace.factorySlug=factory.slug;workspace.factoryTarget=factory.target;if(factoryIntent?.maxTokens)workspace.factoryInitialMaxTokens=factoryIntent.maxTokens;}
       creationLease.assertOwned();
@@ -564,11 +588,14 @@ export class CodexChatGateway {
       const nativeThread = asObject(response?.thread);
       const nativeThreadId = String(nativeThread?.id || "");
       if (!nativeThreadId) throw new Error("missing_thread_id");
+      if (handoff && (response?.model!==input.settings?.modelId || !nativeThread || !verifyNativeThreadIdentity(nativeThread,nativeThreadId,workspace.cwd)))
+        throw new CodexChatGatewayError('conversation_session_mismatch','Codex did not confirm the requested model and worktree.',409);
       const modelId = String(response?.model || input.settings?.modelId || defaults.model || "");
       connection.markThreadLoaded(nativeThreadId, modelId);
+      if (handoff && nativeThread) connection.rememberEmptyHandoff(nativeThread,modelId,workspace.cwd);
       const now = new Date().toISOString();
       const binding: ChatBinding = {
-        chatId: newId("chat"),
+        chatId: handoff ? workspaceSessionId('codex',input.clientThreadId) : newId("chat"),
         clientThreadId: input.clientThreadId,
         createHash,
         nativeThreadId,
@@ -1202,6 +1229,11 @@ export class CodexChatGateway {
   }
 
   async historyPage(chatId: string, cursor?: string, limit = 20):Promise<TurnPage> {
+    if (!cursor && chatId.startsWith('chat_handoff')) {
+      const binding=await this.requireBinding(chatId);
+      if (await this.verifiedEmptyHandoff(binding))
+        return {data:[],olderCursor:null,newerCursor:null,hasOlder:false,hasNewer:false,snapshotAt:new Date().toISOString()};
+    }
     try {
       return await this.historyOperation(chatId, `page:${cursor || "latest"}:${limit}`, (context, deadline) => this.historyReader.page(context, cursor, limit, deadline));
     } catch (error) {
@@ -1383,7 +1415,10 @@ export class CodexChatGateway {
     await this.checkDesktopAccount(binding.providerId);
     const hasHistoryImages = nativeHistoryHasImages(binding, native, this.root);
     const attachmentInput = await this.prepareAttachmentInput(binding.modelId ? { ...input, settings: { ...input.settings, modelId: binding.modelId } } : input, binding.providerId, hasHistoryImages);
-    const handoffCosts = {...binding.contextUsage,inputBytes:Buffer.byteLength(JSON.stringify(attachmentInput.nativeInput)),toolBytes:8192,transportBytes:64000,
+    const guard=this.handoffs?.pendingTaskGuard(chatId);
+    const reviewed=guard?await this.reviewWorkspaceRoute({transport:'codex-app-server',modelId:binding.modelId},chatId):undefined;
+    if(guard && reviewed)this.handoffs!.verifyTaskGuard(guard,reviewed.task);
+    const handoffCosts = {...reviewed,...binding.contextUsage,inputBytes:Buffer.byteLength(JSON.stringify(attachmentInput.nativeInput)),toolBytes:8192,transportBytes:64000,
       attachmentBytes:attachmentInput.files.reduce((sum,file)=>sum+file.view.size,0)};
     const verifyHandoffRecipient = () => {
       if (!verifyNativeThreadIdentity(native,binding.nativeThreadId,binding.workspace?.cwd || this.root))
@@ -1448,7 +1483,8 @@ export class CodexChatGateway {
         await active.factory.admit(readParentUsage(binding,{root:this.root,stateRoot:this.store.stateRoot}).observedTokens ?? undefined,Buffer.byteLength(JSON.stringify(attachmentInput.nativeInput)));
       }
       failureStage = "resume";
-      const resumedModel = await connection.ensureThreadLoaded(binding.nativeThreadId,pendingHandoff ? binding.workspace?.cwd : undefined);
+      const resumedModel = pendingHandoff && await this.verifiedEmptyHandoff(binding) ? binding.modelId :
+        await connection.ensureThreadLoaded(binding.nativeThreadId,pendingHandoff ? binding.workspace?.cwd : undefined);
       if (pendingHandoff && (!resumedModel || resumedModel!==binding.modelId)) throw new CodexChatGatewayError('runtime_identity_mismatch','The receiving session could not confirm its model.',409);
       if (binding.modelId && resumedModel && binding.modelId !== resumedModel) throw new CodexChatGatewayError("runtime_identity_mismatch", "The native session reports a different model. Reconcile this thread before continuing.", 409);
       if (!binding.modelId && resumedModel) {
@@ -1597,23 +1633,75 @@ export class CodexChatGateway {
       ...conversationWorkspace(binding.workspace?.source || workspace,workspace)};
   }
 
-  async workspaceForHandoff(chatId: string, confirmResume = false) {
+  async workspaceForHandoff(chatId: string, confirmResume = false, expected?:{session:TaskSession;workspace:TaskWorkspace}) {
     const binding = await this.requireBinding(chatId);
-    if (binding.origin !== 'chat' || binding.group !== 'my_chats' || binding.workspace?.id !== binding.clientThreadId)
+    if (binding.origin !== 'chat' || binding.group !== 'my_chats' || !binding.workspace ||
+        (binding.workspace.id !== binding.clientThreadId && !isWorkspaceSessionClient(binding.clientThreadId)))
       throw new CodexChatGatewayError('workspace_handoff_unverified','This Codex thread needs its original isolated task worktree for a writable handoff.',409);
     assertHandoffTurnSettled(this.store.execution, chatId);
     const workspace = await verifyHandoffWorkspace(this.store.execution, binding.workspace, this.root, binding.sandbox);
+    if(expected && (expected.session.nativeId!==binding.nativeThreadId || expected.session.clientThreadId!==binding.clientThreadId ||
+      expected.session.storage!==binding.stateIdentityHash || expected.session.modelId!==binding.modelId || expected.session.runtimeId!==binding.providerId ||
+      expected.workspace.id!==workspace.id || expected.workspace.cwd!==workspace.cwd || expected.workspace.branch!==workspace.branch))
+      throw new CodexChatGatewayError('conversation_session_mismatch','The saved Codex binding or worktree changed. Verify its original identity.',409);
     if (confirmResume) {
+      const provider = (await this.runtime.provider(binding.providerId)).view;
+      if (provider.availability !== 'ready') throw new CodexChatGatewayError('runtime_unavailable','Reconnect to Codex and check the saved session again.',503,true);
+      if (provider.stateIdentityHash !== binding.stateIdentityHash)
+        throw new CodexChatGatewayError('runtime_identity_mismatch','Reconnect the Codex account and storage that own this session.',409);
+      const connection = await this.runtime.connection(binding.providerId);
       try {
-        const connection = await this.runtime.connection(binding.providerId);
-        const model = await connection.ensureThreadLoaded(binding.nativeThreadId, workspace.cwd);
-        if (!binding.modelId || model !== binding.modelId) throw new Error();
-      } catch {
+        const empty=await this.verifiedEmptyHandoff(binding).catch(error=>{
+          if (!['native_thread_missing','history_format_unsupported'].includes(error?.code)) throw error;
+          return null;
+        });
+        const model=empty ? binding.modelId : await connection.ensureThreadLoaded(binding.nativeThreadId, workspace.cwd);
+        if (!binding.modelId || model !== binding.modelId)
+          throw new CodexChatGatewayError('conversation_session_mismatch','The resumed Codex session has a different model.',409);
+      } catch (error) {
+        if (error instanceof CodexChatGatewayError) throw error;
+        const failure=classifyNativeThreadReadFailure(error);
+        const missing=failure==='native_thread_missing' && /no rollout found|unknown thread|missing_thread|thread.*(?:not found|does not exist)|(?:not found|does not exist).*thread/i.test(String(error));
+        if (missing || failure==='history_format_unsupported') {
+          if(this.store.execution.listIntents({kind:'turn',chatId,states:['running','dispatching','unknown'],limit:1}).length)
+            throw new CodexChatGatewayError('workspace_handoff_unknown','Reconcile the previous Codex operation before opening a new session.',409);
+          throw new CodexChatGatewayError('native_session_unrestorable','Codex could not restore the saved session in its original account and worktree.',410);
+        }
+        if (failure==='runtime_unavailable' || failure==='history_timeout')
+          throw new CodexChatGatewayError(failure,'Codex could not verify the saved session. Retry when it is available.',503,true);
         throw new CodexChatGatewayError('conversation_session_mismatch','The original Codex session could not resume with its saved model in this worktree.',409);
       }
     }
     return workspace;
   }
+  branchWorkspace(parent:TaskWorkspace,id:string,review:BranchFiles,selected:string[]) {
+    return prepareBranchWorkspace(this.store.execution,path.join(this.store.root,'workspaces'),parent,id,review,selected);
+  }
+  async reviewWorkspaceRoute(route:WorkspaceRoute,chatId?:string):Promise<WorkspaceReviewProfile> {
+    if (route.transport!=='codex-app-server') throw new CodexChatGatewayError('provider_transport_unavailable','Choose the Codex App Server transport.',422);
+    const taskProfile=(caps:RuntimeCapabilityMap,modalities?:string[]|null,model?:RuntimeStatus['models'][number])=>({
+      capabilities:{read:true,edit:true,command:true,ask:caps.requestUserInput ?? null,file:caps.fileMetadata ?? null,
+        image:caps.imageInput===false || caps.fileMetadata===false?false:caps.fileMetadata && caps.imageInput && modalities?modalities.includes('image'):null},
+      maxCalls:null,maxOutput:model?.outputTokens ?? null,reasoningOff:Boolean(model?.effortIds?.length && model.effortIds.every(id=>id==='none'))
+    });
+    if (chatId) {
+      const binding=await this.requireBinding(chatId);
+      if (binding.modelId!==route.modelId) throw new CodexChatGatewayError('runtime_identity_mismatch','The saved Codex model changed.',409);
+      const {view}=await this.runtime.provider(binding.providerId);
+      const model=(await this.runtime.modelOptions?.(binding.providerId))?.find(row=>row.id===binding.modelId);
+      const modalities=view.capabilities.imageInput?await this.runtime.modelInputModalities(binding.providerId,binding.modelId):null;
+      return {identity:hash([binding.providerId,binding.stateIdentityHash,binding.modelId,binding.sandbox]),
+        billing:'Connected Codex account',permissions:'Codex workspace sandbox and session approvals',toolBytes:8192,transportBytes:64000,
+        contextTokens:model?.contextTokens,outputTokens:model?.outputTokens?Math.min(model.outputTokens,4096):undefined,...binding.contextUsage,task:taskProfile(view.capabilities,modalities,model)};
+    }
+    const status=await this.runtimeStatus(), provider=status.providers.find(row=>row.providerId===status.effectiveProvider),model=status.models.find(row=>row.id===route.modelId);
+    if (status.availability!=='ready' || !provider?.stateIdentityHash || !model ||
+        status.selected.sandboxMode==='read_only') throw new CodexChatGatewayError('provider_model_unavailable','Choose a connected Codex model with workspace access.',422);
+    return {identity:hash([provider.providerId,provider.stateIdentityHash,route.modelId,'workspace-write']),
+      billing:'Connected Codex account',permissions:'Codex workspace sandbox · '+status.selected.approvalMode.replaceAll('_',' '),toolBytes:8192,transportBytes:64000,
+      contextTokens:model.contextTokens,outputTokens:model.outputTokens?Math.min(model.outputTokens,4096):undefined,task:taskProfile(provider.capabilities,model.inputModalities,model)};
+  }
+
   holdTaskSession(session: TaskSession, workspace?:TaskWorkspace) {
     const resources = [nativeThreadLeaseKey(session.storage,session.nativeId!), 'chat-binding:' + session.chatId];
     if (workspace) resources.push(...taskWorkspaceResources(workspace,'workspace-write').resources);
@@ -1676,7 +1764,20 @@ export class CodexChatGateway {
     return this.emit(chatId, "stream.reset", { reason, refresh: true });
   }
 
-  private async readNativeThread(binding: ChatBinding, includeTurns: boolean, allowRecovery = false) {
+  // A fresh App Server session can report its identity before it has a readable
+  // rollout. Only its original live connection can attest the empty start receipt.
+  private async verifiedEmptyHandoff(binding:ChatBinding) {
+    if (!isWorkspaceSessionClient(binding.clientThreadId) || !binding.workspace || !binding.modelId || Object.keys(binding.messageReceipts).length) return null;
+    const owner=await this.runtime.connection(binding.providerId);
+    const metadata=await this.readNativeThread(binding,false);
+    return threadStatusFromNative(metadata.status)==='idle' && owner.ownsEmptyHandoff(metadata,binding.modelId,binding.workspace.cwd) ? metadata : null;
+  }
+
+  private async readNativeThread(binding: ChatBinding, includeTurns: boolean, allowRecovery = false):Promise<Record<string,unknown>> {
+    if (includeTurns) {
+      const empty=await this.verifiedEmptyHandoff(binding);
+      if (empty) return {...empty,turns:[]};
+    }
     try {
       const provider = (await this.runtime.provider(binding.providerId)).view;
       const mismatch = !binding.stateIdentityHash || provider.stateIdentityHash !== binding.stateIdentityHash;

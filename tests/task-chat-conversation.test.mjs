@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { mkdirSync, statSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { CodexChatGateway, load } from './helpers/task-chat-gateway.mjs';
+import { CodexChatGateway, load, threadRoutes } from './helpers/task-chat-gateway.mjs';
+import { fixtureModules } from './helpers/native-chat-gateway.mjs';
 import { createHandoffFixture } from './helpers/task-chat-handoff.mjs';
 import * as conversations from '../scripts/lib/task-conversations.mjs';
 import { ProviderThreadRouting } from '../scripts/lib/provider-thread-routing.mjs';
@@ -196,6 +197,43 @@ test('the original Task Chat URL survives C1 → N1 → C1, replay, pagination a
   }
   finally {db.close();}
   assert.equal(statSync(h.file).mode & 0o777,0o600);
+});
+
+test('a late delivery check reads the original turn beyond the first history page after switching and reopening',async t=>{
+  const h=harness(t);
+  const client='message_000000';
+  await h.gateway.switchSession(origin,h.there);
+  assert.ok(!(await h.gateway.historyPage(origin,undefined,20)).data.some(turn=>turn.clientMessageId===client));
+  const firstPage=h.store.historyPage(origin,undefined,20);
+  const older=h.store.historyPage(origin,firstPage.olderCursor,20).data;
+  const original=older.find(turn=>turn.clientMessageId===client);
+  assert.ok(original);
+  h.store.pinMessage(origin,2,'reserved_only');
+  const queuedId=conversations.conversationId('turn',origin,h.target,'queued-source');
+  h.store.saveTurn(origin,2,h.target,'queued-source',{
+    turnId:queuedId,clientMessageId:'queued_only',status:'queued',startedAt:stamp,completedAt:null,
+    userMessage:{id:'queued-user',role:'user',markdown:'Wait for capacity',status:'queued',createdAt:stamp},
+    items:[],pendingRequestIds:[],error:null
+  },new Map());
+  await h.close();
+  const {gateway}=h.open();
+  h.native.backend.online=false;
+  const modules=await fixtureModules();
+  t.after(modules.cleanup);
+  const api=await threadRoutes(gateway,origin,modules);
+  const response=await api.messageReceipt(client);
+  assert.equal(response.status,200);
+  assert.deepEqual(response.data.receipt,{turnId:original.turnId,revision:1,connectorId:'codex',status:'completed'});
+  assert.deepEqual((await api.messageReceipt(client)).data,response.data);
+  assert.deepEqual((await api.messageReceipt('reserved_only')).data,{receipt:null});
+  assert.deepEqual((await api.messageReceipt('queued_only')).data,{receipt:null});
+  assert.equal(gateway.messageReceipt('chat_unrelated',client),null);
+  assert.throws(()=>gateway.messageReceipt(h.target,client),{code:'conversation_session_internal'});
+  assert.equal((await api.messageReceipt('?')).status,400);
+  await assert.rejects(async()=>gateway.startTurn(origin,{...input(client,'Question 0'),expectedConversationRevision:1}),{code:'conversation_revision_conflict'});
+  await assert.rejects(async()=>gateway.startTurn(origin,input(client,'Question 0')),{code:'conversation_message_already_routed'});
+  assert.equal(h.sent.length,0);
+  assert.equal(h.native.calls.length,0);
 });
 
 test('failed imports keep the old route and two gateway workers cannot activate competing transitions',async t=>{

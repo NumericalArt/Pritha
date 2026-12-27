@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {request} from 'node:http';
+import {connect,createServer} from 'node:net';
+import {listenGoogleAccountTunnel,listenNativeProviderTunnel} from '../scripts/claude/native-tunnel.mjs';
 import {accountIdentity} from '../scripts/google-antigravity/account.mjs';
 import {googleModels,googleProfile,verifyGoogleAgent} from '../scripts/google-antigravity/profile.mjs';
 import {GoogleProviderService} from '../scripts/google-antigravity/service.mjs';
@@ -9,6 +13,44 @@ import {providerSettingsRequest} from '../scripts/lib/provider-settings-api.mjs'
 
 const identity='a'.repeat(64);
 const catalog={models:[{id:'gemini-fixture',label:'Fixture',efforts:['default']}],selected:'gemini-fixture'};
+
+test('only the Google account tunnel admits the exact userinfo host on port 443',async t=>{
+  const upstream=createServer(socket=>socket.resume());
+  const tunnels=[];
+  t.after(async()=>{
+    await Promise.all(tunnels.map(tunnel=>tunnel.close()));
+    await new Promise(resolve=>upstream.close(resolve));
+  });
+  upstream.listen(0,'127.0.0.1');
+  await once(upstream,'listening');
+  const resolved=[];
+  const options={
+    lookupImpl:async host=>{resolved.push(host);return [{family:4,address:'93.184.216.34'}];},
+    connectImpl:()=>connect({host:'127.0.0.1',port:upstream.address().port}),
+  };
+  const account=await listenGoogleAccountTunnel(options);
+  tunnels.push(account);
+  const runtime=await listenNativeProviderTunnel('google',options);
+  tunnels.push(runtime);
+  const claude=await listenNativeProviderTunnel('claude',options);
+  tunnels.push(claude);
+  async function connectStatus(tunnel,authority){
+    const req=request({host:'127.0.0.1',port:tunnel.port,method:'CONNECT',path:authority,agent:false});
+    const connected=once(req,'connect');
+    req.end();
+    const [response,socket]=await connected;
+    socket.destroy();
+    return response.statusCode;
+  }
+  assert.equal(await connectStatus(account,'www.googleapis.com:443'),200);
+  assert.equal(await connectStatus(account,'oauth2.googleapis.com:443'),200);
+  for(const scope of [runtime,claude])assert.equal(await connectStatus(scope,'www.googleapis.com:443'),403);
+  for(const authority of ['drive.googleapis.com:443','www.googleapis.com.example.invalid:443','www.googleapis.com:80']){
+    assert.equal(await connectStatus(account,authority),403);
+  }
+  assert.deepEqual(resolved,['www.googleapis.com','oauth2.googleapis.com']);
+});
+
 function service(){
   const connection={signedIn:true,identity};
   const subject=new GoogleProviderService({},{account:()=>connection,installation:()=>({version:'1.6.2'})});

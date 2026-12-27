@@ -14,7 +14,7 @@ import {
   Send,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import dynamic from "next/dynamic";
 import { useChatAttachments } from "./useChatAttachments";
 import { readDraftSession, writeDraftSession,composeDraftSubject,composeDraftFactoryIntent,newAgentRequest,requestedFactoryIntent,type DraftFactorySelection,type DraftProviderSelection } from "@/lib/codex-chat/draft-session";
@@ -24,6 +24,7 @@ import {FactoryChatSelector} from './FactoryChatSelector';
 import {DIRECT_CHAT_TRANSPORT,DIRECT_AGENT_TRANSPORT,PROVIDER_LABELS,TASK_TRANSPORTS,supportsDirectChat,type ProviderConnectorId} from '@/lib/settings/provider-profile';
 import {factoryChatModelAdvice} from '@/lib/codex-chat/factory-model-advice';
 import {NewChatProviderSelector} from './NewChatProviderSelector';
+import {SwitchExecutor,type BranchControl} from './SwitchExecutor';
 import { AttachmentLinks, DraftAttachments } from "./ChatAttachments";
 import { TaskChatControls, type TaskChatComposerHandle } from "./TaskChatControls";
 import { ActivityFeed } from "./ActivityFeed";
@@ -64,11 +65,13 @@ import type {
   AcceptedTurn,
   ChatEvent,
   ChatItemView,
+  MessageView,
   CreatedThreadTurn,
   RuntimeStatus,
   ThreadDetail,
   ThreadPage,
   ThreadSummary,
+  TaskChatMessageReceipt,
   TurnPage,
   TurnView,
   ThreadGoalView,
@@ -310,8 +313,12 @@ export function CodexChatPage() {
   const activeGroupRef = useRef<ChatGroup>("my_chats");
   const selectedByGroupRef = useRef<Record<ChatGroup, string | null>>({ my_chats: null, voice_work: null });
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
+  const [initialRouteReady, setInitialRouteReady] = useState(false);
   const [detail, setDetail] = useState<ThreadDetail | null>(null);
   const [turns, setTurns] = useState<TurnView[]>([]);
+  const branchControl=useRef<BranchControl>(null);
+  const [branchLabel,setBranchLabel]=useState('Create branch');
+  useEffect(()=>{if(navigator.language.toLowerCase().startsWith('ru'))setBranchLabel('Создать ветку');},[]);
   const [draftsByChat, setDraftsByChat] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -346,7 +353,7 @@ export function CodexChatPage() {
   const [recovering, setRecovering] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [goalRevision, setGoalRevision] = useState(0);
-  const [budgetNotice, setBudgetNotice] = useState<{ chatId: string; text: string } | null>(null);
+  const [composerNotice, setComposerNotice] = useState<{ chatId: string; text: string } | null>(null);
   const [historyState, setHistoryState] = useState<HistoryState>("idle");
   const [historyHasImages, setHistoryHasImages] = useState(false);
   const [olderCursor, setOlderCursor] = useState<string | null>(null);
@@ -473,6 +480,15 @@ export function CodexChatPage() {
     setPendingDeliveries(next);
     saveSessionRef.current();
   }, []);
+  const clearDeliveredAttachments = attachmentDraft.clear;
+  const confirmPendingDelivery = useCallback((delivery: PendingDelivery) => {
+    const { chatId, clientMessageId } = delivery;
+    if (pendingDeliveriesRef.current[chatId]?.clientMessageId !== clientMessageId) return;
+    setPendingForChat(chatId, null);
+    clearDeliveredAttachments(chatId, delivery.attachments);
+    updateDraftForChat(chatId, current => current.trim() === delivery.text ? "" : current);
+    setError(current => current?.source === "turn" && current.chatId === chatId ? null : current);
+  }, [setPendingForChat, clearDeliveredAttachments, updateDraftForChat]);
 
   saveSessionRef.current = () => {
     if(!sessionLoadedRef.current)return;
@@ -672,6 +688,7 @@ export function CodexChatPage() {
       beginNavigation(requested, "direct_link", { context: consumeTaskChatHandoff(requested) });
       setSelectedChatId(requested);
     }
+    setInitialRouteReady(true);
   }, [beginNavigation]);
 
   useEffect(() => {
@@ -732,6 +749,8 @@ export function CodexChatPage() {
           olderRequestRef.current = null;
           expandedHistoryRef.current = false;
           setOlderCursor(null); setOlderError(null); setOlderLoading(false);
+          setRuntime(null);
+          void refreshRuntime().catch(()=>{});
         }
         conversationRouteRef.current = {chatId,revision};
         setDetail(response.data);
@@ -744,7 +763,7 @@ export function CodexChatPage() {
         if (selectedChatIdRef.current === chatId) setDetailLoading(false);
       }
     }
-  }, []);
+  }, [refreshRuntime]);
   activityDetailRefreshRef.current = loadThreadDetail;
 
   const loadThreadHistory = useCallback((
@@ -787,10 +806,7 @@ export function CodexChatPage() {
       }
       const pending = pendingDeliveriesRef.current[chatId];
       if (pending && rows.some((turn) => turn.clientMessageId === pending.clientMessageId)) {
-        setPendingForChat(chatId, null);
-        attachmentDraft.clear(chatId, pending.attachments);
-        updateDraftForChat(chatId, (current) => current.trim() === pending.text ? "" : current);
-        setError((current) => current?.source === "turn" && current.chatId === chatId ? null : current);
+        confirmPendingDelivery(pending);
       }
       const renderStarted = performance.now();
       requestAnimationFrame(() => {
@@ -828,7 +844,7 @@ export function CodexChatPage() {
     historyLoadPromises.current.set(chatId, operation);
     void operation.finally(() => { if (historyLoadPromises.current.get(chatId) === operation) historyLoadPromises.current.delete(chatId); }).catch(() => undefined);
     return operation;
-  }, [completeNavigation, setPendingForChat, updateDraftForChat]);
+  }, [completeNavigation, confirmPendingDelivery]);
 
   const loadOlderHistory = async () => {
     const chatId = selectedChatIdRef.current;
@@ -1080,6 +1096,16 @@ export function CodexChatPage() {
   const visibleThreads = useMemo(() => threads.filter((thread) => thread.group === activeGroup && thread.archived === showArchived), [activeGroup, threads, showArchived]);
 
   const displayedDetail = selectionChanging ? null : detail;
+  const pendingBudget = pendingDelivery && !pendingDelivery.attachments?.length &&
+    ["goal_budget", "delivery_budget"].includes(parseBudgetIntent(pendingDelivery.text).kind);
+  const checkEarlierSession = pendingDelivery && "chatId" in pendingDelivery &&
+    displayedDetail?.thread.chatId === pendingDelivery.chatId &&
+    (displayedDetail.conversation?.revision ?? 1) !== (pendingDelivery.expectedConversationRevision ?? 1) && !pendingBudget;
+  function routeMarkersBetween(after:number,through:number) {
+    return displayedDetail?.conversation?.segments?.filter(row=>row.revision>1 && row.revision>after && row.revision<=through).map(row=>
+      <p className="executor-marker" key={row.revision}>Switched to {PROVIDER_LABELS[row.connectorId]} · {row.transport} · {row.modelId}
+        {row.waiting && row.revision===displayedDetail.conversation?.revision?' · Waiting for first message':''}</p>);
+  }
   // A message waiting for a free slot keeps the chat busy, so the next one queues behind it.
   const hasActiveTurn = Boolean(displayedDetail?.activeTurnId || displayedDetail?.controls || displayedDetail?.thread.status === "active") || Boolean(displayedDetail?.queued?.some(row => row.state === "queued" || row.state === "dispatching")) || displayedTurns.some((turn) => turn.status === "queued" || turn.status === "in_progress" || turn.status === "waiting_for_approval" || turn.status === "waiting_for_input");
   const workingLabel = displayedTurns.some(turn => turn.status === "waiting_for_approval" || turn.status === "waiting_for_input") ? null
@@ -1271,7 +1297,7 @@ export function CodexChatPage() {
         }, { timeoutMs: TURN_START_TIMEOUT_MS });
         setPendingForChat(delivery.chatId, null);
         updateDraftForChat(delivery.chatId, (current) => current.trim() === delivery.text ? "" : current);
-        setBudgetNotice({ chatId: delivery.chatId, text: `Task budget updated: ${response.data.tokensUsed?.toLocaleString()} / ${response.data.tokenBudget?.toLocaleString()} tokens.${intent.resume ? " Continuation requested." : ""}` });
+        setComposerNotice({ chatId: delivery.chatId, text: `Task budget updated: ${response.data.tokensUsed?.toLocaleString()} / ${response.data.tokenBudget?.toLocaleString()} tokens.${intent.resume ? " Continuation requested." : ""}` });
         setGoalRevision(value => value + 1);
         return;
       }
@@ -1283,7 +1309,7 @@ export function CodexChatPage() {
         setPendingForChat(delivery.chatId, null);
         updateDraftForChat(delivery.chatId, current => current.trim() === delivery.text ? "" : current);
         const result = response.data.receipts.find(receipt => receipt.requestId === delivery.clientMessageId);
-        setBudgetNotice({ chatId: delivery.chatId, text: `Build ${response.data.agentName}: confirmed usage ${response.data.budget.tokensUsed.toLocaleString("en-US")} / ${response.data.budget.maxTokens.toLocaleString("en-US")} tokens. ${result?.status === "failed" || result?.status === "interrupted" ? "The saved action must be reconciled before continuing." : intent.resume ? "Continuation of this build has been requested." : "Budget reconciled; continuation is a separate action."}` });
+        setComposerNotice({ chatId: delivery.chatId, text: `Build ${response.data.agentName}: confirmed usage ${response.data.budget.tokensUsed.toLocaleString("en-US")} / ${response.data.budget.maxTokens.toLocaleString("en-US")} tokens. ${result?.status === "failed" || result?.status === "interrupted" ? "The saved action must be reconciled before continuing." : intent.resume ? "Continuation of this build has been requested." : "Budget reconciled; continuation is a separate action."}` });
         return;
       }
       const response = await api<AcceptedTurn>(`/api/codex-chat/v1/threads/${encodeURIComponent(delivery.chatId)}/turns`, {
@@ -1300,11 +1326,14 @@ export function CodexChatPage() {
       if (!acceptedTurn && selectedChatIdRef.current === delivery.chatId) void loadThreadDetail(delivery.chatId);
       void refreshThreads();
     } catch (cause) {
-      if (deliveryMayBeUnknown(cause) || (budgetCommand && cause instanceof ControlCenterRequestError && ["turn_active", "delivery_running", "delivery_unconfirmed"].includes(cause.code))) {
+      const switchedDuringRetry = delivery.status === "delivery_unknown" && cause instanceof ControlCenterRequestError &&
+        ["conversation_revision_conflict", "conversation_message_already_routed"].includes(cause.code);
+      if (switchedDuringRetry || deliveryMayBeUnknown(cause) || (budgetCommand && cause instanceof ControlCenterRequestError && ["turn_active", "delivery_running", "delivery_unconfirmed"].includes(cause.code))) {
         const unknown = { ...delivery, status: "delivery_unknown" as const };
         setPendingForChat(delivery.chatId, unknown);
         setError({
-          message: budgetCommand ? "The budget change is unconfirmed. Check the same request before making another change." : "The connection ended before delivery could be confirmed. Check history before retrying the same message.",
+          message: switchedDuringRetry ? "The executor changed. Check delivery in the original session." :
+            budgetCommand ? "The budget change is unconfirmed. Check the same request before making another change." : "The connection ended before delivery could be confirmed. Check history before retrying the same message.",
           source: "turn",
           kind: cause instanceof ControlCenterRequestError && cause.kind !== "api" ? "backend_offline" : "turn_failed",
           chatId: delivery.chatId,
@@ -1397,7 +1426,7 @@ export function CodexChatPage() {
       setError({ message: intent.kind === "clarification" ? intent.message : "Select the task with the intended budget and send the command without attachments.", source: "mutation", kind: "request_failed", chatId, retryable: false });
       return;
     }
-    setBudgetNotice(null);
+    setComposerNotice(null);
     if (!chatId) {
       const draftId = newDraftIdRef.current;
       let subject:ChatSubject|null,factoryIntent:FactoryIntent|null;try{subject=composeDraftSubject(factorySelectionsRef.current[draftId]);factoryIntent=composeDraftFactoryIntent(factorySelectionsRef.current[draftId]);}catch{return;}
@@ -1426,7 +1455,7 @@ export function CodexChatPage() {
       await deliverNewChatMessage({
         ...snapshot,
         connectorId,
-        ...(supportsDirectChat(connectorId)?{transport:runtime.selected.transport || TASK_TRANSPORTS[connectorId]}:{}),
+        ...(connectorId==='cursor' || connectorId==='deepseek' || supportsDirectChat(connectorId)?{transport:runtime.selected.transport || TASK_TRANSPORTS[connectorId]}:{}),
         ...(subject?{subject}:{}),
         ...(factoryIntent?{factoryIntent,workspace:{mode:'read-only' as const}}:{workspace:{mode:workspaceMode,...(workspaceBase ? {baseRevision:workspaceBase} : {})}}),
         clientThreadId: creationId,
@@ -1443,7 +1472,7 @@ export function CodexChatPage() {
     setDeliveryCheck(chatId, null);
     const delivery: PendingDelivery = {
       chatId,
-      expectedConversationRevision: detail?.thread.chatId === chatId ? detail.conversation?.revision : undefined,
+      expectedConversationRevision: (detail?.thread.chatId === chatId ? detail.conversation?.revision : undefined) ?? 1,
       clientMessageId: crypto.randomUUID(),
       text,
       attachments: attachmentIds,
@@ -1479,16 +1508,34 @@ export function CodexChatPage() {
     setRecovering(true);
     try {
       await checkControlCenterHealth();
-      await refreshRuntime();
       if (["goal_budget", "delivery_budget"].includes(parseBudgetIntent(delivery.text).kind) && !delivery.attachments?.length) {
+        await refreshRuntime();
         await deliverMessage(delivery);
+        return;
+      }
+      const originalRevision = delivery.expectedConversationRevision ?? 1;
+      const path = `/api/task-chat/v2/threads/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(delivery.clientMessageId)}`;
+      const { receipt } = (await api<{ receipt: TaskChatMessageReceipt | null }>(path)).data;
+      if (pendingDeliveriesRef.current[chatId]?.clientMessageId !== delivery.clientMessageId) return;
+      if (receipt) {
+        if (delivery.expectedConversationRevision !== undefined && receipt.revision !== originalRevision) {
+          setError({source:"turn",kind:"turn_failed",chatId,message:"The saved receipt belongs to a different executor revision. The draft is saved for review."});
+          return;
+        }
+        confirmPendingDelivery(delivery);
+        setComposerNotice({ chatId, text: `Message delivery confirmed in the original ${PROVIDER_LABELS[receipt.connectorId]} session.` });
         return;
       }
       const nextDetail = await loadThreadDetail(delivery.chatId);
       await loadThreadHistory(delivery.chatId, nextDetail);
       const unresolved = pendingDeliveriesRef.current[delivery.chatId];
       if (!unresolved || unresolved.clientMessageId !== delivery.clientMessageId) return;
-      await deliverMessage(delivery);
+      if ((nextDetail.conversation?.revision ?? 1) !== originalRevision) {
+        setError({source:"turn",kind:"turn_failed",chatId,message:"Delivery to the original executor is still unconfirmed. The draft is saved. Check again when its history is available."});
+        return;
+      }
+      await refreshRuntime();
+      await deliverMessage({ ...delivery, expectedConversationRevision: originalRevision });
     } catch (cause) {
       setError(failure(cause, "Delivery could not be reconciled.", "turn", delivery.chatId));
     } finally {
@@ -1625,6 +1672,15 @@ export function CodexChatPage() {
     finally { setArchiveBusy(false); }
   };
 
+  const canChooseExecutor=displayedDetail && displayedDetail.thread.origin==='chat' && displayedDetail.thread.group==='my_chats' &&
+    !displayedDetail.thread.archived && !displayedDetail.factoryControl?.available && !displayedDetail.voiceWorkflow;
+  function branchAction(turn:TurnView,message:MessageView,id:string|null) {
+    if(!canChooseExecutor || message.status!=='completed' || message.phase==='commentary' ||
+      !['completed','interrupted','failed'].includes(turn.status))return null;
+    return <button type="button" className="codex-text-action" onClick={()=>branchControl.current?.open({
+      turnId:turn.turnId,messageId:id,role:message.role,preview:message.markdown.slice(0,180),
+      ...(id===null && !turn.conversation && message===turn.userMessage && turn.history?.firstUserItemId?{headerItemId:turn.history.firstUserItemId}:{})})}>{branchLabel}</button>;
+  }
   const history = (
     <div className="codex-history-content">
       <div className="codex-history-title-row">
@@ -1696,8 +1752,27 @@ export function CodexChatPage() {
               {runtime?.selected.sandboxMode ? ` · ${runtime.selected.sandboxMode.replaceAll("_", " ")}` : ""}
             </p>
           </div>
+          {displayedDetail && canChooseExecutor && <SwitchExecutor key={displayedDetail.thread.chatId} branchControl={branchControl}
+              detail={displayedDetail} runtime={runtime} draft={draft} attachments={attachmentDraft.items.map(row=>({kind:row.view?.kind || (row.file.type.startsWith('image/')?'image':'file'),size:row.view?.size ?? row.file.size}))}
+              blocked={sending || attachmentsIncomplete || annotationBusy || Boolean(pendingDelivery || displayedDetail.activeTurnId || displayedDetail.controls ||
+                displayedDetail.pendingRequests.length || displayedDetail.queued?.length || displayedDetail.thread.activeFlags.length || draftSubmissionLocks[draftKey]) ||
+                displayedDetail.continuationState!=='continuation_enabled'} onBranch={(id,copyDraft)=>{
+                if(selectedChatIdRef.current!==displayedDetail.thread.chatId)return;
+                if(copyDraft && !draftsByChatRef.current[id])updateDraftForChat(id,draftsByChatRef.current[displayedDetail.thread.chatId] || '');
+                saveSessionRef.current();
+                beginNavigation(id,'history_row',{selected:true});setSelectedChatId(id);selectedByGroupRef.current.my_chats=id;
+                const url=new URL(window.location.href);url.searchParams.set('chat',id);url.searchParams.set('group','my_chats');
+                window.history.pushState(null,'',url);void refreshThreads();
+              }} onReload={async()=>{
+                const id=displayedDetail.thread.chatId;
+                const next=await loadThreadDetail(id);
+                if(selectedChatIdRef.current===id)await Promise.all([loadThreadHistory(id,next),refreshRuntime(),refreshThreads()]);
+              }}/>}
           <span className={`codex-connection ${connection}`} title={`Event stream: ${connection}`}><span /></span>
         </header>
+      {displayedDetail?.conversation?.parent && <p className="codex-inline-notice">Branched from <a href={'?group=my_chats&chat='+encodeURIComponent(displayedDetail.conversation.parent.chatId)}>parent thread</a>
+        {displayedDetail.conversation.parent.point?' · '+(displayedDetail.conversation.parent.point.role==='user'?'You':'Assistant')+' · '+displayedDetail.conversation.parent.point.preview:
+          ' at verified event '+displayedDetail.conversation.parent.event+'.'}</p>}
 
       {admissionPaused&&<div className="codex-inline-notice info" role="status">New task starts are paused for an update. Drafts and existing task controls remain available.</div>}
       {admissionCounts?<div className="codex-admission-status" aria-label="Task capacity"><span>{admissionCounts.active}/{admissionCounts.capacity} task slots in use</span><span>{admissionCounts.queued} queued</span>{admissionCounts.waitingForOperator?<span>{admissionCounts.waitingForOperator} waiting for operator</span>:null}{admissionCounts.unknown?<span>{admissionCounts.unknown} awaiting execution confirmation</span>:null}</div>:null}
@@ -1751,7 +1826,7 @@ export function CodexChatPage() {
           active={displayedDetail.thread.status === "active" || Boolean(displayedDetail.activeTurnId) || sending}
           editable={!displayedDetail.thread.archived && displayedDetail.continuationState === "continuation_enabled"} />
         </div> : null}
-        {budgetNotice?.chatId === selectedChatId ? <div className="codex-attachment-notice" role="status">{budgetNotice.text}</div> : null}
+        {composerNotice?.chatId === selectedChatId ? <div className="codex-attachment-notice" role="status">{composerNotice.text}</div> : null}
         <div className={`codex-transcript ${transcriptStale ? "stale" : ""}`} ref={transcriptRef} role="log" aria-live="polite" aria-label="Task Chat messages" aria-busy={historyBusy || connection === "connecting"}>
           <div ref={transcriptContentRef} className="codex-transcript-content">
           {loading && !selectedChatId ? <div className="codex-empty-state"><LoaderCircle className="spin" size={28} /><h2>Loading Task Chat</h2></div> : null}
@@ -1797,21 +1872,25 @@ export function CodexChatPage() {
             {olderError ? <span role="status"><span>{olderError}</span> <button type="button" onClick={() => { expandedHistoryRef.current = false; setOlderError(null); void retryNow(); }}>Refresh history position</button></span> : null}
             <button type="button" className="codex-text-action" onClick={() => void loadOlderHistory()} disabled={olderLoading}>{olderLoading ? "Loading earlier messages…" : "Load earlier messages"}</button>
           </div> : null}
-          {displayedTurns.map((turn) => (turn.history || turn.conversation) && selectedChatId ? <HistoryTurn key={turn.turnId} chatId={selectedChatId} turn={turn} /> : (
+          {displayedTurns.map((turn,index) => <Fragment key={turn.turnId}>
+            {routeMarkersBetween(index ? displayedTurns[index-1].conversation?.revision || 1 : olderCursor ? (turn.conversation?.revision || 1)-1 : 1,turn.conversation?.revision || 1)}
+            {(turn.history || turn.conversation) && selectedChatId ? <HistoryTurn chatId={selectedChatId} turn={turn} branchAction={branchAction} /> : (
             <section className="codex-turn" key={turn.turnId} aria-label={`Turn ${turn.status}`}>
               <article className="codex-message codex-user-message" data-scroll-anchor={`${turn.turnId}:user`}>
                 <div className="codex-message-label">You</div>
                 <CodexMarkdown markdown={turn.userMessage.markdown} />
                 {turn.userMessage.attachments?.length ? <AttachmentLinks files={turn.userMessage.attachments} /> : null}
+                {branchAction(turn,turn.userMessage,null)}
               </article>
               <div className="codex-turn-items">
-                {turn.items.filter(item => (item.kind === "assistant_message" && item.message.phase !== "commentary") || item.kind === "user_message").map(item => <div key={item.id} data-scroll-anchor={`${turn.turnId}:${item.id}`}><ActivityItem item={item} chatId={selectedChatId || ""} completed={turn.status === "completed"} /></div>)}
+                {turn.items.map(item => (item.kind === "assistant_message" && item.message.phase !== "commentary") || item.kind === "user_message" ? <div key={item.id} data-scroll-anchor={`${turn.turnId}:${item.id}`}><ActivityItem item={item} chatId={selectedChatId || ""} completed={turn.status === "completed"} />{branchAction(turn,item.message,item.id)}</div> : null)}
                 <ActivityFeed status={turn.status} items={turn.items.filter(item => item.kind === "assistant_message" ? item.message.phase === "commentary" : item.kind !== "user_message")} renderItem={item => <ActivityAction item={item} />} />
                 <CopyResponse turn={turn} />
                 {turn.error ? <div className="codex-inline-notice error">{turn.error.message}</div> : null}
               </div>
             </section>
-          ))}
+          )}</Fragment>)}
+          {routeMarkersBetween(displayedTurns.at(-1)?.conversation?.revision || 1,displayedDetail?.conversation?.revision || 1)}
           </div>
         </div>
 
@@ -1833,8 +1912,9 @@ export function CodexChatPage() {
               <span>
                 {!selectedChatId && pendingNewChatDelivery
                   ? "First-message delivery is unknown. The same idempotent create request will be reconciled before anything new is sent."
-                  : ["goal_budget", "delivery_budget"].includes(parseBudgetIntent(pendingDelivery.text).kind)
+                  : pendingBudget
                     ? "Budget confirmation is pending. Check the saved request to avoid adding tokens twice."
+                    : checkEarlierSession ? "The executor changed. Check whether the original session accepted your message."
                     : "Delivery is unknown. History will be checked first; Task Chat will never replay this turn automatically."}
                 {deliveryCheck?.state === "not_found" || deliveryCheck?.state === "failed" ? <span role="status" className="codex-delivery-check-result">
                   {deliveryCheck.state === "not_found"
@@ -1847,7 +1927,7 @@ export function CodexChatPage() {
                   {deliveryCheck?.state === "checking" ? "Checking history…" : "Check history"}
                 </button> : null}
                 <button type="button" onClick={() => void retryUnknownDelivery()} disabled={recovering || sending || deliveryCheck?.state === "checking"}>
-                  {recovering ? "Checking…" : "Check and retry same message"}
+                  {recovering ? "Checking…" : checkEarlierSession ? "Check original delivery" : "Check and retry same message"}
                 </button>
               </div>
             </div>
@@ -1905,7 +1985,7 @@ export function CodexChatPage() {
                       : "Ask Pritha…"}
                 rows={3}
                 maxLength={64_000}
-                disabled={Boolean(selectedChatId && historyState !== "ready")}
+                disabled={!initialRouteReady || Boolean(selectedChatId && historyState !== "ready")}
               />
               <WorkingIndicator label={workingLabel} concealed={Boolean(draft)} />
             </div>

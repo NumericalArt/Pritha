@@ -1,4 +1,4 @@
-export type ProviderConnectorId = "codex" | "neuraldeep" | "claude" | "openrouter" | "local" | "deepseek" | "google";
+export type ProviderConnectorId = "codex" | "neuraldeep" | "claude" | "openrouter" | "local" | "deepseek" | "google" | "cursor";
 export type VoiceEngine = "auto" | "openai" | "neuraldeep";
 export type ProviderPreset = { modelId: string; reasoningEffort: string; timeoutMs: number; thinkingBudget?: number; baseUrl?: string; authMode?: "api-key" | "local-cli-session" };
 export type ProviderPresetPatch = Omit<Partial<ProviderPreset>,"thinkingBudget"|"baseUrl"|"authMode"> & {thinkingBudget?:number|null;baseUrl?:string|null;authMode?:ProviderPreset['authMode']|null};

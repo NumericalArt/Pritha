@@ -1,4 +1,4 @@
-import { conversationId, conversationText, type TaskConversations } from "../../../../../scripts/lib/task-conversations.mjs";
+import { conversationId, conversationText, turnWorkload, type TaskConversations } from "../../../../../scripts/lib/task-conversations.mjs";
 import { ChatHistoryError } from "../../../../../scripts/neuraldeep/chat-history-store.mjs";
 import type { TaskChatBackend } from "./driver-types";
 import type { AttachmentView, ChatItemView, MessageView, TurnView } from "./types";
@@ -63,6 +63,13 @@ async function captureTurn(backend: TaskChatBackend, chat: string, session: stri
       const message = messageView(item.message,text,id);
       if (item.kind === "user_message" && native && firstNativeUser) {
         firstNativeUser = false;
+        if(turn.history && 'firstUserItemId' in turn.history){
+          // A native summary can start at a later clarification. The first
+          // original item determines the order when importing the full turn.
+          if(placeholder)user=message;
+          else if(turn.history.firstUserItemId!==item.id)user={...message,id:user.id};
+          return;
+        }
         if (placeholder) { user = message; return; }
         if (message.markdown === user.markdown) return;
       }
@@ -80,13 +87,23 @@ async function captureTurn(backend: TaskChatBackend, chat: string, session: stri
       bodies.set(id,[label,result].filter(Boolean).join("\n\n"));
     } else if (item.kind === "tool") {
       const result = item.contentRef ? toolResult(await fullText(backend,session,item.id,item.contentRef,""),native) : item.summary || "";
-      items.push({...base,kind:"tool",toolName:conversationText(item.toolName),displayName:conversationText(item.displayName),summary:null});
+      items.push({...base,kind:"tool",toolName:conversationText(item.toolName),toolOrigin:item.toolOrigin,displayName:conversationText(item.displayName),summary:null});
       bodies.set(id,conversationText(result));
     } else if (item.kind === "file_change") {
       items.push({...base,kind:"file_change",changes:item.changes.map(change=>({path:conversationText(change.path),operation:change.operation})),diffPreview:null});
       bodies.set(id,conversationText(await fullText(backend,session,item.id,item.contentRef,item.diffPreview || "")));
     }
   }
+  const workload=turnWorkload(turn);
+  await visitItems(backend,session,turn,async item=>{workload.item(item);await capture(item);});
+  if (placeholder && firstNativeUser) gap();
+  const saved: TurnView = {turnId:conversationId("turn",chat,session,turn.turnId),clientMessageId:turn.clientMessageId,
+    status:turn.status,startedAt:turn.startedAt,completedAt:turn.completedAt,userMessage:user,items,pendingRequestIds:[],
+    error:turn.error ? {code:turn.error.code,message:conversationText(turn.error.message)} : null};
+  return {turn:saved,bodies,work:workload.finish()};
+}
+
+async function visitItems(backend:TaskChatBackend,session:string,turn:TurnView,capture:(item:ChatItemView)=>void|Promise<void>) {
   let cursor = turn.history?.itemsRef || null;
   if (turn.history && turn.history.itemsState !== "complete" && !cursor) gap();
   if (cursor) {
@@ -106,11 +123,6 @@ async function captureTurn(backend: TaskChatBackend, chat: string, session: stri
   } else {
     for (const item of turn.items) await capture(item);
   }
-  if (placeholder && firstNativeUser) gap();
-  const saved: TurnView = {turnId:conversationId("turn",chat,session,turn.turnId),clientMessageId:turn.clientMessageId,
-    status:turn.status,startedAt:turn.startedAt,completedAt:turn.completedAt,userMessage:user,items,pendingRequestIds:[],
-    error:turn.error ? {code:turn.error.code,message:conversationText(turn.error.message)} : null};
-  return {turn:saved,bodies};
 }
 
 // Drivers page newest-first, in batches ordered oldest-first. Write only in conversation order.
@@ -134,8 +146,16 @@ export async function captureSession(store: TaskConversations, backend: TaskChat
       if (mode === "seal" && !finishedTurn(turn.status)) {
         throw new ChatHistoryError("conversation_session_busy","Wait for the current turn to finish before switching.");
       }
+      if(mode==='seal' && /unknown|unconfirmed/.test(turn.error?.code || ''))
+        throw new ChatHistoryError('workspace_handoff_unknown','Reconcile the unfinished operation before choosing a continuation.');
       if (saved && finishedTurn(saved.status as TurnView["status"])) {
         if (saved.status !== turn.status) gap();
+        const local=conversationId('turn',chat,session,turn.turnId);
+        if(mode==='seal' && !store.handoffs.hasWork(chat,local)){
+          const workload=turnWorkload(turn);
+          await visitItems(backend,session,turn,item=>workload.item(item));
+          store.handoffs.recordWork(chat,local,workload.finish());
+        }
         if (mode === "active") { reachedSaved = true; break; }
       } else batch.push(turn);
     }
@@ -152,6 +172,7 @@ export async function captureSession(store: TaskConversations, backend: TaskChat
       if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) usage[key] = n;
     }
     store.saveTurn(chat,revision,session,turn.turnId,result.turn,result.bodies,{usage});
+    if(finishedTurn(turn.status))store.handoffs.recordWork(chat,result.turn.turnId,result.work);
   }
   if (mode !== "destination" && backend.workspaceObservations) {
     for (const source of mode === "seal" ? turnIds : pages.flat().map(turn=>turn.turnId)) {

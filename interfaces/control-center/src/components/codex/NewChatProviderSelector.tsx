@@ -17,7 +17,8 @@ export function supportedEffort(effortIds:string[],current:string|undefined,mode
 
 /** Per-draft selection. Reading readiness or choosing here never writes global
  * settings or changes the binding of an existing chat. */
-export function NewChatProviderSelector({value,runtime,runtimeCurrent=false,disabled,onChange}:{value?:DraftProviderSelection;runtime:RuntimeStatus|null;runtimeCurrent?:boolean;disabled:boolean;onChange:(value:DraftProviderSelection)=>void}){
+export function NewChatProviderSelector({value,runtime,runtimeCurrent=false,disabled,onChange,purpose='new'}:{value?:DraftProviderSelection;runtime:RuntimeStatus|null;runtimeCurrent?:boolean;disabled:boolean;onChange:(value:DraftProviderSelection)=>void;purpose?:'new'|'switch'}){
+  const switching=purpose==='switch',label=switching?'Destination':'New chat';
   const [settings,setSettings]=useState<ProviderSettings|null>(null),[ready,setReady]=useState<ProviderConnectorId[]>([]),[checked,setChecked]=useState(false);
   const [textOnly,setTextOnly]=useState<ProviderConnectorId[]>([]);
   const [directOnly,setDirectOnly]=useState<ProviderConnectorId[]>([]);
@@ -35,7 +36,7 @@ export function NewChatProviderSelector({value,runtime,runtimeCurrent=false,disa
   useEffect(()=>{let controller=new AbortController();void load(controller.signal);const focus=()=>{controller.abort();controller=new AbortController();void load(controller.signal);};window.addEventListener('focus',focus);return()=>{controller.abort();window.removeEventListener('focus',focus);};},[load]);
   const connectorId=value?.connectorId || runtime?.connectorId || settings?.taskChat?.connectorId || settings?.activeConnectorId || 'codex';
   const transport=value?.transport || (runtime?.connectorId===connectorId?runtime.selected.transport:undefined) || (settings?.taskChat?.connectorId===connectorId?settings.taskChat.transport:TASK_TRANSPORTS[connectorId]);
-  const requestedSelection:DraftProviderSelection={connectorId,...(supportsDirectChat(connectorId)?{transport}:{}),...(runtime?.selected?.modelId?{modelId:runtime.selected.modelId}:{}),...(runtime?.selected?.effortId?{effortId:runtime.selected.effortId}:{}),...(connectorId==='codex' && runtime?.selected?.serviceTierId?{serviceTierId:runtime.selected.serviceTierId}:{}),...value};
+  const requestedSelection:DraftProviderSelection={connectorId,...(connectorId==='cursor' || supportsDirectChat(connectorId)?{transport}:{}),...(runtime?.selected?.modelId?{modelId:runtime.selected.modelId}:{}),...(runtime?.selected?.effortId?{effortId:runtime.selected.effortId}:{}),...(connectorId==='codex' && runtime?.selected?.serviceTierId?{serviceTierId:runtime.selected.serviceTierId}:{}),...value};
   const visibleProviders = PROVIDER_CONNECTOR_IDS.filter(id => id === connectorId || ready.includes(id));
   const models=Array.isArray(runtime?.models)?runtime.models.filter(row=>row.id):[];
   // A ready preview belongs to this draft selection (the parent rejects stale
@@ -56,11 +57,12 @@ export function NewChatProviderSelector({value,runtime,runtimeCurrent=false,disa
   // it and stopped for an approval (observed 2026-11-15). Pick the nearest
   // offered level once the model's capabilities are known.
   const offeredEffort=model && effortIds.length?supportedEffort(effortIds,selection.effortId,model.defaultEffortId):selection.effortId;
-  useEffect(()=>{if(!disabled && model && offeredEffort && offeredEffort!==selection.effortId)onChange({...selection,effortId:offeredEffort});},[disabled,model,offeredEffort,selection,onChange]);
+  useEffect(()=>{if(!switching && !disabled && model && offeredEffort && offeredEffort!==selection.effortId)onChange({...selection,effortId:offeredEffort});},[switching,disabled,model,offeredEffort,selection,onChange]);
   function chooseProvider(next:ProviderConnectorId){
-    if(!ready.includes(next) || !settings)return;
+    if(!settings || !switching && !ready.includes(next))return;
     const preset=settings.providerPresets[next];
     const nextSelection:DraftProviderSelection={connectorId:next,...(preset.modelId?{modelId:preset.modelId}:{}),effortId:preset.reasoningEffort};
+    if(switching || next==='cursor' || next==='deepseek')nextSelection.transport=TASK_TRANSPORTS[next];
     if(supportsDirectChat(next)){
       const assigned=settings.taskChat?.connectorId===next?settings.taskChat.transport:undefined;
       const recommended=next==='local' || directOnly.includes(next)?DIRECT_AGENT_TRANSPORT:TASK_TRANSPORTS[next];
@@ -75,26 +77,38 @@ export function NewChatProviderSelector({value,runtime,runtimeCurrent=false,disa
         transport:textOnly.includes('local')?DIRECT_CHAT_TRANSPORT:DIRECT_AGENT_TRANSPORT});
     }
   },[value,disabled,settings,connectorId,ready,textOnly,onChange]);
-  return <div className="new-chat-provider-selector" aria-label="New chat provider settings">
-    <label>Provider<select aria-label="New chat provider" value={connectorId} disabled={disabled || !settings || !checked} onChange={event=>chooseProvider(event.currentTarget.value as ProviderConnectorId)}>
-      {visibleProviders.map(id => (
-        <option key={id} value={id} disabled={!ready.includes(id)}>
-          {PROVIDER_LABELS[id]}{!ready.includes(id) && (checked ? ' · not ready' : ' · checking')}
+  return <div className="new-chat-provider-selector" aria-label={label+' provider settings'}>
+    <label>Provider<select aria-label={label+' provider'} value={connectorId} disabled={disabled || !settings || !checked} onChange={event=>chooseProvider(event.currentTarget.value as ProviderConnectorId)}>
+      {(switching ? PROVIDER_CONNECTOR_IDS : visibleProviders).map(id => (
+        <option key={id} value={id} disabled={!switching && !ready.includes(id)}>
+          {PROVIDER_LABELS[id]}{!ready.includes(id) && (switching ? ' · check connection' : checked ? ' · not ready' : ' · checking')}
         </option>
       ))}
     </select></label>
-    {supportsDirectChat(connectorId)?<label>Transport<select aria-label="New chat transport" value={transport} disabled={disabled} onChange={event=>onChange({...selection,transport:event.currentTarget.value})}>
+    {connectorId==='deepseek'?<label>Transport<select aria-label={label+' transport'} value={transport} disabled={disabled} onChange={event=>onChange({...selection,transport:event.currentTarget.value})}>
+      <option value="codex-cli">Codex CLI</option><option value="deepseek-harness">DeepSeek Harness · ACP</option></select></label>:null}
+    {(connectorId==='cursor' || switching && connectorId!=='deepseek' && !supportsDirectChat(connectorId))?<label>Transport<select aria-label={label+' transport'} value={TASK_TRANSPORTS[connectorId]} disabled>
+      <option value={TASK_TRANSPORTS[connectorId]}>{({cursor:'Grok Build CLI · ACP',codex:'Codex App Server',neuraldeep:'Codex CLI',google:'Antigravity CLI · ACP',claude:'Claude Code'} as Record<string,string>)[connectorId]}</option></select></label>:null}
+    {supportsDirectChat(connectorId)?<label>Transport<select aria-label={label+' transport'} value={transport} disabled={disabled} onChange={event=>onChange({...selection,transport:event.currentTarget.value})}>
       <option value={DIRECT_AGENT_TRANSPORT} disabled={textOnly.includes(connectorId)}>Lightweight agent · Files and commands</option>
-      <option value={DIRECT_CHAT_TRANSPORT}>Lightweight chat · Text only</option>
+      <option value={DIRECT_CHAT_TRANSPORT} disabled={switching}>Lightweight chat · {switching?'No workspace tools':'Text only'}</option>
       <option value={TASK_TRANSPORTS[connectorId]} disabled={directOnly.includes(connectorId)}>Codex CLI · Agent tools</option>
     </select></label>:null}
-    <label>Model<select aria-label="New chat model" value={selection.modelId || ''} disabled={disabled || !runtime || !models.length} onChange={event=>onChange({...selection,modelId:event.currentTarget.value})}>
+    <label>Model<select aria-label={label+' model'} value={selection.modelId || ''} disabled={disabled || !runtime || !models.length} onChange={event=>{
+      const modelId=event.currentTarget.value,next=models.find(row=>row.id===modelId);
+      if(switching && connectorId==='codex' && next){
+        const effortId=supportedEffort(next.effortIds || [],selection.effortId,next.defaultEffortId);
+        const serviceTierId=selection.serviceTierId && next.serviceTierIds?.includes(selection.serviceTierId)?selection.serviceTierId:next.serviceTierIds?.[0];
+        onChange({...selection,modelId,effortId,serviceTierId});return;
+      }
+      onChange({...selection,modelId});
+    }}>
       {!model?<option value={selection.modelId || ''} disabled>{selection.modelId || 'Choose in Settings'}</option>:null}{models.map(row=><option key={row.id} value={row.id}>{row.label}</option>)}
     </select></label>
-    {effortIds.length?<label>Reasoning<select aria-label="New chat reasoning" value={selection.effortId || ''} disabled={disabled} onChange={event=>onChange({...selection,effortId:event.currentTarget.value})}>
+    {!switching && effortIds.length?<label>Reasoning<select aria-label="New chat reasoning" value={selection.effortId || ''} disabled={disabled} onChange={event=>onChange({...selection,effortId:event.currentTarget.value})}>
       {!effortIds.includes(selection.effortId || '')?<option value={selection.effortId || ''} disabled>{selection.effortId || 'Choose'} · unsupported</option>:null}{effortIds.map(id=><option key={id} value={id}>{id==='default'?'Model default':id==='none'?'Off':id}</option>)}
     </select></label>:null}
-    {connectorId==='codex' && serviceTierIds.length?<label>Service tier<select aria-label="New chat service tier" value={selection.serviceTierId || ''} disabled={disabled} onChange={event=>onChange({...selection,serviceTierId:event.currentTarget.value})}>{!serviceTierIds.includes(selection.serviceTierId || '')?<option value="" disabled>Choose</option>:null}{serviceTierIds.map(id=><option key={id} value={id}>{id}</option>)}</select></label>:null}
+    {!switching && connectorId==='codex' && serviceTierIds.length?<label>Service tier<select aria-label="New chat service tier" value={selection.serviceTierId || ''} disabled={disabled} onChange={event=>onChange({...selection,serviceTierId:event.currentTarget.value})}>{!serviceTierIds.includes(selection.serviceTierId || '')?<option value="" disabled>Choose</option>:null}{serviceTierIds.map(id=><option key={id} value={id}>{id}</option>)}</select></label>:null}
     <a href="/settings#providers">Configure providers</a>
     {parallelLimits[connectorId]?<small className="provider-parallel-limit">Provider parallel limit: {parallelLimits[connectorId]}</small>:null}
     {steerTurn===undefined?null:<small className="provider-steer-hint" role="note" data-testid="new-chat-steer-hint">While a turn is running, <strong>Queue</strong> puts your text in the queue for the next turn{steerTurn?<>. <strong>Steer now</strong> passes a clarification into the current turn</>:null}.</small>}

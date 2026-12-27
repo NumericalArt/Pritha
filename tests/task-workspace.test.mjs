@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync,mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync,rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { ExecutionCoordinator } from '../scripts/lib/execution-coordinator.mjs';
 import { prepareAgentWorkspaceTarget, scopedAgentWorkspace, inspectTaskWorkspace, prepareTaskWorkspace, reviewTaskWorkspace, taskWorkspaceResources, applyTaskWorkspace, cleanupTaskWorkspace } from '../scripts/lib/task-workspace.mjs';
+import {inspectBranchFiles,prepareBranchWorkspace} from '../scripts/lib/task-branch-workspace.mjs';
 import { createHandoffFixture, handoffSetup } from './helpers/task-chat-handoff.mjs';
 
 function fixture() {
@@ -20,6 +21,39 @@ function fixture() {
   const coordinator=new ExecutionCoordinator({stateRoot:state});
   return {source,state,git,coordinator,prepare:id=>prepareTaskWorkspace({coordinator,source,directory:path.join(state,'workspaces'),id}),close(){coordinator.close();rmSync(tmp,{recursive:true,force:true});}};
 }
+
+test('a recovery branch copies the chosen final file states at the parent commit and keeps the parent index',async t=>{
+  const f=fixture();t.after(f.close);
+  const parent=await f.prepare('parent-branch'),cwd=parent.cwd;
+  const git=(...args)=>execFileSync('git',args,{cwd,encoding:'utf8'}).trim();
+  const put=(name,data)=>writeFileSync(path.join(cwd,name),data);
+  put('remove.txt','delete me');put('old.txt','move me');git('add','.');git('commit','-m','parent progress');
+  const head=git('rev-parse','HEAD');assert.notEqual(head,parent.baseRevision);
+  put('file.txt','staged version');git('add','file.txt');put('file.txt','final version');
+  renameSync(path.join(cwd,'old.txt'),path.join(cwd,'renamed.txt'));rmSync(path.join(cwd,'remove.txt'));
+  put('test.mjs','export const expected = true;');put('keep-local.txt','parent only');put('.env','private fixture');
+  symlinkSync(path.join(cwd,'file.txt'),path.join(cwd,'symbolic.txt'));
+  const files=['file.txt','old.txt','renamed.txt','remove.txt','test.mjs'];
+  const review=await inspectBranchFiles(parent,'selected',files);
+  assert.equal(review.head,head);assert.ok(review.excluded>0);
+  assert.ok(!review.files.some(row=>row.name==='symbolic.txt' || row.name==='.env'));
+  await assert.rejects(inspectBranchFiles(parent,'selected',['symbolic.txt']),{code:'branch_files_unavailable'});
+  const make=(id)=>prepareBranchWorkspace(f.coordinator,path.join(f.state,'branches'),parent,id,review,files);
+  const child=await make('complete-branch');
+  assert.equal(child.baseRevision,head);assert.equal(readFileSync(path.join(child.cwd,'file.txt'),'utf8'),'final version');
+  assert.equal(readFileSync(path.join(child.cwd,'renamed.txt'),'utf8'),'move me');
+  for(const name of ['old.txt','remove.txt','keep-local.txt','.env','symbolic.txt'])assert.equal(existsSync(path.join(child.cwd,name)),false);
+  assert.equal(readFileSync(path.join(child.cwd,'test.mjs'),'utf8'),'export const expected = true;');
+  assert.equal(git('show',':file.txt'),'staged version');assert.equal((await make('complete-branch')).cwd,child.cwd);
+  // Changing a selected source prevents publication. Restoring the reviewed
+  // bytes lets the same operation complete its isolated worktree.
+  put('file.txt','changed since preview');
+  await assert.rejects(make('interrupted-branch'),{code:'branch_workspace_changed'});
+  put('file.txt','final version');
+  const resumed=await make('interrupted-branch');
+  assert.equal(readFileSync(path.join(resumed.cwd,'file.txt'),'utf8'),'final version');
+  assert.equal(git('show',':file.txt'),'staged version');
+});
 
 test('Task Chat handoff fixture distinguishes the base, the operator edit and the dirty Codex worktree', t => {
   const f = createHandoffFixture(t);

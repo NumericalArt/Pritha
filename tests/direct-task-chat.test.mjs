@@ -8,12 +8,13 @@ import {ProviderThreadRouting} from '../scripts/lib/provider-thread-routing.mjs'
 import {providerProcessTreesExited} from '../scripts/lib/provider-process-proof.mjs';
 import {taskAssignment} from '../scripts/lib/task-assignments.mjs';
 import {CompatibleProviderService} from '../scripts/openai-compatible/provider-service.mjs';
-import {startDirectChat,directAccountIdentity} from '../scripts/openai-compatible/direct-chat.mjs';
+import {startDirectChat,directAccountIdentity,directToolFramingBytes} from '../scripts/openai-compatible/direct-chat.mjs';
+import {directToolSchemas} from '../scripts/openai-compatible/direct-tools.mjs';
 
 const model='small-text',identity='a'.repeat(64),transport='chat-completions';
-function stream(returned=model,{finish='stop',done=true,usage=true}={}){
+function stream(returned=model,{finish='stop',done=true,usage=true,content='54'}={}){
   const chunk=choices=>({model:returned,id:'response-1',choices});
-  const events=[chunk([{index:0,delta:{role:'assistant',content:'54'},finish_reason:null}]),
+  const events=[chunk([{index:0,delta:{role:'assistant',content},finish_reason:null}]),
     chunk([{index:0,delta:{},finish_reason:finish}])];
   if(usage)events.push({...chunk([]),usage:{prompt_tokens:31,completion_tokens:3,total_tokens:34}});
   return new Response(events.map(event=>'data: '+JSON.stringify(event)+'\n\n').join('')+(done?'data: [DONE]\n\n':''),{headers:{'content-type':'text/event-stream'}});
@@ -132,6 +133,129 @@ test('declining a command keeps its receipt and restricts the model to a final a
   assert.equal(result.ok,true);assert.equal(f.approvals.length,1);
   assert.deepEqual(f.approvals[0].presentation.command,['/bin/echo','test']);assert.equal(f.bodies[1].tool_choice,'none');
   const [receipt]=f.coordinator.listIntents({kind:'provider-tool'});assert.equal(receipt.state,'declined');assert.equal(receipt.processProof,undefined);
+});
+
+test('a resumed Local agent keeps historical commands as reference and sends only the current tool proposal to approval',async t=>{
+  const history=[{role:'user',content:'Run old-command once.'},{role:'assistant',content:'Old command result.'}];
+  const handoff='Pritha Task Chat handoff v1\n'+JSON.stringify({entries:[{role:'assistant',text:'Approved handoff result.'}]});
+  const prompt='Run the current command once.';
+  const f=await agentFixture(t,(_body,n)=>n===1?toolStream('run_command',{argv:['/bin/echo','current']}):stream(),'decline');
+  const opts={...f.options,resume:'saved-session',loadHistory:()=>history,handoffContext:handoff,prompt};
+  const result=await (await startDirectChat(opts,f.deps)).completion;
+  assert.equal(result.ok,true);assert.equal(result.sessionId,'saved-session');
+  assert.deepEqual(f.bodies[0].messages.map(m=>m.role),['system','user']);
+  const [policy,input]=f.bodies[0].messages;
+  for(const sample of [history[0].content,history[1].content,handoff,prompt])assert.ok(!policy.content.includes(sample));
+  assert.deepEqual(input.content.split('\n\n'),['Earlier completed dialogue (JSON)\n'+JSON.stringify(history),handoff,'Current user request\n'+prompt]);
+  assert.equal(f.bodies[0].tool_choice,'auto');
+  assert.deepEqual(f.approvals.map(a=>a.presentation.command),[['/bin/echo','current']]);
+  const continued=f.bodies[1].messages;
+  assert.equal(continued[0].role,'system');
+  assert.match(continued[0].content,/actual results/);
+  assert.notEqual(continued[0].content,policy.content);
+  assert.deepEqual(continued[1],input);
+  assert.equal(continued[2].tool_calls[0].function.name,'run_command');
+  assert.equal(continued[3].tool_call_id,continued[2].tool_calls[0].id);
+  assert.equal(JSON.parse(continued[3].content).status,'declined');
+  assert.equal(f.bodies[1].tool_choice,'none');
+});
+
+test('Local resume budgets escaped dialogue by complete pairs and keeps the selected handoff and current question intact',async t=>{
+  const f=await agentFixture(t,(_body,n)=>n===1?stream():toolStream('keep_answer',{arguments:{}}));
+  const older=[{role:'user',content:'\\'.repeat(64)},{role:'assistant',content:'old answer'}];
+  const recent=[{role:'user',content:'Which file?'},{role:'assistant',content:'résumé.txt'}];
+  const rawBudget=Buffer.byteLength(JSON.stringify([...older,...recent]))-1;
+  const prompt='Which result did we get?',handoffContext='Reviewed summary – no new command requested.';
+  const fixed=directToolFramingBytes(true)+Buffer.byteLength(JSON.stringify(directToolSchemas(f.options.sandbox)));
+  const modelContextTokens=fixed+64+Buffer.byteLength(prompt+handoffContext)+rawBudget;
+  const options={...f.options,resume:'saved-session',prompt,handoffContext,modelContextTokens,maxOutputTokens:64,
+    loadHistory:budget=>{assert.equal(budget,rawBudget);return [...older,...recent];}};
+  assert.equal((await (await startDirectChat(options,f.deps)).completion).ok,true);
+  const input=f.bodies[0].messages.at(-1).content;
+  assert.ok(input.includes(JSON.stringify(recent)));assert.ok(!input.includes('old answer'));
+  assert.ok(input.endsWith(handoffContext+'\n\nCurrent user request\n'+prompt));
+  assert.equal(f.approvals.length,0);assert.equal(f.bodies.length,2);
+  assert.deepEqual(f.bodies[1].messages.map(m=>m.role),['system','user']);
+  assert.deepEqual(JSON.parse(f.bodies[1].messages[1].content.split('\n')[0]),{request:prompt});
+  assert.ok(!JSON.stringify(f.bodies[1]).includes(handoffContext));
+  assert.deepEqual(f.bodies[1].tools.map(t=>t.function.name),['run_command','consult_context','keep_answer']);
+  await assert.rejects(startDirectChat({...options,modelContextTokens:modelContextTokens-rawBudget-1},f.deps),{code:'provider_input_limit'});
+  assert.equal(f.bodies.length,2);
+});
+
+for(const lookup of [false,true])test('a saved Local draft waits for a new approved proposal with '+(lookup?'referenced':'explicit')+' argv',async t=>{
+  const argv=['/bin/echo','current'],prompt=lookup?'Run the previously agreed command.':'Запусти echo current один раз.';
+  const f=await agentFixture(t,(_body,n)=>{
+    if(n===2 && lookup)return toolStream('consult_context',{});
+    if(n===(lookup?3:2))return toolStream('run_command',{argv},{id:'actual'});
+    return stream();
+  },'decline');
+  const options={...f.options,resume:'saved-session',handoffContext:'Reviewed old result.',prompt};
+  assert.equal((await (await startDirectChat(options,f.deps)).completion).ok,true);
+  assert.deepEqual(JSON.parse(f.bodies[1].messages[1].content.split('\n')[0]),{request:prompt});
+  assert.deepEqual(f.bodies.map(body=>body.tool_choice),lookup?['auto','required','required','none']:['auto','required','none']);
+  if(lookup){
+    assert.deepEqual(f.bodies[2].messages,f.bodies[0].messages);
+    assert.deepEqual(f.bodies[2].tools.map(tool=>tool.function.name),['run_command']);
+  }
+  assert.deepEqual(f.approvals.map(a=>a.presentation.command),[argv]);
+  assert.equal(JSON.parse(f.bodies.at(-1).messages.at(-1).content).status,'declined');
+  assert.equal(f.reports.length,lookup?4:3);
+  assert.equal(f.events.filter(e=>e.item?.phase==='final_answer').length,1);
+});
+
+for(const next of ['run_command','keep_answer','text'])test('Local corrects command arguments received as text once, then receives '+next,async t=>{
+  const misplaced=JSON.stringify({argv:['echo','discarded-text-only']});
+  const argv=['echo','operator-approved'];
+  const f=await agentFixture(t,(_body,n)=>{
+    if(n===2 || (n===3 && next==='text'))return stream(model,{content:misplaced});
+    if(n===3)return toolStream(next,next==='run_command'?{argv}:{});
+    return stream();
+  },'decline');
+  const prompt=next==='keep_answer'?'What did the earlier command print?':'Run echo operator-approved.';
+  const result=await (await startDirectChat({...f.options,resume:'saved-session',prompt,handoffContext:'Earlier result.'},f.deps)).completion;
+  assert.deepEqual(f.bodies[2].tools,f.bodies[1].tools);
+  assert.equal(f.bodies[2].tool_choice,'required');
+  assert.deepEqual(JSON.parse(f.bodies[2].messages[1].content.split('\n')[0]),{request:prompt});
+  assert.ok(!JSON.stringify(f.bodies[2]).includes('discarded-text-only'));
+  assert.ok(!JSON.stringify(f.bodies[2]).includes('Earlier result.'));
+  assert.deepEqual(f.approvals.map(a=>a.presentation.command),next==='run_command'?[argv]:[]);
+  assert.equal(f.reports.length,next==='run_command'?4:3);
+  assert.equal(result.ok,next!=='text');
+  if(next==='text'){
+    assert.equal(result.errorCode,'provider_response_incomplete');
+    assert.equal(f.events.some(e=>e.item?.type==='agent_message'),false);
+  }
+});
+
+test('an invalid Local decision or missing forced proposal cannot publish an unverified draft',async t=>{
+  for(const name of ['unknown_decision','consult_context']){
+    const f=await agentFixture(t,(_body,n)=>n===2?toolStream(name,{}):stream());
+    const result=await (await startDirectChat({...f.options,resume:'saved-session',prompt:'Run echo current.'},f.deps)).completion;
+    assert.equal(result.errorCode,'provider_response_incomplete');
+    assert.equal(f.approvals.length,0);
+    assert.equal(f.events.some(e=>e.item?.type==='agent_message'),false);
+  }
+});
+
+test('resumed Local can continue an unfinished task and use the fresh command result',
+  {skip:process.platform!=='darwin' && 'Requires the macOS command sandbox'},async t=>{
+  const argv=['/bin/echo','fresh'];
+  const f=await agentFixture(t,(_body,n)=>{
+    if(n===1)return toolStream('read_file',{path:'note.txt'},{id:'read'});
+    if(n===2)return toolStream('run_command',{argv},{id:'run'});
+    return stream();
+  });
+  writeFileSync(path.join(f.cwd,'note.txt'),'fresh');
+  const options={...f.options,resume:'saved-session',prompt:'Read note.txt, then print its contents with echo.'};
+  assert.equal((await (await startDirectChat(options,f.deps)).completion).ok,true);
+  assert.deepEqual(f.bodies.map(body=>body.tool_choice),['auto','auto','auto']);
+  const firstResult=f.bodies[1].messages.at(-1),commandResult=f.bodies[2].messages.at(-1);
+  assert.equal(firstResult.tool_call_id,'read');
+  assert.equal(commandResult.tool_call_id,'run');
+  const result=JSON.parse(commandResult.content);
+  assert.equal(result.exitCode,0);assert.equal(result.text.trim(),'fresh');
+  assert.deepEqual(f.approvals.map(a=>a.presentation.command),[argv]);
 });
 
 test('incomplete tool streams and undeclared tools cannot dispatch a host action',async t=>{

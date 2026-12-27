@@ -1,7 +1,7 @@
 import {saveMetadata,linuxInstallation} from './linux-state.mjs';
 import {fileURLToPath} from 'node:url';
 import {loadPrithaRuntimeEnv} from '../lib/env.mjs';
-import {listenNativeProviderTunnel} from '../claude/native-tunnel.mjs';
+import {listenGoogleAccountTunnel,listenNativeProviderTunnel} from '../claude/native-tunnel.mjs';
 import {withGuest,installGuestPrograms,installGuestHelpers} from './linux-control.mjs';
 import {guestMetadata,runGuestCommand,verifyLinuxIsolation} from './linux-transport.mjs';
 import {linuxPaths,installLinuxAssets,guestFailure} from './linux-installation.mjs';
@@ -25,7 +25,10 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
         verifyGoogleAgent(init);console.log('Verified the installed Google ACP agent inside the Linux guest.');}});
       console.log(JSON.stringify({models:catalog.models.map(model=>model.id),selected:catalog.selected}));
     }else{
-      tunnel=await listenNativeProviderTunnel('google',{signal:controller.signal});
+      const options={signal:controller.signal};
+      tunnel=action==='login' || action==='status'
+        ? await listenGoogleAccountTunnel(options)
+        : await listenNativeProviderTunnel('google',options);
       const result=await withGuest(p,async()=>{
         if(action==='install')await installGuestPrograms(p);
         else await installGuestHelpers(p);

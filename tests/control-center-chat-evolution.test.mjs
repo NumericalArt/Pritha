@@ -482,6 +482,61 @@ test('unknown turn delivery survives gateway replacement and releases only after
   } finally {f.cleanup();}
 });
 
+test('a provider acknowledgement lost before the first local receipt recovers only the original Codex turn', async () => {
+  const f = await fixtureModules();
+  const native = {id:'receipt-gap-thread',cwd:f.root,status:'idle',turns:[]};
+  const message = {clientMessageId:randomUUID(),input:[{type:'text',text:'Verify the existing worktree once'}]};
+  let dispatches = 0;
+  const accepted = {id:'acknowledged-turn',status:'completed',items:[
+    {type:'userMessage',id:'user',clientId:message.clientMessageId,content:message.input},
+  ]};
+  const connection = {markThreadLoaded(){},ensureThreadLoaded:async()=>{},async request(method){
+    if(method==='thread/start')return {thread:native};
+    if(method==='turn/start'){dispatches++; return {turn:accepted};}
+    return {};
+  }};
+  const first = await coordinatedGateway(f,connection,native);
+  let second;
+  try {
+    const created = await first.createThread({clientThreadId:randomUUID(),source:'chat'});
+    const chat = created.detail.thread.chatId;
+    const key = 'turn:'+chat+':'+message.clientMessageId;
+    const ledger = first.store.execution;
+    const update = ledger.updateIntent.bind(ledger);
+    let interrupted = false;
+    ledger.updateIntent=(id,change,...rest)=>{
+      if(id===key && change.receipt && !interrupted){
+        assert.equal(change.nativeTurnId,accepted.id);
+        interrupted=true;
+        throw new Error('Fixture stopped the first durable receipt write');
+      }
+      return update(id,change,...rest);
+    };
+    await assert.rejects(first.startTurn(chat,message),{code:'fallback_confirmation_required'});
+    assert.ok(interrupted);
+    assert.equal(ledger.getIntent(key).state,'unknown');
+    assert.ok(!ledger.getIntent(key).receipt);
+    assert.ok(!(await first.store.get(chat)).messageReceipts[message.clientMessageId]);
+    second=await coordinatedGateway(f,connection,native);
+    // Same words under a different client ID cannot release the original claim.
+    native.turns.push({...accepted,id:'other-turn',items:[{...accepted.items[0],clientId:randomUUID()}]});
+    await assert.rejects(second.startTurn(chat,message),{code:'turn_active'});
+    assert.equal(dispatches,1);
+    assert.ok(!second.store.execution.getIntent(key).receipt);
+    native.turns.push(accepted);
+    const result=await second.startTurn(chat,message);
+    assert.equal(result.replayed,true);
+    assert.equal(result.accepted.turn.clientMessageId,message.clientMessageId);
+    const receipt=(await second.store.get(chat)).messageReceipts[message.clientMessageId];
+    assert.equal(receipt.nativeTurnId,accepted.id);
+    assert.equal(result.accepted.turn.turnId,receipt.turnId);
+    assert.equal((await second.startTurn(chat,message)).replayed,true);
+    await assert.rejects(second.startTurn(chat,{...message,input:[{type:'text',text:'Changed work'}]}),{code:'idempotency_conflict'});
+    assert.equal(dispatches,1);
+    assert.equal(second.store.execution.claims().filter(row=>row.kind==='turn').length,0);
+  } finally {first.store.close();second?.store.close();f.cleanup();}
+});
+
 test('voice reconciliation preserves concurrent receipts and operator choices', async () => {
   const f=await fixtureModules();
   try {

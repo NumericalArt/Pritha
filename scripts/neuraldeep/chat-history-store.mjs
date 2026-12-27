@@ -316,9 +316,11 @@ export class NeuralDeepChatHistoryStore {
     const last = compact ? this.statement("SELECT id FROM items WHERE chat=? AND turn_id=? AND kind='assistant_message' AND coalesce(json_extract(meta,'$.message.phase'),'')!='commentary' ORDER BY sequence DESC LIMIT 1").all(chat, turnId)
       : this.statement('SELECT id FROM items WHERE chat=? AND turn_id=? ORDER BY sequence DESC LIMIT ?').all(chat, turnId, Math.max(1, Math.min(itemLimit, 40))).reverse();
     turn.items = last.map(item => this.item(chat, item.id));
-    const summary = this.statement('SELECT count(*) AS count,max(sequence) AS high FROM items WHERE chat=? AND turn_id=?').get(chat, turnId);
+    const summary = this.statement(`SELECT count(*) AS count,max(sequence) AS high,
+      count(*) FILTER (WHERE kind='user_message' OR (kind='assistant_message' AND coalesce(json_extract(meta,'$.message.phase'),'')!='commentary')) AS dialogue
+      FROM items WHERE chat=? AND turn_id=?`).get(chat, turnId);
     turn.history = { activityState: summary.count ? 'not_loaded' : 'empty', itemCount: summary.count,
-      itemsCursor: summary.count ? this.sign(chat, 'items', { turn: turnId, after: 0, high: summary.high }) : null };
+      moreDialogue:compact && summary.dialogue>last.length,itemsCursor: summary.count ? this.sign(chat, 'items', { turn: turnId, after: 0, high: summary.high }) : null };
     return turn;
   }
   get(chat, { turnLimit = 20, includeTurnId } = {}) {
