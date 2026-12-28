@@ -6,6 +6,7 @@ import {processSnapshot} from '../neuraldeep/process-snapshot.mjs';
 import {OPENROUTER_BASE_URL,OPENROUTER_HEADERS} from './catalog.mjs';
 import {readLocalServerConfiguration,startOwnedLocalServer} from './owned-local-server.mjs';
 import {DirectWorkspaceTools,directToolSchemas} from './direct-tools.mjs';
+import {orderedLocalHandoff} from '../lib/task-handoff-packet.mjs';
 
 const fail=code=>Object.assign(new Error('The lightweight task could not finish.'),{code});
 const count=value=>Number.isSafeInteger(value) && value>=0;
@@ -17,6 +18,9 @@ const localResumePolicy=[
 ].join(' ');
 const localResumeStart=localResumePolicy+' If this request asks for a new command execution, call run_command and wait for its result. For a question about past work, use the saved dialogue.';
 const localResumeContinue=localResumePolicy+' The tool messages after the current request are its actual results. If they satisfy the request, answer now using their output and the requested format. Call another tool only for work that still needs doing.';
+const localSourceOrderPolicy=' A selected message may represent neighbouring identifiers as verbatim text fragments in source order.'
+  +' The position labels describe that source sequence, independently of the order requested in your answer.'
+  +' Read the requested original value from the selected message and use the current tool results for newly produced values.';
 const dialogueHeading='Earlier completed dialogue (JSON)\n';
 const requestHeading='Current user request\n';
 const commandReviewPolicy=[
@@ -67,13 +71,21 @@ function requestBody(options,steps,tools,forceAnswer){
     // Replaying the dialogue as native turns would demonstrate a command followed
     // by an answer without the real tool call. Keep the saved turns as reference.
     const sections=[];
+    let spare=room;
     for(let start=0;start<history.length;start+=2){
       const archive=JSON.stringify(history.slice(start));
-      if(Buffer.byteLength(archive)<=historyBudget){sections.push(dialogueHeading+archive);break;}
+      const bytes=Buffer.byteLength(archive);
+      if(bytes<=historyBudget){sections.push(dialogueHeading+archive);spare-=bytes;break;}
     }
-    if(options.handoffContext)sections.push(options.handoffContext);
+    let policy=steps.length?localResumeContinue:localResumeStart;
+    if(options.handoffContext){
+      const packet=options.handoffContext;
+      const ordered=steps.length ? orderedLocalHandoff(packet,Buffer.byteLength(packet)+spare-Buffer.byteLength(localSourceOrderPolicy)) : null;
+      sections.push(ordered || packet);
+      if(ordered)policy+=localSourceOrderPolicy;
+    }
     sections.push(requestHeading+options.prompt);
-    messages=[{role:'system',content:steps.length?localResumeContinue:localResumeStart},{role:'user',content:sections.join('\n\n')},...steps];
+    messages=[{role:'system',content:policy},{role:'user',content:sections.join('\n\n')},...steps];
   }else{
     messages=[...history,{role:'user',content:options.prompt},...steps];
   }

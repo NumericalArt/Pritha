@@ -10,6 +10,7 @@ import {taskAssignment} from '../scripts/lib/task-assignments.mjs';
 import {CompatibleProviderService} from '../scripts/openai-compatible/provider-service.mjs';
 import {startDirectChat,directAccountIdentity,directToolFramingBytes} from '../scripts/openai-compatible/direct-chat.mjs';
 import {directToolSchemas} from '../scripts/openai-compatible/direct-tools.mjs';
+import {handoffPacketPrefix,orderedLocalHandoff} from '../scripts/lib/task-handoff-packet.mjs';
 
 const model='small-text',identity='a'.repeat(64),transport='chat-completions';
 function stream(returned=model,{finish='stop',done=true,usage=true,content='54'}={}){
@@ -158,6 +159,73 @@ test('a resumed Local agent keeps historical commands as reference and sends onl
   assert.equal(continued[3].tool_call_id,continued[2].tool_calls[0].id);
   assert.equal(JSON.parse(continued[3].content).status,'declined');
   assert.equal(f.bodies[1].tool_choice,'none');
+});
+
+test('resumed Local sends the reviewed reply intact, then separates its ordered values from the new tool output',async t=>{
+  const prompt='Return the last value from the selected reply, followed by the contents of current.txt.';
+  const history=[{role:'user',content:'What were the earlier values?'},{role:'assistant',content:'older-A older-B'}];
+  const entry={role:'assistant',source:'claude',text:'{"values":["source-A","source-B"]}'};
+  const handoff=handoffPacketPrefix+JSON.stringify({deliveryId:'reviewed-turn',entries:[entry]});
+  async function read(reference,window){
+    const f=await agentFixture(t,(_body,n)=>n===1?toolStream('read_file',{path:'current.txt'}):stream());
+    writeFileSync(path.join(f.cwd,'current.txt'),'fresh-C');
+    const budgets=[];
+    const modelContextTokens=window ?? f.options.modelContextTokens;
+    const run=await startDirectChat({...f.options,modelContextTokens,resume:'saved-session',prompt,handoffContext:reference,
+      loadHistory:bytes=>{budgets.push(bytes);return history;}},f.deps);
+    assert.equal((await run.completion).ok,true);
+    assert.equal(f.bodies.length,2);
+    assert.equal(JSON.parse(f.bodies[1].messages.at(-1).content).text,'fresh-C');
+    return {budgets,bodies:f.bodies,modelContextTokens};
+  }
+  const plain=await read(undefined);
+  const reviewed=await read(handoff);
+  const initial=reviewed.bodies[0].messages;
+  assert.deepEqual(initial[0],plain.bodies[0].messages[0]);
+  const [archive,canonical,request]=initial[1].content.split('\n\n');
+  assert.equal(archive,'Earlier completed dialogue (JSON)\n'+JSON.stringify(history));
+  assert.equal(canonical,handoff);
+  assert.equal(request,'Current user request\n'+prompt);
+  const [policy,input]=reviewed.bodies[1].messages;
+  assert.match(policy.content,/source order/);
+  assert.ok(!policy.content.includes('source-A'));
+  const [saved,reference,current]=input.content.split('\n\n');
+  assert.equal(saved,archive);assert.equal(current,request);
+  const packet=JSON.parse(reference.slice(handoffPacketPrefix.length));
+  assert.equal(packet.deliveryId,'reviewed-turn');
+  const [reply]=packet.entries;
+  assert.deepEqual([reply.role,reply.source],['assistant','claude']);
+  assert.deepEqual(reply.verbatimFragments.filter(x=>typeof x==='object'),[
+    {position:'first (1/2)',value:'source-A'}, {position:'last (2/2)',value:'source-B'},
+  ]);
+  assert.equal(reply.verbatimFragments.map(x=>typeof x==='string'?x:x.value).join(''),entry.text);
+  assert.equal(input.content.split('source-B').length-1,1);
+  assert.deepEqual(reviewed.budgets,plain.budgets.map(b=>b-Buffer.byteLength(handoff)));
+  const tight=await read(handoff,reviewed.modelContextTokens-reviewed.budgets[1]+Buffer.byteLength(JSON.stringify(history)));
+  assert.deepEqual(tight.bodies[1].messages[0],plain.bodies[1].messages[0]);
+  assert.deepEqual(tight.bodies[1].messages[1],initial[1]);
+});
+
+test('Local source positions preserve authorized text, opaque entries and the reviewed byte limit',()=>{
+  const text='Releases сборка-1   сборка-2\tсборка-3, then ["v4.1", "v4.2"].';
+  const entry={role:'assistant',source:'neuraldeep',text};
+  const other=[{role:'user',source:'claude',text:'Keep old-1 old-2.'},
+    {kind:'verified_command_result',source:'claude',output:'exit-1 exit-2'},
+    {kind:'summary',requirements:[{quote:'keep the format'}]}];
+  const encode=entries=>handoffPacketPrefix+JSON.stringify({deliveryId:'same',entries});
+  const canonical=encode([entry,...other]);
+  const rendered=orderedLocalHandoff(canonical,9000);
+  const [reply,...rest]=JSON.parse(rendered.slice(handoffPacketPrefix.length)).entries;
+  assert.deepEqual(rest,other);
+  assert.equal(reply.verbatimFragments.map(x=>typeof x==='string'?x:x.value).join(''),text);
+  assert.deepEqual(reply.verbatimFragments.filter(x=>typeof x==='object').map(x=>x.position),
+    ['first (1/3)','middle (2/3)','last (3/3)','first (1/2)','last (2/2)']);
+  assert.equal(orderedLocalHandoff(canonical,Buffer.byteLength(rendered)),rendered);
+  assert.equal(orderedLocalHandoff(canonical,Buffer.byteLength(rendered)-1),null);
+  assert.equal(orderedLocalHandoff(encode(other),9000),null);
+  assert.equal(orderedLocalHandoff(encode([{...entry,text:'A single tag v2.'}]),9000),null);
+  assert.equal(orderedLocalHandoff('Earlier handoff text.',9000),null);
+  assert.equal(orderedLocalHandoff(handoffPacketPrefix+'{',9000),null);
 });
 
 test('Local resume budgets escaped dialogue by complete pairs and keeps the selected handoff and current question intact',async t=>{
