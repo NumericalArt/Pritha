@@ -156,7 +156,18 @@ export async function createGrant(input, options = {}) {
     quota: input.quota, deadline_ms: input.deadline_ms, root_budget: input.root_budget,
     issued_by: "user", issued_at: iso(now), expires_at: iso(now + input.valid_for_ms), revoked_at: null,
   });
-  writeJson(fileOf(ctx, "grants", `${grant.grant_id}.json`), grant);
+  const target = fileOf(ctx, "grants", `${grant.grant_id}.json`);
+  const pair = [grant.caller_agent_id, grant.provider_agent_id, grant.capability_id, grant.version_major];
+  withFileLock(path.join(path.dirname(target), hashOf(JSON.stringify(pair))), () => {
+    if (ctx.reviewedCallerRevision && acceptedContractRevision(grant.caller_agent_id, ctx) !== ctx.reviewedCallerRevision) {
+      throw denied("caller_contract_changed");
+    }
+    if (ctx.singleActiveGrant && activeGrants(listGrants(ctx), iso(now)).some(item => item.caller_agent_id === grant.caller_agent_id &&
+        item.provider_agent_id === grant.provider_agent_id && item.capability_id === grant.capability_id && item.version_major === grant.version_major)) {
+      throw denied("grant_exists");
+    }
+    writeJson(target, grant);
+  });
   return grant;
 }
 

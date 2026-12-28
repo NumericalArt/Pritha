@@ -201,14 +201,14 @@ export async function peerAccessStatus(paths, agentId, data, { directory, now } 
   const steps = [];
   if (missing.length) {
     steps.push(commands.length
-      ? "The user reviews a grant plan for each capability in missing: a command in grantPlans prints the plan and its plan_lock and changes nothing. The user chooses the token reservation and the validity."
-      : "No provider of the capabilities in missing can be granted now: none is enrolled in this instance, or its identity no longer qualifies (see capabilities). The user enrolls a provider first (communication plan-enroll, then enroll).");
+      ? "Open Agent connections for this caller. The owner can confirm each verified match with the displayed data, limits and validity."
+      : "No provider of the capabilities in missing can be granted now. Open Agent connections to review any eligible function for registration.");
     // A grant that no longer matches is still on record, and the host keeps one grant per caller, provider and capability.
     for (const grantId of stale) steps.push(`The earlier grant ${grantId} no longer matches its provider, which changed after the user reviewed it. The user revokes it first with: node scripts/pritha.mjs communication revoke ${grantId} --yes`);
     if (unverified.length) steps.push(`No provider of ${unverified.join(", ")} is verified now, and a grant is issued only for a verified provider: its verification has to pass first (see capabilities).`);
-    if (commands.length) steps.push("The user issues the grant by repeating that command with --plan-lock <plan_lock> --approved-by user --yes.");
+    if (commands.length) steps.push("For custom limits the owner can use the optional grantPlans CLI plan and confirm it with --plan-lock <plan_lock> --approved-by user --yes.");
   }
-  if (delegationSwitch !== "enabled") steps.push("Delegation is switched off in this instance. The user turns it on with: node scripts/pritha.mjs communication enable --approved-by user --yes");
+  if (delegationSwitch !== "enabled") steps.push("Delegation is switched off in this instance. The owner can enable approved connections on the same page or use node scripts/pritha.mjs communication enable --approved-by user --yes.");
   if (steps.length) steps.push("The user then starts the agent from its card (or stops and starts it), so that Start gives it its connection.");
   return {
     callerAgentId: agentId, delegationSwitch, capabilities, missing, ready, ...(commands.length ? { grantPlans: commands } : {}), steps,

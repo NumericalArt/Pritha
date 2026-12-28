@@ -544,6 +544,7 @@ export function AgentsOperatorExperience({ status, agents }: { status: ControlCe
               </div>
               <div className="catalog-filters">
                 <a href="/agents/connections">Agent connections</a>
+                <a href="/agents/family-memory">Family memory</a>
                 <label>Search agents <input type="search" value={query} placeholder="Name, provider or model" onChange={event => setQuery(event.target.value)} /></label>
                 <label>Show <select value={filter} onChange={event => setFilter(event.target.value)}>
                   <option value="all">All states and projects</option><option value="active">Running</option><option value="inactive">Inactive</option>

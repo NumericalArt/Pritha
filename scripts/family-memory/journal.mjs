@@ -102,7 +102,7 @@ export function currentDefinitions(state) {
     .filter(head => head.status === 'published' && !expired(head));
 }
 
-function getVersion(state, input) {
+export function getVersion(state, input) {
   const history = state.history.get(input.key) || [];
   const currentRevision = history.length;
   const entry = history[(input.revision ?? currentRevision) - 1];

@@ -11,6 +11,7 @@ import { prithaRootEnvironment } from '../scripts/lib/paths.mjs';
 import { contractData } from '../scripts/agents-mother/contract.mjs';
 import { generatedAgentFiles } from '../scripts/agents-mother/scaffold/index.mjs';
 import { familyMemoryCli } from '../scripts/family-memory/cli.mjs';
+import { familyMemoryDashboard } from '../scripts/family-memory/dashboard.mjs';
 import { familySourceSha256, formatFamilyDecision, readFamilyDecision } from '../scripts/family-memory/child-client.mjs';
 import { familyMemoryResponse } from '../scripts/family-memory/host.mjs';
 import { issueFamilyConnection, revokeFamilyConnection } from '../scripts/family-memory/access.mjs';
@@ -114,6 +115,42 @@ const key = 'metrics.active-client';
 const propose = (baseRevision, definition, requestId) => ({ action: 'propose', key, baseRevision, definition, source: 'metrics-council.v1', requestId });
 const publish = (proposal, requestId) => ({ action: 'publish', proposalId: proposal.proposalId, requestId });
 const search = query => ({ action: 'search', query });
+
+test('owner dashboard reads one dictionary and distinguishes proposals, withdrawals and effective access', async t => {
+  const ctx = instance(t), port = await host(t, ctx);
+  assert.deepEqual(familyMemoryDashboard(ctx), { dictionaries: [], dictionary: null, entries: [], proposals: [], access: [] });
+  const curator = testAgent(ctx, 'editor', 'create', 'curator');
+  const contributor = testAgent(ctx, 'writer', 'reuse', 'contributor');
+  const reader = testAgent(ctx, 'reader', 'reuse', 'reader');
+  const other = testAgent(ctx, 'other-editor', 'create', 'curator', 'finance');
+  for (const agent of [curator, contributor, other]) grant(ctx, agent);
+  const c = await startAgent(t, ctx, curator, port), w = await startAgent(t, ctx, contributor, port);
+  const first = await w.call(propose(0, 'Published definition.', 'one'));
+  await c.call(publish(first, 'two'));
+  await w.call(propose(1, 'Proposed revision.', 'three'));
+  const view = familyMemoryDashboard(ctx, 'metrics');
+  assert.deepEqual(view.dictionaries, ['finance', 'metrics']);
+  assert.deepEqual(view.entries.map(v => [v.key, v.status, v.revision, v.definition, v.source, v.author, v.recordedBy]),
+    [[key, 'published', 1, 'Published definition.', 'metrics-council.v1', contributor.id, curator.id]]);
+  assert.deepEqual(view.proposals.map(v => [v.key, v.definition, v.author, v.baseRevision]), [[key, 'Proposed revision.', contributor.id, 1]]);
+  const rights = rows => Object.fromEntries(rows.map(row => [row.agent, [row.role, row.state]]));
+  assert.deepEqual(rights(view.access), { [curator.id]: ['curator','active'], [contributor.id]: ['contributor','active'], [reader.id]: ['reader','awaiting grant'] });
+  assert.deepEqual(familyMemoryDashboard(ctx, 'finance').entries, []);
+  assert.doesNotMatch(JSON.stringify(view), /sk-pritha|tokenHashes|contractHash|projectPath|requestId/);
+  assert.throws(() => familyMemoryDashboard(ctx, '../private'), { code: 'family_dictionary_missing' });
+  await c.call({ action:'withdraw', key, baseRevision:1, requestId:'withdraw' });
+  fs.appendFileSync(curator.contractFile, '\nChanged contract.\n');
+  revokeFamilyConnection(ctx, contributor.id, true);
+  const after = familyMemoryDashboard(ctx, 'metrics');
+  assert.equal(after.entries[0].status, 'withdrawn');
+  assert.equal(after.entries[0].definition, undefined);
+  assert.deepEqual(rights(after.access)[curator.id], ['curator', 'stale']);
+  assert.deepEqual(rights(after.access)[contributor.id], ['contributor', 'revoked']);
+  const foreign = path.join(dictionaryPath(familyStorage(ctx), 'finance'), 'owner.json');
+  const marker = JSON.parse(fs.readFileSync(foreign, 'utf8'));
+  fs.writeFileSync(foreign, JSON.stringify({ ...marker, instanceKey: 'foreign' }));
+  assert.deepEqual(familyMemoryDashboard(ctx).dictionaries, ['metrics']);
+});
 
 test('two generated agents create and reuse a metric dictionary, independently publish, find, revise and cite it', { timeout: 60000 }, async t => {
   const ctx = instance(t), port = await host(t, ctx);

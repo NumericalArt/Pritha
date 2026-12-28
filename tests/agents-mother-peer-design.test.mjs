@@ -488,7 +488,7 @@ test("factory tools: the choice is a field of the research decision only, and a 
   assert.deepEqual(decide.properties.delegation_choice, field);
   assert.deepEqual(PROVIDER_FACTORY_TOOLS.filter(tool => tool.name !== "factory_step" && Object.hasOwn(tool.inputSchema.properties, "delegation_choice")).map(tool => tool.name), ["factory_research_decide"]);
   assert.match(byName.factory_research_decide.description, /When factory_status shows peerCapabilities, also set delegation_choice\./);
-  assert.match(byName.factory_status.description, /it also lists capabilities that other agents of this instance offer \(peerCapabilities\).*\(peerAccess\)\. Neither grants anything\.$/);
+  assert.match(byName.factory_status.description, /connectionDesign and peerCapabilities.*connectionReview.*owner review link and peerAccess/);
   assert.match(PROVIDER_FACTORY_TOOL.inputSchema.properties.brief.properties.communication.properties.consumes.description, /Take them from factory_status\.peerCapabilities\.$/);
   assert.deepEqual(normalizeFactoryToolCall("factory_research_decide", { operation_id: "operation_1", answer: "Because.", delegation_choice: "delegate" }),
     { name: "factory_step", input: { operation_id: "operation_1", action: "research_decide", answer: "Because.", delegation_choice: "delegate" } });

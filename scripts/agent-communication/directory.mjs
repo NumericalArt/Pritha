@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolvePrithaAgentMemoryRoot, resolvePrithaRoot, resolvePrithaStateRoot } from "../lib/paths.mjs";
 import { readBoundedRegularFile } from "../lib/safe-file-read.mjs";
+import { withFileLock } from "../lib/atomic-file.mjs";
 import { childInteractionDefinition, childProductChecks, observeChildRuntime } from "../lib/child-interaction.mjs";
 import { agentInstanceKey, readAgentCatalog, readCatalogArtifact } from "../agents-mother/identity.mjs";
 import { contractCommunication } from "../agents-mother/communication.mjs";
@@ -99,6 +100,21 @@ function productEvidence(agent, ctx) {
 
 const sameJson = (left, right) => { try { return canonicalJson(left) === canonicalJson(right); } catch { return false; } };
 
+/** Protected product examples for preparing a private registration proposal. A proposal grants nothing. */
+export function registrationProducts(options, { agentId, exclude } = {}) {
+  const ctx = context(options);
+  const catalog = catalogFor(ctx);
+  const products = [];
+  for (const agent of catalog.agents) {
+    if ((agentId && agent.agentId !== agentId) || agent.agentId === exclude || identifiedAgent(catalog, agent.agentId).issue) continue;
+    const evidence = productEvidence(agent, ctx);
+    if (evidence.issue || evidence.routes.length !== 1 || !evidence.examples.length) continue;
+    if (evidence.communication && !["provider", "both"].includes(evidence.communication.mode)) continue;
+    products.push({ agentId: agent.agentId, name: agent.name, mission: agent.mission, ...evidence });
+  }
+  return products;
+}
+
 /** Checks a user-reviewed declaration against the agent's identity and its
  * protected verifier and returns the record to store. Writes nothing. */
 export function planEnrollment(portable, options = {}) {
@@ -142,20 +158,42 @@ export function planEnrollment(portable, options = {}) {
   return { record, projectPath: found.agent.projectPath };
 }
 
-/** Stores a planned record (mode 0600, atomic rename). Replacing an existing
+/** Stores a planned record (mode 0600, atomic publication). Replacing an existing
  * enrollment needs `replace: true`. Admin operation only. */
 export function writeEnrollment(record, options = {}) {
   const value = parseDocument("enrollment", record);
   const directory = enrollmentDirectory(options);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (fs.lstatSync(directory).isSymbolicLink()) refuse("enrollment-store-unsafe");
+  const { capability_id, capability_version } = value.portable;
+  const major = capability_version.split(".")[0];
+  return withFileLock(path.join(directory, ".reference-" + sha256(capability_id + "@" + major)), () => {
+    if (options.requireCompatibleInterface) {
+      const { records, issues } = readEnrollments(options);
+      if (issues.length) refuse("enrollment-store-unavailable");
+      for (const { portable } of records) {
+        if (portable.capability_id !== capability_id || portable.capability_version.split(".")[0] !== major) continue;
+        if (!sameJson({ ...portable, agent_id: value.agent_id }, value.portable)) refuse("reference-conflict");
+      }
+    }
+    return publishEnrollment(directory, value, options.replace === true);
+  });
+}
+
+function publishEnrollment(directory, value, replace) {
   const file = path.join(directory, `${value.agent_id}.json`);
   let exists = false;
   try { exists = Boolean(fs.lstatSync(file)); } catch (error) { if (error.code !== "ENOENT") throw error; }
-  if (exists && !options.replace) refuse("enrollment-exists");
+  if (exists && !replace) refuse("enrollment-exists");
   const temporary = path.join(directory, `.${value.agent_id}.${process.pid}.${Date.now()}.tmp`);
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  fs.renameSync(temporary, file);
+  try {
+    if (replace) fs.renameSync(temporary, file);
+    else fs.linkSync(temporary, file); // An overlapping approval cannot replace a different declaration.
+  } catch (error) {
+    if (error.code === "EEXIST") refuse("enrollment-exists");
+    throw error;
+  } finally { fs.rmSync(temporary, { force: true }); }
   return file;
 }
 

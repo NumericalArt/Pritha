@@ -21,6 +21,7 @@ import {childInteractionDefinition} from '../scripts/lib/child-interaction.mjs';
 import {improving} from '../scripts/agents-mother/factory-improvement.mjs';
 import {executeVoiceFactoryStep} from '../scripts/agents-mother/voice-factory-worker.mjs';
 import {runCommunicationCommand} from '../scripts/agent-communication/cli.mjs';
+import {ownerRecommendations} from '../scripts/agent-communication/owner-recommendations.mjs';
 import {enrollCapability} from '../scripts/agent-communication/directory.mjs';
 import {callerEligibility} from '../scripts/agent-communication/host.mjs';
 import {hostSwitch,listGrants,listPeerTokens} from '../scripts/agent-communication/policy.mjs';
@@ -43,6 +44,7 @@ for(const provider of providers)test(provider[0]+': model-led Task Chat reaches 
  const f=await fixture(t,provider);
  assert.equal((await f.call('status')).creationMode,'model-led');
  if(provider[0]==='codex')f.brief.design={familyMemoryMode:'create',familyDictionary:'metrics',familyRole:'curator'};
+ if(provider[0]==='claude')f.brief.communication={mode:'provider',provides:'text.classify'};
  if(provider[0]==='neuraldeep')f.brief.technical.repositoryResearchPolicy='auto';
  const result=await f.call('propose',f.input);
  assert.equal(result.error,undefined,JSON.stringify(result));assert.equal(result.continuationFailed,false,JSON.stringify(result));
@@ -75,6 +77,12 @@ for(const provider of providers)test(provider[0]+': model-led Task Chat reaches 
   const finished=await f.call('research_decide',{answer:'Memory and the built-in local API adapter are sufficient. The optional documentation page is unavailable; implement the simple enum response and verify the model connection and lifecycle through execution.'});
  assert.equal(finished.error,undefined,JSON.stringify(finished));assert.equal(finished.continuationFailed,false,JSON.stringify(finished));
  assert.equal(f.state().phase,'awaiting-manual-acceptance',JSON.stringify(finished));assert.equal(f.builds.length,1);
+ if(provider[0]==='claude'){
+   const agent=f.state().agentId;
+   assert.deepEqual(finished.continuationResult.connectionReview,{provides:'text.classify',connections:[],review:'/agents/connections?agent='+agent});
+   const [offer]=await ownerRecommendations({root:f.root,stateRoot:f.stateRoot,agentParent:f.agentParent},agent);
+   assert.deepEqual([offer?.kind,offer?.reference,offer?.route],['register','text.classify@1','/run']);
+ }
  // The handoff tells the model to report and stop: Start and Try belong to the card (2026-11-16).
  assert.match(JSON.stringify(finished),/Nothing in this chat starts, stops or calls the agent/);
  assert.match(JSON.stringify(finished),/first live model call happens when the user tries it/);
@@ -487,11 +495,15 @@ const projectFiles=directory=>fs.readdirSync(directory,{recursive:true,withFileT
 test('an instance that offers a capability: the designer sees the shortlist and records how the agent gets that work',{timeout:180000},async t=>{
  const f=await fixture(t,providers[1],{slug:'model-led-offered',name:'Model led Offered',portVariable:'OFFERED_PORT'},{hostOptions:{peerDirectory}});
  const options={root:f.root,stateRoot:f.stateRoot,agentParent:f.agentParent};
- // An instance without an enrolled capability says nothing about other agents.
+ // Even before the first registration the model considers the new agent's function.
  const bare=await f.call('status');
  assert.equal(Object.hasOwn(bare,'peerCapabilities'),false);assert.equal(Object.hasOwn(bare,'peerAccess'),false);
- assert.doesNotMatch(JSON.stringify(bare),/peerCapabilities|another agent|delegat/i);
- installFixtureAgent(f,SPECIALIST);enrollCapability(PORTABLE,options);
+ assert.deepEqual(bare.connectionDesign.registrationCandidates,[]);
+ assert.match(bare.connectionDesign.guidance,/read-only product function/);
+ installFixtureAgent(f,SPECIALIST);
+ const designed=await f.call('status',{design_query:'Summarize text into bullets'});
+ assert.deepEqual(designed.connectionDesign.registrationCandidates.map(c=>c.agent),[SPECIALIST.agentId]);
+ enrollCapability(PORTABLE,options);
  const offered=await f.call('status');
  assert.deepEqual([offered.peerCapabilities.enrolled,offered.peerCapabilities.order,offered.peerCapabilities.delegationChoiceRequired],[1,'reference',true]);
  assert.deepEqual(offered.peerCapabilities.shortlist.map(row=>[row.reference,row.consumed,row.declared,row.summary]),[[SUMMARIZE,false,true,PORTABLE.summary]]);
@@ -578,6 +590,10 @@ test('a caller is created without a grant: the decision records delegate and the
 
  // The handoff names the caller, the missing grant and the user's command. It is the plan command: no approval flag.
  const caller=f.state().agentId,handed=finished.continuationResult.peerAccess;
+ const [partner]=finished.continuationResult.connectionReview.connections;
+ assert.deepEqual([partner.caller,partner.provider,partner.providerName,partner.reference,partner.evidence,partner.grant],
+   [caller,SPECIALIST.agentId,SPECIALIST.name,SUMMARIZE,handed.capabilities[0].providers[0].verified,'missing']);
+ assert.equal(finished.continuationResult.connectionReview.review,'/agents/connections?agent='+caller);
  const plan='node scripts/pritha.mjs communication grant --caller '+caller+' --provider '+SPECIALIST.agentId+' --capability text.summarize-bullets --major 1 --categories user-supplied-text --max-reserved-tokens <tokens> --valid-days <days>';
  assert.deepEqual([handed.callerAgentId,handed.missing,handed.ready,handed.delegationSwitch,handed.grantPlans],[caller,[SUMMARIZE],false,'never_enabled',[plan]]);
  assert.match(finished.continuationResult.next,/Include in the report that the agent cannot ask another agent yet and what the user does about it: peerAccess\.steps lists it, and peerAccess\.missing names the capabilities without a grant\. Only the user grants access; do not run those commands and do not report access as granted\./);
@@ -593,6 +609,7 @@ test('a caller is created without a grant: the decision records delegate and the
  nothingGranted();
  // Reading the status, repeating a step and asking again do not change that, and the model has no tool that could.
  const after=await f.call('status');
+ assert.equal(after.connectionReview.connections[0].evidence,'verified');
  assert.deepEqual([after.peerAccess.callerAgentId,after.peerAccess.missing,after.peerAccess.ready,after.peerAccess.grantPlans],[caller,[SUMMARIZE],false,[plan]]);
  assert.deepEqual(after.peerAccess.capabilities,[{reference:SUMMARIZE,enrolled:true,granted:false,providers:[{agentId:SPECIALIST.agentId,verified:'verified',available:'unavailable',grant:'missing'}]}]);
  assert.equal(after.nextStep.peerAccessPending,true);

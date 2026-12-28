@@ -2,6 +2,9 @@
 
 import Link from "next/link";
 import {useState} from "react";
+import {ConnectionRecommendations} from "@/components/agents/ConnectionRecommendations";
+import type {OwnerRecommendation} from "../../../../../../scripts/agent-communication/owner-recommendations.mjs";
+import "@/styles/agent-family.css";
 
 type Grant = {grant_id: string; caller_agent_id: string; provider_agent_id: string; capability_id: string; state: string};
 type Capability = {agent_id: string; capability_id: string; excluded: string | null};
@@ -28,23 +31,25 @@ export default function Connections() {
   const [capabilities, setCapabilities] = useState<Capability[]>([]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [offers, setOffers] = useState<OwnerRecommendation[] | null>(null);
+  const [delegation, setDelegation] = useState("");
 
-  async function request(payload?: object) {
+  async function request(payload?: object, endpoint = api) {
     const headers: Record<string, string> = {authorization: "Operator " + session};
     if (payload) headers["content-type"] = "application/json";
-    const response = await fetch(api, {method: payload ? "POST" : "GET", headers,
+    const response = await fetch(endpoint, {method: payload ? "POST" : "GET", headers,
       body: payload ? JSON.stringify(payload) : undefined, cache: "no-store"});
     const result = await response.json();
     if (!response.ok) throw Error(String(result.error || "connection_update_failed").replaceAll("_", " "));
     return result;
   }
 
-  async function act(payload?: object) {
+  async function act(payload?: object, endpoint = api) {
     setBusy(true);
     setMessage("");
     try {
       if (payload) {
-        const updated = await request(payload);
+        const updated = await request(payload, endpoint);
         if (!updated.applied) { setPlan(updated.plan); return; }
         setMessage("Connection updated.");
       }
@@ -52,21 +57,32 @@ export default function Connections() {
       const current = await request();
       setGrants(current.grants);
       setCapabilities(current.capabilities.filter((c: Capability) => !c.excluded));
+      setDelegation(current.delegation?.state ?? "unavailable");
+      setOffers(null);
+      const focus = new URLSearchParams(window.location.search).get("agent");
+      const suggestions = await request(undefined, api + "/recommendations" + (focus ? "?agent=" + encodeURIComponent(focus) : ""));
+      setOffers(suggestions.recommendations);
     } catch (error) {
       setPlan(null);
+      setOffers(null);
+      if (error instanceof Error && error.message === "operator session required") setGrants(null);
       setMessage(error instanceof Error ? error.message : "Unable to read connections.");
     } finally { setBusy(false); }
   }
 
   return <main className="settings-page">
-    <Link href="/agents">Child agents</Link><h1>Agent connections</h1>
+    <nav className="family-nav"><Link href="/agents">Child agents</Link><Link href="/agents/family-memory">Family memory</Link></nav><h1>Agent connections</h1>
     <p>Get a one-hour owner session with <code>node scripts/pritha.mjs communication operator-session</code>.</p>
     <form onSubmit={event => {event.preventDefault(); void act();}}>
       <label>Owner session <input type="password" autoComplete="off" disabled={busy} required value={session}
-        onChange={event => {setSession(event.target.value); setPlan(null); setGrants(null); setCapabilities([]); setMessage("");}} /></label>
+        onChange={event => {setSession(event.target.value); setPlan(null); setGrants(null); setCapabilities([]); setOffers(null); setDelegation(""); setMessage("");}} /></label>
       <button disabled={busy || !session}>Load connections</button>
     </form>
     {grants && <>
+      {offers && <ConnectionRecommendations offers={offers} busy={busy} approve={offer =>
+        void act({kind: offer.kind, agent: offer.agent, lock: offer.reviewLock, ...(offer.kind === "connect" ? {caller: offer.caller} : {})}, api + "/recommendations")} />}
+      <p>Instance delegation: {delegation.replaceAll("_", " ")}. {["disabled", "never_enabled"].includes(delegation) && grants.some(g => g.state === "active") &&
+        <button type="button" disabled={busy} onClick={() => void act({action: "enable"})}>Enable delegation for approved connections</button>}</p>
       <h2>Grants</h2>{!grants.length ? <p>No grants.</p> : <ul>{grants.map(g => <li key={g.grant_id}>
         {g.caller_agent_id} → {g.provider_agent_id} · {g.capability_id} · {g.state} {g.state === "active" &&
           <button disabled={busy} onClick={() => void act({action: "revoke", id: g.grant_id})}>Revoke grant</button>}

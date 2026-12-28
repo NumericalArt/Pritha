@@ -1,0 +1,19 @@
+.family-page { max-width: 90rem; margin-inline: auto; }
+.family-nav, .family-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem 1.25rem; }
+.family-nav a { text-decoration: underline; text-underline-offset: .2em; }
+.family-controls { margin-block: 1.2rem; }
+.family-controls label { display: grid; gap: .4rem; }
+.family-controls :is(input, select, button), .family-record button { padding: .5rem .75rem; border: 1px solid var(--border, #677480); border-radius: .4rem; color: var(--text-primary); background: var(--bg-1); }
+.family-controls button, .family-record button, .family-record summary { cursor: pointer; }
+.family-columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(17rem, 2fr); align-items: start; gap: 1.5rem; }
+.family-section { min-width: 0; margin: 1rem 0; }
+.family-section h2 small { margin-inline-start: .25em; font-size: .75em; font-weight: normal; color: var(--text-secondary); }
+.family-record { border: 1px solid var(--border, #677480); border-radius: .65rem; padding: 1rem 1.15rem; margin-block: .6rem; overflow-wrap: anywhere; }
+.family-record h3 { margin: 0; font-size: 1rem; }
+.family-record p { margin: .55rem 0; }
+.family-record details { margin: .8rem 0; }
+.family-record pre { max-height: 20rem; overflow: auto; white-space: pre-wrap; }
+.family-meta { color: var(--text-secondary); font-size: .88rem; }
+.family-section table { width: 100%; border-collapse: collapse; }
+.family-section th, .family-section td { vertical-align: top; padding: .65rem .5rem; border-bottom: 1px solid var(--border, #677480); text-align: left; overflow-wrap: anywhere; }
+@media (max-width: 850px) { .family-columns { grid-template-columns: minmax(0, 1fr); } }
