@@ -1,6 +1,6 @@
 import { browserDetailFromAgent, browserRouteFromAgent } from "../../src/lib/agent-browser";
 import { toCardAgent } from "../../src/data/agent-card";
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, test as base, type Page, type Request } from "@playwright/test";
 import type { ControlCenterStatus, ControlCenterOverview, ControlCenterOperatorActionPlan } from "../../src/lib/control-center/types";
 
 export const agentFixtures = new WeakMap<Page, { status: ControlCenterStatus; requests: Array<{ action: string; confirmation: string }> }>();
@@ -60,27 +60,42 @@ export async function installAgentFixture(page: Page, source: ControlCenterStatu
     }
     if (route.request().method() === "POST" && /\/actions\/(start|stop)$/.test(url.pathname)) {
       fixture.requests.push({ action, confirmation: route.request().postDataJSON().confirmation });
-      return route.fulfill({ json: { ok: true, status: action === "start" ? "running" : "stopped", summary: { passed: 1, warnings: 0, failed: 0 }, checks: [], warnings: [], errors: [], execution: { status: action === "start" ? "running" : "stopped", target: "process", exitCode: 0 } } });
+      return route.fulfill({ json: { ok: true, action, status: action === "start" ? "running" : "stopped", summary: { passed: 1, warnings: 0, failed: 0 }, checks: [], warnings: [], errors: [], execution: { status: action === "start" ? "running" : "stopped", target: "process", exitCode: 0 } } });
     }
     return route.fallback();
   });
   return status;
 }
 
+export function isFreshOverviewRequest(request: Request) {
+  const url = new URL(request.url());
+  return request.method() === "GET" && url.pathname === "/api/status" &&
+    url.searchParams.get("view") === "overview" && url.searchParams.get("fresh") === "1";
+}
+
+export async function expectOverviewDelivered(request: Request) {
+  const response = await request.response();
+  expect(response?.status()).toBe(200);
+  expect(await response?.finished()).toBeNull();
+}
+
 export async function openAgents(page: Page) {
   await page.goto("/agents");
   if (!agentFixtures.has(page)) return;
-  let refreshed = false;
-  const observe = (response: import("@playwright/test").Response) => {
-    if (new URL(response.url()).pathname === "/api/status") refreshed = true;
+  let refresh: Request | undefined;
+  const observe = (request: Request) => {
+    if (isFreshOverviewRequest(request)) refresh ??= request;
   };
-  page.on("response", observe);
+  page.on("request", observe);
   try {
+    // The listener is installed during hydration. Once it issues a request,
+    // another refresh would abort the one we are waiting for.
     await expect.poll(async () => {
-      await page.evaluate(() => window.dispatchEvent(new Event("pritha:status-refresh")));
-      return refreshed;
+      if (!refresh) await page.evaluate(() => window.dispatchEvent(new Event("pritha:status-refresh")));
+      return Boolean(refresh);
     }, { intervals: [100, 200, 500] }).toBe(true);
-  } finally { page.off("response", observe); }
+    await expectOverviewDelivered(refresh!);
+  } finally { page.off("request", observe); }
   await expect(page.getByRole("button", { name: /Show details for/ }).first()).toBeVisible();
 }
 

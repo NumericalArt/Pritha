@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { agentFixtures, expandAgent, installAgentFixture, openAgents, test } from "./agent-fixture";
+import { agentFixtures, expandAgent, expectOverviewDelivered, installAgentFixture, isFreshOverviewRequest, openAgents, test } from "./agent-fixture";
 import type { ControlCenterStatus } from "../../src/lib/control-center/types";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -705,7 +705,7 @@ test.describe("Control Center UI regression", () => {
       await (await expandAgent(page, name)).locator("button.agent-action").click();
       const panel = page.locator(".operator-action-panel", { hasText: name });
       await expect(panel).toBeVisible();
-      return { agent, start: panel.getByRole("button", { name: "Start", exact: true }) };
+      return { agent, panel, start: panel.getByRole("button", { name: "Start", exact: true }) };
     }
     await expect((await openPlan("PictureBoom")).start).toBeDisabled();
     const ready = await openPlan("StupidJoke");
@@ -714,8 +714,13 @@ test.describe("Control Center UI regression", () => {
     expect(fixture.requests).toHaveLength(0);
     const dialogs:string[]=[];
     page.on("dialog",async dialog=>{dialogs.push(dialog.type());await dialog.dismiss();});
-    await ready.start.click();
-    await expect.poll(() => fixture.requests).toEqual([{ action: "start", confirmation: `start ${ready.agent.id}` }]);
+    const [refresh] = await Promise.all([
+      page.waitForRequest(request => fixture.requests.length > 0 && isFreshOverviewRequest(request)),
+      ready.start.click(),
+    ]);
+    await expectOverviewDelivered(refresh);
+    await expect(ready.panel.locator(".operator-action-message.ok")).toHaveText("Start running; exit 0");
+    expect(fixture.requests).toEqual([{ action: "start", confirmation: `start ${ready.agent.id}` }]);
     expect(dialogs).toEqual([]);
   });
 
