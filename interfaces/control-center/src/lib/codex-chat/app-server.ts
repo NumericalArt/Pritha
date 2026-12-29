@@ -43,6 +43,7 @@ type ExitHandler = (providerId: RuntimeProviderId, exitCode: number | null, sign
 export type RuntimeToolHandler = (providerId: RuntimeProviderId, message: RpcMessage, origin: RuntimeNotificationOrigin) => Promise<unknown>;
 
 const PROBE_TTL_MS = 60_000;
+const VERSION_FAILURE_TTL_MS = 5_000;
 const REQUEST_TIMEOUT_MS = 20_000;
 const runCommand = promisify(execFile);
 
@@ -89,6 +90,22 @@ function childEnvironment(home = effectiveCodexHome()) {
   env.NO_PROXY = env.NO_PROXY || "127.0.0.1,localhost";
   env.no_proxy = env.no_proxy || env.NO_PROXY;
   return env;
+}
+
+type VersionProbe = { version: string | null; warning: string | null };
+
+async function readCodexVersion(binary: string, cwd: string): Promise<VersionProbe> {
+  const helper = path.join(/* turbopackIgnore: true */ resolvePrithaRoot(), "scripts", "lib", "codex-version-probe.mjs");
+  // The helper enforces the CLI deadline. A timer on the HTTP thread can
+  // destroy the pipes after a successful exit but before Node reads them.
+  try {
+    const { stdout } = await runCommand(process.execPath, [helper, binary], {
+      cwd, env: childEnvironment(), encoding: "utf8", maxBuffer: 4_096,
+    });
+    return JSON.parse(stdout) as VersionProbe;
+  } catch {
+    return { version: null, warning: "The Codex version check could not run." };
+  }
 }
 
 function commandPath(command: string) {
@@ -736,7 +753,10 @@ export class CodexRuntimeManager {
 
   private async probe(providerId: RuntimeProviderId) {
     const cached = this.probes.get(providerId);
-    if (cached && Date.now() - cached.probedAt < PROBE_TTL_MS) return cached;
+    if (cached) {
+      const ttl = cached.binary && !cached.view.version ? VERSION_FAILURE_TTL_MS : PROBE_TTL_MS;
+      if (Date.now() - cached.probedAt < ttl) return cached;
+    }
     const inFlight = this.probePromises.get(providerId);
     if (inFlight) return inFlight;
     const promise = this.runProbe(providerId).finally(() => this.probePromises.delete(providerId));
@@ -769,15 +789,9 @@ export class CodexRuntimeManager {
       return missing;
     }
 
-    const versionResult = await runCommand(binary, ["--version"], {
-      cwd: this.root,
-      env: childEnvironment(),
-      encoding: "utf8",
-      timeout: 5_000,
-    }).catch(() => null);
-    const version = versionResult ? asText(versionResult.stdout || versionResult.stderr, 120) : null;
+    const { version, warning: versionWarning } = await readCodexVersion(binary, this.root);
     let capabilities = emptyCapabilities();
-    let warning: string | null = null;
+    let warning = versionWarning;
     if (version) {
       const key = createHash("sha256").update(`factory-v1:${providerId}:${version}:${binary}`).digest("hex").slice(0, 20);
       const schemaRoot = path.join(this.store.capabilitiesRoot, key, "schemas");
@@ -812,8 +826,6 @@ export class CodexRuntimeManager {
       } catch {
         warning = "The installed Codex runtime schema could not be verified.";
       }
-    } else {
-      warning = "The installed Codex runtime did not report a version.";
     }
 
     const stateIdentityHash = version ? storageIdentity(effectiveCodexHome()) : null;

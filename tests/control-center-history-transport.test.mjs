@@ -36,11 +36,75 @@ new Function("require","module","exports",ts.transpileModule(storageSource,{
 new Function("require", "module", "exports", output)(id => {
  if (id.startsWith("node:")) return require(id);
  if (id === '@/lib/pritha-env') return prithaEnvironment;
+ if (id === "@/lib/pritha-paths") return { resolvePrithaRoot: () => path.resolve(".") };
  if (id === '@/lib/settings/codex-model-catalog') return catalog.exports;
  if (id === "./storage-identity") return { ...storage.exports,effectiveCodexHome: () => directory, storageIdentity: () => "fixture" };
  return {};
 }, module, module.exports);
 const { AppServerConnection, CodexRuntimeManager } = module.exports;
+
+function versionFixture(t) {
+  const cwd = mkdtempSync(path.join(directory, "version-"));
+  const modeFile = path.join(cwd, "mode");
+  const executable = path.join(cwd, "codex");
+  writeFileSync(executable, `#!/usr/bin/env node
+const fs = require("node:fs"), path = require("node:path");
+if (process.argv[2] === "--version") {
+  const mode = fs.readFileSync("mode", "utf8");
+  if (mode === "empty") process.exit(0);
+  console.error("codex-cli fixture");
+  if (mode === "hang") setInterval(() => {}, 1000);
+  if (mode === "failed") process.exitCode = 75;
+} else if (process.argv.includes("generate-json-schema")) {
+  const dest = process.argv[process.argv.indexOf("--out") + 1];
+  for (const name of ["ThreadStartParams", "ThreadResumeParams", "ThreadListParams", "ThreadReadParams", "TurnStartParams", "AgentMessageDeltaNotification", "TurnCompletedNotification"]) {
+    fs.writeFileSync(path.join(dest, name + ".json"), "{}");
+  }
+} else process.exitCode = 2;
+`);
+  chmodSync(executable, 0o700);
+  const previous = process.env.PRITHA_CODEX_CHAT_CLI_BIN;
+  process.env.PRITHA_CODEX_CHAT_CLI_BIN = executable;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PRITHA_CODEX_CHAT_CLI_BIN;
+    else process.env.PRITHA_CODEX_CHAT_CLI_BIN = previous;
+  });
+  const mode = value => writeFileSync(modeFile, value);
+  mode("ready");
+  const manager = new CodexRuntimeManager({ capabilitiesRoot: cwd }, () => {}, cwd);
+  return { mode, probe: () => manager.provider("standalone_cli") };
+}
+
+test("a completed CLI version survives an HTTP event loop stall beyond its deadline", async t => {
+  const { probe } = versionFixture(t);
+  const pending = probe();
+  await new Promise(resolve => setImmediate(() => {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5_300);
+    resolve();
+  }));
+  const { view } = await pending;
+  assert.equal(view.version, "codex-cli fixture");
+  assert.equal(view.availability, "ready");
+});
+
+test("a failed, empty or hung version probe stays unavailable and can recover promptly", async t => {
+  const { mode, probe } = versionFixture(t);
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  assert.equal((await probe()).view.availability, "ready");
+  now += 61_000;
+  for (const [failure, expected] of [["failed", /status 75/], ["empty", /no output/], ["hang", /timed out/]]) {
+    mode(failure);
+    const { view } = await probe();
+    assert.equal(view.version, null);
+    assert.equal(view.availability, "unavailable");
+    assert.match(view.warning, expected);
+    now += 5_001;
+  }
+  mode("ready");
+  assert.equal((await probe()).view.availability, "ready");
+});
+
 test('switch candidates come from the selected App Server catalog with exact model limits and modalities',async()=>{
  const manager=new CodexRuntimeManager({},()=>{},directory);
  const observed=[];
