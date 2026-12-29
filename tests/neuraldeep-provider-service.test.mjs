@@ -62,6 +62,18 @@ test('unknown decision is not permission and rotated credentials cannot inherit 
   f.setKey('');const before=f.calls.length;assert.equal((await service.snapshot('qwen3.8-27b')).status,'not-configured');assert.equal(f.calls.length,before);
 });
 
+test('a cold account with current private limits stays blocked if a public tariff cannot be verified',async t=>{
+  const f=fixture(t);
+  const read=f.options.fetchImpl;
+  const service=new NeuralDeepProviderService({...f.options,fetchImpl:(url,init)=>
+    new URL(url).pathname==='/api/public/tier-limits' ? Response.error() : read(url,init)});
+  const status=await service.snapshot('qwen3.8-27b');
+  assert.equal(status.account.sections.limits.stale,false);
+  assert.equal(status.account.sections.public.stale,true);
+  assert.equal(status.status,'configured');
+  assert.equal(status.error.code,'provider_limits_unknown');
+});
+
 test('a listed premium model cannot bypass Wallet gating, tool metadata or current key status',async t=>{
   const f=fixture(t);f.setPrice({model:'qwen3.8-27b',premium:true,billing:'token',out_rub_1m:10});
   const result=await new NeuralDeepProviderService(f.options).snapshot('qwen3.8-27b');assert.equal(result.status,'billing-required');

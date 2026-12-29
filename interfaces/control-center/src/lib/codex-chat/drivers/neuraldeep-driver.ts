@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { Agent } from 'undici';
 import { ExternalChatGateway } from '../external-gateway';
 import type { TaskChatBackend, TaskChatBackendDriver, TaskProviderHealth, ProviderUsageView } from '../driver-types';
 import { resolvePrithaRoot, resolvePrithaStateRoot, resolvePrithaStatePath } from '../../pritha-paths';
@@ -26,7 +25,7 @@ export class NeuralDeepDriver implements TaskChatBackendDriver {
       configuration:()=>({...getProviderSettings().providerPresets.neuraldeep,sandbox:getPrithaRuntimeSettings().codexSandbox==='read-only'?'read-only':'workspace-write'}),
       preflight:binding=>this.service.require(binding.modelId!),beforeRequest:binding=>this.service.require(binding.modelId),
       attachmentTransport:neuralDeepAttachmentTransport({root,stateRoot,privateRoot:path.join(privateRoot,'neuraldeep'),snapshot:binding=>this.service.snapshot(binding.modelId)}),
-      launch:options=>startNeuralDeepRun({...options,codexBin},{createDispatcher:timeout=>new Agent({headersTimeout:timeout,bodyTimeout:timeout})}),
+      launch:options=>startNeuralDeepRun({...options,codexBin}),
       validateText:text=>{if(parseBudgetIntent(text).kind!=='none')throw new CodexChatGatewayError('budget_control_required','Use the task budget control for budget changes.',422);},
       normalizeEvent:(attempt,event,binding)=>{const item=normalizeCliItem(attempt.chat+':'+attempt.turnId,event.item,binding.workspacePath,new Date().toISOString());return item?{item,originalText:cliItemOriginalText(event.item,item)}:null;},
       recordUsage:async(binding,attempt,result)=>{

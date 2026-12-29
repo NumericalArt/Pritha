@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { readProviderCredential,providerCredentialError } from '../lib/provider-credential.mjs';
 import { providerProcessEnvironment } from '../lib/provider-process-environment.mjs';
 import { providerJson } from '../lib/provider-http.mjs';
+import { fetchNeuralDeepMetadata } from './http-transport.mjs';
 import { ProviderTaskError } from '../lib/provider-task-runtime.mjs';
 import { loadNeuralDeepAccountSnapshot, billingContextForModel } from './account-snapshot.mjs';
 import { declaredModelInputs } from './model-input-capabilities.mjs';
@@ -71,7 +72,7 @@ export class NeuralDeepProviderService {
     try{
       const [installed,account,payload]=await Promise.all([
         this.cli(),loadNeuralDeepAccountSnapshot({stateRoot:this.options.stateRoot,privateRoot:this.options.privateRoot,token:key,fetchImpl:this.options.fetchImpl,verifyBilling:this.options.verifyBilling}),
-        providerJson('https://api.neuraldeep.ru/v1/models',{headers:{authorization:'Bearer '+key},fetchImpl:this.options.fetchImpl}),
+        providerJson('https://api.neuraldeep.ru/v1/models',{headers:{authorization:'Bearer '+key},fetchImpl:this.options.fetchImpl ?? fetchNeuralDeepMetadata}),
       ]);
       version=installed;const models=normalizeNeuralDeepModels(payload),model=models.find(row=>row.id===modelId),limits=account.limits;
       const catalog={source:'provider',refreshedAt:new Date().toISOString()};

@@ -10,11 +10,11 @@ import { requestDeadlineWindow } from './creation-execution-policy.mjs';
 import {normalizeModelExecutionRequest} from './model-execution-profile.mjs';
 import {projectProviderToolRequest,wireCall} from '../lib/provider-tool-projection.mjs';
 import {normalizeTextToolOutputs} from './responses-input-policy.mjs';
+import {createNeuralDeepDispatcher} from './http-transport.mjs';
 
 function createDispatcher(options,timeout){
   if(options.createDispatcher)return options.createDispatcher(timeout);
-  const {Agent}=process.getBuiltinModule('node:module').createRequire(new URL('../../interfaces/control-center/package.json',import.meta.url))('undici');
-  return new Agent({headersTimeout:timeout,bodyTimeout:timeout});
+  return createNeuralDeepDispatcher({headersTimeout:timeout,bodyTimeout:timeout});
 }
 const DEFAULT_UPSTREAM = "https://api.neuraldeep.ru";
 const DEFAULT_REQUEST_LIMIT = RESPONSES_REQUEST_LIMIT;

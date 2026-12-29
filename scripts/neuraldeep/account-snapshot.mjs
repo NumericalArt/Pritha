@@ -4,6 +4,7 @@ import path from "node:path";
 import { atomicWriteFile, withFileLock } from "../lib/atomic-file.mjs";
 import { privateStateFile } from '../lib/private-state-path.mjs';
 import { providerJson } from '../lib/provider-http.mjs';
+import { fetchNeuralDeepMetadata } from './http-transport.mjs';
 
 export const LIMITS_TTL_MS = 30_000;
 export const PUBLIC_ACCOUNT_TTL_MS = 5 * 60_000;
@@ -264,7 +265,7 @@ function writeCache(stateRoot, value,privateRoot) {
   chmodSync(target, 0o600);
 }
 
-async function fetchJson(url, { token: credential, timeoutMs = REQUEST_TIMEOUT_MS, fetchImpl = globalThis.fetch } = {}) {
+async function fetchJson(url, { token: credential, timeoutMs = REQUEST_TIMEOUT_MS, fetchImpl = fetchNeuralDeepMetadata } = {}) {
   return providerJson(url,{headers:credential?{authorization:'Bearer '+credential}:{},timeoutMs,fetchImpl});
 }
 

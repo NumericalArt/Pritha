@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as childProcess from 'node:child_process';
 import {realpathSync} from 'node:fs';
+import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {loadPrithaRuntimeEnv} from '../../scripts/lib/env.mjs';
 import {resolvePrithaStatePathFrom} from '../../scripts/lib/paths.mjs';
@@ -211,7 +212,12 @@ export async function liveExecutors(h,ids,{real,getPath,presets},{maxTurnMs=2400
       launch=opts=>startClaudeCodeRun({...opts,root:real.root,claudeBin,allowSearch:false},{readCredential:credential});
     }else if(id==='neuraldeep'){
       const codexBin=binary('PRITHA_CODEX_CHAT_CLI_BIN','codex');
-      service=new NeuralDeepProviderService({...options,codexBin});
+      // Start this thread with an empty account cache. Credentials still come
+      // from its registered instance, exactly as they do for the real runner.
+      service=new NeuralDeepProviderService({
+        ...options,codexBin,stateRoot:h.stateRoot,
+        privateRoot:path.join(h.stateRoot,'private','task-chat','neuraldeep'),
+      });
       preflight=b=>service.require(b.modelId);
       snapshot=model=>service.snapshot(model || config.modelId);
       launch=opts=>startNeuralDeepRun({...opts,root:real.root,codexBin,allowSearch:false},{readCredential:credential});
