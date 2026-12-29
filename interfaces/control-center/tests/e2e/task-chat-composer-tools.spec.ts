@@ -110,15 +110,37 @@ async function selectAnswer(page: Page, text?: string) {
 }
 
 for (const historical of [false, true]) test(`quote ${historical ? "paged history" : "current response"} appends without sending and stays in its chat`, async ({ page }) => {
-  await fixture(page, historical); await page.goto("/codex?chat=chat_A&group=my_chats");
+  const { control } = await fixture(page, historical); await page.goto("/codex?chat=chat_A&group=my_chats");
   await expect(page).toHaveURL(/\/task-chat\?.*chat=chat_A/);
   const composer = page.getByRole("textbox", { name: "Message Pritha" });
   await ready(page);
-  await composer.fill("Keep my draft"); await selectAnswer(page);
+  if (historical) {
+    await composer.fill("Keep my draft");
+  } else {
+    // A background refresh can overlap typing in an already-open conversation.
+    let historyStarted!: () => void;
+    let releaseHistory!: () => void;
+    const started = new Promise<void>(resolve => { historyStarted = resolve; });
+    const resume = new Promise<void>(resolve => { releaseHistory = resolve; });
+    const historyUrl = "**/threads/chat_A/history?*";
+    await page.route(historyUrl, async route => { historyStarted(); await resume; await route.fallback(); });
+    await composer.focus();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await started;
+    try {
+      await page.keyboard.type("Keep my draft");
+      await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+    } finally {
+      releaseHistory();
+    }
+    await page.unroute(historyUrl);
+  }
+  await selectAnswer(page);
   await page.getByRole("button", { name: "Quote", exact: true }).click();
   await expect(composer).toHaveValue(/Keep my draft\n\n> \*\*From Pritha’s reply:\*\*\n> Первая строка 🪷/);
   await expect(composer).toBeFocused();
   const saved = await composer.inputValue();
+  expect(control.sent).toHaveLength(0);
   await page.getByRole("button", { name: /Chat B/ }).click(); await expect(composer).toHaveValue("");
   await page.getByRole("button", { name: /Chat A/ }).click(); await expect(composer).toHaveValue(saved);
   await page.reload(); await expect(composer).toHaveValue(saved);

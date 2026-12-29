@@ -10,7 +10,39 @@ for(const width of [390,1280])test(`NeuralDeep Search mode persists and rejects 
   const endpoint='/api/task-runtime/providers/neuraldeep/search';
   const original=(await(await request.get(endpoint)).json()).settings;
   try{
-    await page.setViewportSize({width,height:900});await page.goto('/settings');await select(page,'neuraldeep');const surface=panel(page),mode=surface.getByLabel('NeuralDeep Search mode',{exact:true});
+    let releaseAssignments!: () => void;
+    const assignments = new Promise<void>(resolve => { releaseAssignments = resolve; });
+    if (width === 1280) {
+      await page.route('**/api/task-runtime/assignments', async route => { await assignments; await route.continue(); });
+    }
+    await page.setViewportSize({width,height:900});
+    await page.goto('/settings');
+    const surface=panel(page),mode=surface.getByLabel('NeuralDeep Search mode',{exact:true});
+    if (width === 1280) {
+      const tab = surface.getByRole('tab', {name: /^NeuralDeep/});
+      await tab.scrollIntoViewIfNeeded();
+      const box = (await tab.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      try {
+        releaseAssignments();
+        await expect(page.getByLabel('Task Chat default connection').filter({visible:true})).toBeVisible();
+      } finally {
+        await page.mouse.up();
+      }
+    } else {
+      await select(page,'neuraldeep');
+    }
+    await expect(surface.getByRole('tab',{name:/^NeuralDeep/})).toHaveAttribute('aria-selected','true');
+    if (width === 1280) {
+      const local = surface.getByRole('tab',{name:/^Local/});
+      await local.hover();
+      await page.mouse.down();
+      const box = (await local.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y - 12, {steps: 3});
+      await page.mouse.up();
+      await expect(local).toHaveAttribute('aria-selected','false');
+    }
     await expect(mode).toBeEnabled();await mode.selectOption(original.mode==='requested'?'auto':'requested');await surface.getByRole('button',{name:'Save search mode',exact:true}).click();await expect(surface).toContainText('Search mode saved.');
     const current=(await(await request.get(endpoint)).json()).settings;expect(current.mode).not.toBe(original.mode);
     expect((await request.post(endpoint,{data:{mode:'off',expectedRevision:current.revision}})).ok()).toBe(true);

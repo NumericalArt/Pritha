@@ -355,6 +355,7 @@ export function CodexChatPage() {
   const [goalRevision, setGoalRevision] = useState(0);
   const [composerNotice, setComposerNotice] = useState<{ chatId: string; text: string } | null>(null);
   const [historyState, setHistoryState] = useState<HistoryState>("idle");
+  const loadedHistoryChatRef = useRef<string | null>(null);
   const [historyHasImages, setHistoryHasImages] = useState(false);
   const [olderCursor, setOlderCursor] = useState<string | null>(null);
   const [olderLoading, setOlderLoading] = useState(false);
@@ -540,7 +541,7 @@ export function CodexChatPage() {
   }, [initialRouteReady,selectedChatId,newDraftId,providerSelectionKey, refreshRuntime]);
 
   const refreshThreads = useCallback(async () => {
-    if (showArchived !== archiveViewRef.current) return [];
+    if (activeGroup !== activeGroupRef.current || showArchived !== archiveViewRef.current) return [];
     const requestedGroup = activeGroup;
     const requestVersion = ++listRequestVersion.current;
     const interactionId = crypto.randomUUID();
@@ -567,6 +568,7 @@ export function CodexChatPage() {
       });
       return groupRows;
     } catch (cause) {
+      if (requestVersion !== listRequestVersion.current) return [];
       setListError(cause instanceof ControlCenterRequestError ? cause.message : "Task Chat list could not load.");
       reportControlCenterUiActivity({ event: "thread_list_page_failed", interactionId, source: "thread_list", durationMs: Date.now() - startedAt, group: requestedGroup, view: "current", errorCode: requestErrorCode(cause) });
       throw cause;
@@ -577,10 +579,10 @@ export function CodexChatPage() {
       }
     }
   }, [activeGroup, debouncedSearch, showArchived]);
+  const refreshCurrentListRef = useRef(refreshThreads);
+  refreshCurrentListRef.current = refreshThreads;
 
   const activityDetailRefreshRef = useRef<(chatId:string)=>Promise<unknown>>(async()=>{});
-  const activityRefreshRef = useRef(refreshThreads);
-  activityRefreshRef.current = refreshThreads;
   useEffect(() => {
     let stopped=false,cursor=0,refreshing=false;
     let timer:ReturnType<typeof setTimeout>|undefined;
@@ -600,7 +602,7 @@ export function CodexChatPage() {
           const changed=[...pending],nextCursor=pendingCursor;pending.clear();
           try {
             if(changed.length) {
-              await activityRefreshRef.current();
+              await refreshCurrentListRef.current();
               const selected=selectedChatIdRef.current;
               // Let the initial open finish: a background refresh must not abort
               // the metadata request that is about to load history and its stream.
@@ -804,6 +806,7 @@ export function CodexChatPage() {
       const rows = historyPage.data;
       if (historyRequestRef.current?.token !== token) return false;
       if (selectedChatIdRef.current === chatId) {
+        loadedHistoryChatRef.current = chatId;
         setTurns(current => rows.reduce(upsertTurn, current));
         if (!expandedHistoryRef.current) setOlderCursor(historyPage.olderCursor || null);
         setHistoryHasImages(current => current || historyPage.hasImageInputs === true || historyPage.imageInputsState === "present");
@@ -884,7 +887,9 @@ export function CodexChatPage() {
     const load = async () => {
       try {
         await checkControlCenterHealth();
-        await Promise.all([refreshRuntime(), refreshThreads()]);
+        if (cancelled) return;
+        // Health can settle after a deep link or a tab change. Refresh the list now on screen.
+        await Promise.all([refreshRuntime(), refreshCurrentListRef.current()]);
         if (!cancelled) setError((current) => current?.source === "bootstrap" ? null : current);
       } catch (cause) {
         if (cancelled) return;
@@ -937,6 +942,7 @@ export function CodexChatPage() {
   useEffect(() => {
     if (displayedChatIdRef.current === selectedChatId) return;
     displayedChatIdRef.current = selectedChatId;
+    loadedHistoryChatRef.current = null;
     detailRequestRef.current?.controller.abort();
     historyRequestRef.current?.controller.abort();
     historyLoadPromises.current.clear();
@@ -1100,6 +1106,9 @@ export function CodexChatPage() {
   }, [beginNavigation, completeNavigation, loadThreadDetail, loadThreadHistory, refreshThreads, selectedChatId, streamRevision]);
 
   const selectionChanging = displayedChatIdRef.current !== selectedChatId;
+  // Keep the focused editor usable while the same chat refreshes. Sending still requires ready history.
+  const composerHistoryAvailable = !selectedChatId || historyState === "ready" ||
+    (loadedHistoryChatRef.current === selectedChatId && (historyState === "loading" || historyState === "slow"));
   const displayedTurns = selectionChanging ? [] : turns;
   const visibleThreads = useMemo(() => threads.filter((thread) => thread.group === activeGroup && thread.archived === showArchived), [activeGroup, threads, showArchived]);
 
@@ -1738,9 +1747,15 @@ export function CodexChatPage() {
 
   return (
     <QuoteReplyProvider chatId={selectedChatId} enabled={Boolean(selectedChatId && historyState === "ready" && !displayedDetail?.thread.archived && (displayedDetail?.thread.origin !== "voice" || displayedDetail.continuationState === "continuation_enabled" || displayedDetail.voiceWorkflow))} onQuote={text => {
-      const next = appendQuote(draftsByChatRef.current[selectedChatIdRef.current || newDraftIdRef.current] || "", text);
-      setDraft(next);
-      requestAnimationFrame(() => { composerRef.current?.focus(); composerRef.current?.setSelectionRange(next.length, next.length); });
+      const composer = composerRef.current;
+      if (!composer || !selectedChatId || composer.dataset.draftOwner !== selectedChatId || selectedChatIdRef.current !== selectedChatId) return;
+      const next = appendQuote(composer.value, text);
+      updateDraftForChat(selectedChatId, next);
+      requestAnimationFrame(() => {
+        if (composer !== composerRef.current || selectedChatIdRef.current !== selectedChatId) return;
+        composer.focus();
+        composer.setSelectionRange(next.length, next.length);
+      });
     }}><div className="codex-page">
       <aside className="codex-history" aria-label="Task Chat history">{history}</aside>
       {drawerOpen ? <div className="codex-history-overlay" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setDrawerOpen(false)}><aside className="codex-history-drawer" aria-label="Task Chat history drawer">{history}</aside></div> : null}
@@ -1969,6 +1984,7 @@ export function CodexChatPage() {
             <div className="codex-composer-input">
               <textarea
                 ref={composerRef}
+                data-draft-owner={draftKey}
                 aria-describedby="codex-working-status"
                 aria-label="Message Pritha"
                 onPaste={event => {
@@ -1989,12 +2005,12 @@ export function CodexChatPage() {
                   ? "Delivery confirmation is pending…"
                   : selectedChatId && historyState === "error"
                     ? "Retry history before sending…"
-                    : selectedChatId && historyState !== "ready"
+                    : !composerHistoryAvailable
                       ? "Loading history…"
                       : "Ask Pritha…"}
                 rows={3}
                 maxLength={64_000}
-                disabled={!initialRouteReady || Boolean(selectedChatId && historyState !== "ready")}
+                disabled={!initialRouteReady || !composerHistoryAvailable}
               />
               <WorkingIndicator label={workingLabel} concealed={Boolean(draft)} />
             </div>

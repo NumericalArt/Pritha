@@ -479,7 +479,11 @@ test("background activity cannot cancel the initial chat history load", async ({
   const detailPending = new Promise<void>(resolve => { releaseDetail = resolve; });
   const started = new Promise<void>(resolve => { metadataStarted = resolve; });
   let detailReads = 0, listReads = 0;
-  await page.route("**/threads?**", async route => { listReads += 1; await route.fallback(); });
+  let activityListStarted!: () => void;
+  const firstList = new Promise<void>(resolve => { activityListStarted = resolve; });
+  // An early activity update and startup each refresh the current list.
+  await page.route("**/api/health", async route => { await firstList; await route.continue(); });
+  await page.route("**/threads?**", async route => { listReads += 1; activityListStarted(); await route.fallback(); });
   await page.route("**/threads/chat_fixture", async route => {
     detailReads += 1;
     if (detailReads === 1) { metadataStarted(); await detailPending; }

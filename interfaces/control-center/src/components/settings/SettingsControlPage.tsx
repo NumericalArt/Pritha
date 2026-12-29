@@ -1064,8 +1064,9 @@ function SettingsContent({ prefix, access, status }: AccessProps & { prefix: str
         <AccessSection access={access} />
       </SettingsAnchorSection>
       <SettingsAnchorSection prefix={prefix} section="codex">
-        <FunctionAssignments />
+        {/* The assignment form expands after loading. Keep the provider tabs above it during a click. */}
         <ProviderSettingsSection id={`${prefix}-providers`} />
+        <FunctionAssignments />
       </SettingsAnchorSection>
       <SettingsAnchorSection prefix={prefix} section="voice">
         <OpenAIKeysSection />

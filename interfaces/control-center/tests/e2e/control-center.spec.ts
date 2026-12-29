@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Request } from "@playwright/test";
 import { agentFixtures, expandAgent, expectOverviewDelivered, installAgentFixture, isFreshOverviewRequest, openAgents, test } from "./agent-fixture";
 import type { ControlCenterStatus } from "../../src/lib/control-center/types";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -380,11 +380,41 @@ test.describe("Control Center UI regression", () => {
     await page.goto("/codex?group=voice_work&chat=chat-voice");
     await expect(page).toHaveURL(/\/task-chat\?group=voice_work&chat=chat-voice$/);
 
+    // Let the Voice first page overlap startup health, as it can on a cold deep link.
+    let voiceStarted!: () => void;
+    let releaseVoice!: () => void;
+    const voiceRequest = new Promise<void>(resolve => { voiceStarted = resolve; });
+    const voiceResponse = new Promise<void>(resolve => { releaseVoice = resolve; });
+    const isVoiceFirstPage = (url: URL) => url.pathname === "/api/codex-chat/v1/threads" &&
+      url.searchParams.get("group") === "voice_work" && !url.searchParams.has("cursor");
+    await page.route(isVoiceFirstPage, async route => {
+      voiceStarted();
+      await voiceResponse;
+      await route.fallback();
+    });
+    await page.route("**/api/health", async route => {
+      await voiceRequest;
+      try {
+        await route.fulfill({ response: await route.fetch() });
+        // Let the page apply health while the Voice response is still in flight.
+        await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      } finally { releaseVoice(); }
+    });
+    const listGroups: string[] = [];
+    const recordGroup = (request: Request) => {
+      const url = new URL(request.url());
+      if (url.pathname === "/api/codex-chat/v1/threads") listGroups.push(url.searchParams.get("group") || "");
+    };
+    page.on("request", recordGroup);
     await page.goto("/task-chat?group=voice_work&chat=chat-voice");
     await page.getByRole("button", { name: "Open chat history" }).click();
     const mobileHistory = page.locator('[aria-label="Task Chat history drawer"]');
     await expect(mobileHistory.getByRole("tab", { name: "Voice Tasks" })).toHaveAttribute("aria-selected", "true");
     await expect(mobileHistory.getByRole("button", { name: /Voice example/ })).toBeVisible();
+    expect(listGroups).not.toContain("my_chats");
+    page.off("request", recordGroup);
+    await page.unroute(isVoiceFirstPage);
+    await page.unroute("**/api/health");
     await expectNoPageOverflow(page);
     const delayedDirectListStarted = new Promise<void>((resolve) => { resolveDelayedDirectListStarted = resolve; });
     delayedDirectListGate = new Promise<void>((resolve) => { releaseDelayedDirectList = resolve; });
