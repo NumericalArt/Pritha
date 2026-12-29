@@ -126,12 +126,7 @@ async function describe(ctx, options) {
 // ---------------------------------------------------------------------------
 // Enrollment.
 
-function enrollmentPlan(ctx, options) {
-  const file = options._[1];
-  if (typeof file !== "string" || !file) refuse("communication_option_required", "declaration");
-  let portable;
-  try { portable = JSON.parse(readBoundedRegularFile(path.resolve(file), { maxBytes: 65536 }).text); }
-  catch { refuse("communication_declaration_unreadable"); }
+export function enrollmentPlan(ctx, portable) {
   const { record } = planEnrollment(portable, ctx);
   const exists = fs.existsSync(path.join(enrollmentDirectory(ctx), `${record.agent_id}.json`));
   const nowIso = new Date(ctx.nowMs).toISOString();
@@ -150,8 +145,8 @@ function enrollmentPlan(ctx, options) {
   };
 }
 
-function enroll(ctx, options, apply) {
-  const { record, plan } = enrollmentPlan(ctx, options);
+export function reviewedEnrollment(ctx, portable, options, apply) {
+  const { record, plan } = enrollmentPlan(ctx, portable);
   if (!apply) return { applied: false, plan, next: "review the plan, then run `enroll` with --plan-lock <plan_lock> --reviewed-by user --yes" };
   if (options.yes !== true) return { applied: false, plan, next: "add --yes to apply" };
   if (options["reviewed-by"] !== "user") refuse("communication_user_review_required");
@@ -160,6 +155,15 @@ function enroll(ctx, options, apply) {
   if (plan.replaces_existing && options.replace !== true) throw new CommunicationDirectoryError("enrollment-exists");
   writeEnrollment(record, { ...ctx, replace: options.replace === true });
   return { applied: true, plan };
+}
+
+function enroll(ctx, options, apply) {
+  const file = options._[1];
+  if (typeof file !== "string" || !file) refuse("communication_option_required", "declaration");
+  let portable;
+  try { portable = JSON.parse(readBoundedRegularFile(path.resolve(file), { maxBytes: 65536 }).text); }
+  catch { refuse("communication_declaration_unreadable"); }
+  return reviewedEnrollment(ctx, portable, options, apply);
 }
 
 // ---------------------------------------------------------------------------
@@ -196,7 +200,7 @@ async function grant(ctx, options) {
   if (options["plan-lock"] !== plan.plan_lock) refuse("communication_plan_changed");
   // One active grant per caller, provider, capability and major: a second one would double the quota.
   if (existing.length) refuse("communication_grant_exists");
-  const created = await createGrant(terms, { ...ctx, actor: "user" });
+  const created = await createGrant(terms, { ...ctx, actor: "user", singleActiveGrant: true });
   return { applied: true, plan, grant: { grant_id: created.grant_id, issued_at: created.issued_at, expires_at: created.expires_at } };
 }
 

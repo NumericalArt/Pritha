@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { reviewFamilyGrant, revokeFamilyConnection, type FamilyContext } from '../../../../scripts/family-memory/access.mjs';
+import { openOperatorSession } from '../../../../scripts/lib/operator-session.mjs';
 
 async function availablePort() {
   const listener = net.createServer();
@@ -75,7 +76,7 @@ setTimeout(() => { server.close(); server.closeAllConnections(); }, 75000).unref
   };
 }
 
-test('two managed agents publish and revise a metric using connections issued by Card Start', async ({ request }) => {
+test('two managed agents publish and revise a metric and the owner sees their dictionary and access', async ({ request, page }) => {
   test.setTimeout(60000);
   expect(process.env.PRITHA_E2E_ISOLATED_STATE).toBe('1');
   expect(process.env.PRITHA_INSTANCE_ID).toBe('chat-evolution-test');
@@ -106,7 +107,29 @@ test('two managed agents publish and revise a metric using connections issued by
     const found = await b.call(request, { action: 'search', query: 'purchase' });
     expect(found.matches).toMatchObject([{ dictionary, key, revision: 1, author: a.id, definition: 'Purchase within 90 days.' }]);
     const next = await b.call(request, { action: 'propose', key, baseRevision: 1, definition: 'Purchase within 60 days.', source: 'policy.v2', requestId: 'edit' });
+    expect((await request.get('/api/agents/family-memory')).status()).toBe(403);
+    await page.goto('/agents/family-memory');
+    await page.getByLabel('Owner session').fill(openOperatorSession(context.stateRoot, context.root).credential);
+    await page.getByRole('button', { name: 'Load dictionaries' }).click();
+    await page.getByRole('combobox', { name: 'Dictionary', exact: true }).selectOption(dictionary);
+    const entries = page.getByRole('region', { name: 'Dictionary entries' });
+    const proposals = page.getByRole('region', { name: 'Pending proposals' });
+    const rights = page.getByRole('region', { name: 'Dictionary access' });
+    await expect(entries).toContainText('Purchase within 90 days.');
+    await expect(proposals).toContainText('Purchase within 60 days.');
+    for (const child of [a, b]) await expect(rights.getByRole('row').filter({ hasText: child.id })).toHaveText(child.id + 'curatoractive');
+    await page.getByLabel('Find an entry').fill('absent key');
+    await expect(entries).toContainText('No entries match this search.');
+    await page.getByLabel('Find an entry').fill('');
     expect(await b.call(request, { action: 'publish', proposalId: next.proposalId, requestId: 'accept' })).toMatchObject({ revision: 2 });
+    await page.getByRole('button', { name: 'Refresh' }).click();
+    await expect(entries).toContainText('Purchase within 60 days.');
+    await expect(entries).toContainText('Revision 2');
+    await expect(proposals).toContainText('No proposals awaiting publication.');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(entries).toContainText('Purchase within 60 days.');
+    await expect(rights.getByRole('table')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Agent connections' })).toBeVisible();
     expect((await action(a.id, 'start')).status).toBe('running');
     expect(await a.call(request, { action: 'get', key, revision: 1 })).toMatchObject({ status: 'superseded', currentRevision: 2 });
     expect(await a.call(request, { action: 'get', key })).toMatchObject({ revision: 2, author: b.id, definition: 'Purchase within 60 days.' });

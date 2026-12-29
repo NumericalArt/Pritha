@@ -616,6 +616,14 @@ to the host state directory.
 | Contributor | Reader operations, `propose` and list own pending `proposals` |
 | Curator | Contributor operations, review all proposals, `publish` and `withdraw` |
 
+In Control Center, open **Child agents → Family memory** (`/agents/family-memory`)
+and enter the local owner session from `node scripts/pritha.mjs communication operator-session`.
+Select a dictionary to see its latest published revisions, sources, authors,
+withdrawals, pending proposals and per-agent roles. Access shows whether the
+current contract has an active grant, is awaiting one, or has a stale or revoked
+grant. Viewing the journal works while children are stopped. Individual agent
+memory stays private.
+
 For example, the analyst sends the following operations through
 `familyMemory(request)` in its generated `scripts/family-memory.mjs`.
 
@@ -1431,13 +1439,31 @@ what is missing, and the command that prints each grant's plan, without the
 flags that approve it. The model reports this block to the user and does
 nothing else with it.
 
+For a new model-led local API agent, Pritha supplies a short `design_query` from
+the user's goal to `factory_status` and reads `connectionDesign` before proposing
+the Contract. It considers a reusable read-only function,
+verified functions already built by siblings, and the capability references
+other agents request. Pritha names its proposed function and the agents that
+would call it or help the new agent. When a chosen provider still needs
+registration, the owner can confirm its interface and Pritha can resume design
+with the enrolled reference. The applied agent's `connectionReview` includes
+the link to **Child agents → Agent connections** (`/agents/connections?agent=<id>`).
+
+In that view, an owner session can confirm the proposed registration against
+the protected HTTP examples and confirm each compatible connection. Each
+connection shows caller, provider, allowed data and limits. The default offer
+is valid for one day, permits ten calls per ten minutes and reserves up to
+1,000 tokens across three subtasks. A changed plan requires a fresh review.
+The host delegation switch and starting a provider are separate operator actions.
+The existing grant and revocation commands also apply to these records.
+
 **On the agent card.** The Control Center status carries `communication` for
 an agent whose Contract declares a role, that is enrolled, or that a grant
 names: the role, the provider side (capability, declared, verified,
 available, callers), the caller side (the switch, the consumed capabilities,
 the grants with state and pin), the last tasks and refused tasks, and `ready`
 with the `blockers` that explain a false. A running provider that is not
-verified is not ready. The pages render none of it yet.
+verified is not ready. The status card links to the agent's filtered connection review.
 
 **Limits of the first version.** Read-only capabilities, one inline JSON
 input, depth 1, one subtask at a time for a caller, and no queue: a busy or

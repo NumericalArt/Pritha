@@ -5,7 +5,8 @@ import { resolvePrithaStatePathFrom, resolvePrithaStateRoot } from '../lib/paths
 import { privateStateDirectory, privateStateFile } from '../lib/private-state-path.mjs';
 import { readBoundedRegularFile } from '../lib/safe-file-read.mjs';
 import { atomicWriteFile, withFileLock } from '../lib/atomic-file.mjs';
-import { dictionaryName, familyError } from './policy.mjs';
+import { agentInstanceKey } from '../agents-mother/identity.mjs';
+import { agentIdPattern, dictionaryName, familyError } from './policy.mjs';
 
 export const digest = value => createHash('sha256').update(value).digest('hex');
 export function familyStorage(options) {
@@ -44,12 +45,30 @@ export function dictionaryPath(store, name) {
   return path.join(store.directory, 'dictionaries', name);
 }
 
+export function dictionaryOwner(store, dictionary, instanceKey) {
+  const directory = dictionaryPath(store, dictionary);
+  const text = readPrivate(store, path.join(directory, 'owner.json'));
+  if (text === null) {
+    if (fs.existsSync(directory) && fs.readdirSync(directory).length) throw familyError('family_dictionary_invalid', 503);
+    return null;
+  }
+  let owner;
+  try { owner = JSON.parse(text); } catch { throw familyError('family_dictionary_invalid', 503); }
+  if (!owner || !/^[a-f0-9-]{36}$/.test(owner.id) || typeof owner.agentId !== 'string' || !agentIdPattern.test(owner.agentId)
+      || owner.dictionary !== dictionary || owner.instanceKey !== instanceKey) throw familyError('family_dictionary_invalid', 503);
+  return owner;
+}
+
 export function listFamilyDictionaries(options) {
   const store = familyStorage(options);
   const parent = privateStateDirectory(store.stateRoot, path.join(store.directory, 'dictionaries'), { create: false });
   if (!parent) return [];
+  const key = agentInstanceKey(store.stateRoot);
   return fs.readdirSync(parent, { withFileTypes: true })
-    .filter(item => item.isDirectory() && dictionaryName.test(item.name)
-      && readPrivate(store, path.join(parent, item.name, 'owner.json')) !== null)
+    .filter(item => {
+      if (!item.isDirectory() || !dictionaryName.test(item.name)) return false;
+      try { return Boolean(dictionaryOwner(store, item.name, key)); }
+      catch (error) { if (error.code === 'family_dictionary_invalid') return false; throw error; }
+    })
     .map(item => item.name).sort();
 }

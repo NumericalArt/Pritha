@@ -3,17 +3,18 @@ import path from 'node:path';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { findCatalogAgent, readAgentCatalog, readCatalogArtifact } from '../agents-mother/identity.mjs';
 import { parseFrontmatterData } from '../lib/frontmatter.mjs';
-import { agentIdPattern, familyError, readFamilySelection, tokenPattern } from './policy.mjs';
-import { dictionaryPath, digest, familyStorage, readPrivate, withFamilyLock, writePrivate } from './storage.mjs';
+import { agentIdPattern, familyError, readFamilySelection, roles, tokenPattern } from './policy.mjs';
+import { dictionaryOwner, dictionaryPath, digest, familyStorage, readPrivate, withFamilyLock, writePrivate } from './storage.mjs';
+import { privateStateDirectory } from '../lib/private-state-path.mjs';
 
 function grantPath(store, agentId) {
   if (typeof agentId !== 'string' || !agentIdPattern.test(agentId)) throw familyError('family_access_denied', 403);
   return path.join(store.directory, 'grants', digest(agentId) + '.json');
 }
 
-export function approvedFamilyContract(options, agentId) {
+export function approvedFamilyContract(options, agentId, catalog) {
   if (typeof agentId !== 'string' || !agentIdPattern.test(agentId)) return null;
-  const agent = findCatalogAgent(readAgentCatalog({ ...options, fresh: true }), agentId);
+  const agent = findCatalogAgent(catalog ?? readAgentCatalog({ ...options, fresh: true }), agentId);
   if (agent?.identityStatus !== 'identified' || agent.agentId !== agentId || !agent.projectPath || !agent.contractSource) return null;
   const text = readCatalogArtifact(agent, agent.contractSource, options);
   if (parseFrontmatterData(text)?.status !== 'accepted') return null;
@@ -50,22 +51,49 @@ export function reviewFamilyGrant(options, agentId, approvedHash) {
 }
 
 function readOwner(store, binding) {
-  const directory = dictionaryPath(store, binding.selection.dictionary);
-  const text = readPrivate(store, path.join(directory, 'owner.json'));
-  if (text === null) {
-    if (fs.existsSync(directory) && fs.readdirSync(directory).length) throw familyError('family_dictionary_invalid', 503);
-    return null;
-  }
-  const owner = JSON.parse(text);
-  if (!owner || !/^[a-f0-9-]{36}$/.test(owner.id) || typeof owner.agentId !== 'string' || !agentIdPattern.test(owner.agentId)
-      || owner.dictionary !== binding.selection.dictionary || owner.instanceKey !== binding.instanceKey) throw familyError('family_dictionary_invalid', 503);
-  return owner;
+  return dictionaryOwner(store, binding.selection.dictionary, binding.instanceKey);
 }
 
 function sameBinding(grant, current) {
   return Boolean(grant && !grant.revoked && Array.isArray(grant.tokenHashes) && typeof grant.dictionaryId === 'string' && current
     && grant.agentId === current.agentId && grant.instanceKey === current.instanceKey
     && grant.projectPath === current.projectPath && grant.contractHash === current.contractHash);
+}
+
+/** Owner view. Project paths, contract hashes and connection tokens stay on the host. */
+export function dictionaryAccess(options, store, dictionary, catalog) {
+  const owner = readOwner(store, { instanceKey: catalog.instanceKey, selection: { dictionary } });
+  if (!owner) throw familyError('family_dictionary_missing', 404);
+  const contracts = new Map();
+  const names = new Map();
+  for (const agent of catalog.agents) {
+    if (agent.identityStatus !== 'identified') continue;
+    names.set(agent.agentId, agent.name);
+    let binding;
+    try { binding = approvedFamilyContract(options, agent.agentId, catalog); }
+    catch (error) { if (error.code === 'family_selection_invalid') continue; throw error; }
+    if (binding) contracts.set(agent.agentId, binding);
+  }
+  const access = new Map();
+  const folder = privateStateDirectory(store.stateRoot, path.join(store.directory, 'grants'), { create: false });
+  for (const file of folder ? fs.readdirSync(folder) : []) {
+    if (!/^[a-f0-9]{64}\.json$/.test(file)) continue;
+    const grant = JSON.parse(readPrivate(store, path.join(folder, file)));
+    if (!grant || grant.instanceKey !== catalog.instanceKey || grant.selection?.dictionary !== dictionary
+        || typeof grant.agentId !== 'string' || !agentIdPattern.test(grant.agentId) || !roles.includes(grant.selection.role)
+        || file !== digest(grant.agentId) + '.json') continue;
+    const current = contracts.get(grant.agentId);
+    const active = sameBinding(grant, current) && current.selection.dictionary === dictionary && grant.dictionaryId === owner.id;
+    const state = grant.revoked ? 'revoked' : active ? 'active' : 'stale';
+    access.set(grant.agentId, { agent: grant.agentId, role: active ? current.selection.role : grant.selection.role, state });
+  }
+  for (const [agent, binding] of contracts) {
+    if (binding.selection.dictionary === dictionary && !access.has(agent)) {
+      access.set(agent, { agent, role: binding.selection.role, state: 'awaiting grant' });
+    }
+  }
+  return [...access.values()].map(row => ({ ...row, name: names.get(row.agent) ?? row.agent }))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.agent.localeCompare(b.agent));
 }
 
 export function issueFamilyConnection(options, agentId, projectPath, port) {

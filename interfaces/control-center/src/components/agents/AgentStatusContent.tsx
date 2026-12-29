@@ -70,6 +70,7 @@ export function AgentStatusContent({ agent, status }: { agent: BrowserAgentDetai
         ) : null}
       </section>
       <AgentInteraction agentId={agent.id}/>
+      {agent.identity?.agentId && <a className="agent-status-primary-link" href={"/agents/connections?agent=" + encodeURIComponent(agent.identity.agentId)}>Review recommended connections</a>}
       <section className="agent-status-grid" aria-label="Agent readiness">
         {readinessRows.map(([label, value, detail]) => (
           <div className="agent-status-tile" key={label}>
