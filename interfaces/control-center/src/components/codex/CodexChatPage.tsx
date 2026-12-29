@@ -402,6 +402,7 @@ export function CodexChatPage() {
   const { transcriptRef, contentRef: transcriptContentRef, preservePosition } = useTranscriptScroll(selectedChatId);
   const listSentinelRef = useRef<HTMLDivElement | null>(null);
   const selectedChatIdRef = useRef<string | null>(null);
+  const initialRouteReadyRef = useRef(initialRouteReady);
   const displayedChatIdRef = useRef<string | null>(null);
   const draftsByChatRef = useRef<Record<string, string>>({});
   const pendingDeliveriesRef = useRef<Record<string, PendingDelivery>>({});
@@ -415,6 +416,7 @@ export function CodexChatPage() {
   const listRefreshMountedRef = useRef(false);
   const connectionRef = useRef<ConnectionState>("idle");
   selectedChatIdRef.current = selectedChatId;
+  initialRouteReadyRef.current = initialRouteReady;
   activeGroupRef.current = activeGroup;
   connectionRef.current = connection;
   pendingNewChatDeliveryRef.current = selectedChatId ? null : pendingNewChatDelivery;
@@ -522,6 +524,7 @@ export function CodexChatPage() {
   );
 
   const refreshRuntime = useCallback(async () => {
+    if (!initialRouteReadyRef.current) return;
     const chatId = selectedChatIdRef.current,draftId=newDraftIdRef.current,selection=chatId?undefined:providerSelectionsRef.current[draftId],sequence=++runtimeRequest.current;
     const query=new URLSearchParams(chatId?{chatId}:selection?Object.fromEntries(Object.entries(selection).filter(([,value])=>value!==undefined)) as Record<string,string>:{});
     const response = await api<RuntimeStatus>(`/api/codex-chat/v1/runtime${query.size?'?'+query:''}`);
@@ -531,9 +534,10 @@ export function CodexChatPage() {
   const providerSelectionKey=selectedChatId?'':JSON.stringify(providerSelections[newDraftId] || null);
   const runtimeCurrent=runtimeScope===(selectedChatId?`chat:${selectedChatId}`:`draft:${newDraftId}:${providerSelectionKey}`);
   useEffect(() => {
+    if (!initialRouteReady) return;
     setRuntime(current=>{const selection=selectedChatId?null:providerSelectionsRef.current[newDraftIdRef.current];return selection && current && (current.connectorId || 'codex')===selection.connectorId?{...current,availability:'degraded',selected:{...current.selected,...(selection.modelId?{modelId:selection.modelId}:{}),...(selection.effortId?{effortId:selection.effortId}:{}),...(selection.serviceTierId?{serviceTierId:selection.serviceTierId}:{})}}:null;});
     void refreshRuntime().catch(() => { /* Existing runtime health polling will retry without changing this thread's provider. */ });
-  }, [selectedChatId,newDraftId,providerSelectionKey, refreshRuntime]);
+  }, [initialRouteReady,selectedChatId,newDraftId,providerSelectionKey, refreshRuntime]);
 
   const refreshThreads = useCallback(async () => {
     if (showArchived !== archiveViewRef.current) return [];
@@ -567,7 +571,10 @@ export function CodexChatPage() {
       reportControlCenterUiActivity({ event: "thread_list_page_failed", interactionId, source: "thread_list", durationMs: Date.now() - startedAt, group: requestedGroup, view: "current", errorCode: requestErrorCode(cause) });
       throw cause;
     } finally {
-      if (requestVersion === listRequestVersion.current) setListLoading(false);
+      if (requestVersion === listRequestVersion.current) {
+        setListLoading(false);
+        if (activeGroupRef.current === requestedGroup) setInitialRouteReady(true);
+      }
     }
   }, [activeGroup, debouncedSearch, showArchived]);
 
@@ -688,7 +695,8 @@ export function CodexChatPage() {
       beginNavigation(requested, "direct_link", { context: consumeTaskChatHandoff(requested) });
       setSelectedChatId(requested);
     }
-    setInitialRouteReady(true);
+    // A bare link can select the first saved chat once its group has loaded.
+    if (requested || (group === "my_chats" && newChatDraftActiveRef.current)) setInitialRouteReady(true);
   }, [beginNavigation]);
 
   useEffect(() => {
@@ -1194,6 +1202,7 @@ export function CodexChatPage() {
     setNewDraftId(id);
     setNewDraftIds(ids => ids.includes(id) ? ids : [...ids,id]);
     newChatDraftActiveRef.current = true;
+    setInitialRouteReady(true);
     selectedChatIdRef.current = null;
     selectedByGroupRef.current.my_chats = null;
     setActiveGroup("my_chats");
@@ -1782,7 +1791,7 @@ export function CodexChatPage() {
         {connection === "reconnecting" && !backendOffline ? (
           <div className="codex-runtime-warning"><LoaderCircle className="spin" size={17} /><span>Event stream is reconnecting. The last synchronized history remains visible and read-only.</span></div>
         ) : null}
-        {!selectedChatId?<NewChatProviderSelector value={providerSelections[newDraftId]} runtime={runtime} runtimeCurrent={runtimeCurrent && !backendOffline} disabled={Boolean(pendingNewChatDelivery)} onChange={selection=>{
+        {initialRouteReady && !selectedChatId?<NewChatProviderSelector value={providerSelections[newDraftId]} runtime={runtime} runtimeCurrent={runtimeCurrent && !backendOffline} disabled={Boolean(pendingNewChatDelivery)} onChange={selection=>{
           const id=newDraftIdRef.current;if(selectedChatIdRef.current || pendingNewChatDeliveriesRef.current[id])return;
           if(JSON.stringify(providerSelectionsRef.current[id])===JSON.stringify(selection))return;
           const next={...providerSelectionsRef.current,[id]:selection};providerSelectionsRef.current=next;setProviderSelections(next);delete creationIdsRef.current[id];

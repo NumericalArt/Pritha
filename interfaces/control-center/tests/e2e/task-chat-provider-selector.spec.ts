@@ -395,6 +395,35 @@ for(const width of [1440,390]) test('switch executor reviews exact context and p
   expect(commits).toHaveLength(1);expect(f.writes()).toBe(0);expect(f.requests).toHaveLength(0);
 });
 
+test('opening and reloading a saved chat only probes its bound runtime', async ({page}) => {
+  await fixture(page);
+  const chat = 'chat_native_saved';
+  const runtimeReads: string[] = [];
+  let catalogReads = 0;
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/task-runtime/providers') catalogReads++;
+    if (url.pathname === '/api/codex-chat/v1/runtime') runtimeReads.push(url.searchParams.get('chatId') || 'draft');
+  });
+  const composer = page.getByRole('textbox', {name:'Message Pritha'});
+  await page.goto('/task-chat?chat=' + chat);
+  await expect(composer).toBeEnabled();
+  await page.reload();
+  await expect(composer).toBeEnabled();
+  expect(new Set(runtimeReads)).toEqual(new Set([chat]));
+  expect(catalogReads).toBe(0);
+
+  runtimeReads.length = 0;
+  await page.goto('/task-chat');
+  await expect.poll(() => runtimeReads.includes(chat)).toBe(true);
+  await expect(composer).toBeEnabled();
+  expect(new Set(runtimeReads)).toEqual(new Set([chat]));
+  expect(catalogReads).toBe(0);
+
+  await newDraft(page);
+  expect(catalogReads).toBeGreaterThan(0);
+});
+
 test('a legacy link accepts typing only after its draft belongs to the requested thread', async ({page}) => {
   const fixtures = await fixture(page);
   const chat = 'chat_native_saved';

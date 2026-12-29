@@ -1,7 +1,8 @@
-import {execFileSync} from 'node:child_process';
+import {execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {constants, createReadStream, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
+import {promisify} from 'node:util';
 import {atomicWriteFile} from '../lib/atomic-file.mjs';
 import {privateStateFile} from '../lib/private-state-path.mjs';
 import {localRuntimeDirectory} from './local-server-registry.mjs';
@@ -16,6 +17,7 @@ const args = ['serve', '--base-path', '.', '--model-dir', 'models', '--host', '1
   '--port', '{port}', '--max-concurrent-requests', '1', '--memory-guard', 'balanced', '--no-cache', '--headless'];
 const model = {id:OMLX_MODEL, tools:true, responses:false, contextTokens:32768, outputTokens:1024, efforts:['default']};
 const invalid = () => Object.assign(new Error('The reviewed oMLX installation or model snapshot does not match.'), {code:'provider_local_installation_changed'});
+const execute = promisify(execFile);
 
 export function omlxConfiguration({app, modelDir, manifest, endpoint}) {
   const bundle = realpathSync(app), weights = realpathSync(modelDir);
@@ -58,10 +60,8 @@ export async function verifyOmlxInstallation(config, {root,stateRoot,full=false}
   try {
     // Nested executables have their own identifiers and CodeDirectory hashes.
     // Validate the sealed tree, then match the outer app's reviewed identity.
-    execFileSync('/usr/bin/codesign',['--verify','--deep','--strict',config.readRoots[0]],
-      {timeout:30000, stdio:'pipe'});
-    execFileSync('/usr/bin/codesign',['--verify','--strict','-R',requirement,config.readRoots[0]],
-      {timeout:30000, stdio:'pipe'});
+    await execute('/usr/bin/codesign',['--verify','--deep','--strict',config.readRoots[0]],{timeout:30000});
+    await execute('/usr/bin/codesign',['--verify','--strict','-R',requirement,config.readRoots[0]],{timeout:30000});
     const receipt=stateRoot && privateStateFile(stateRoot,path.join(localRuntimeDirectory({root,stateRoot}),'omlx-integrity.json'));
     let known={};
     if(receipt && !full){

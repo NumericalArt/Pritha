@@ -9,6 +9,19 @@ import {spawnSync} from 'node:child_process';
 import {saveLocalServerConfiguration,addLocalServerConfiguration,validateLocalServerConfiguration,readLocalServerConfiguration,readLocalChildServer,startOwnedLocalServer,inspectOwnedLocalServer} from '../scripts/openai-compatible/owned-local-server.mjs';
 import {changeLocalAlternative,moveLocalPrimary} from '../scripts/openai-compatible/local-server-registry.mjs';
 import {CompatibleProviderService} from '../scripts/openai-compatible/provider-service.mjs';
+import {OMLX_MODEL,omlxConfiguration,verifyOmlxInstallation} from '../scripts/openai-compatible/omlx-local.mjs';
+
+test('oMLX signature verification yields to its caller and rejects an unsigned installation',async t=>{
+  const {assets,preset}=fixture(t);
+  const app=path.join(assets,'oMLX.app'),modelDir=path.join(assets,OMLX_MODEL),manifest=path.join(assets,'manifest.json');
+  mkdirSync(app);mkdirSync(modelDir);writeFileSync(manifest,'{}');
+  const config=omlxConfiguration({app,modelDir,manifest,endpoint:preset.baseUrl});
+  const events=[];
+  const verification=verifyOmlxInstallation(config).catch(error=>{events.push('refused');throw error;});
+  queueMicrotask(()=>events.push('caller continued'));
+  await assert.rejects(verification,{code:'provider_local_installation_changed'});
+  assert.deepEqual(events,['caller continued','refused']);
+});
 
 function fixture(t){const directory=mkdtempSync(path.join(os.tmpdir(),'pritha-owned-local-')),stateRoot=path.join(directory,'state'),assets=path.join(directory,'assets');mkdirSync(stateRoot);mkdirSync(assets);t.after(()=>rmSync(directory,{recursive:true,force:true}));
   const options={root:process.cwd(),stateRoot},preset={baseUrl:'http://127.0.0.1:1234/v1',modelId:'fixture-local'},value={schema:1,endpoint:preset.baseUrl,command:process.execPath,args:[path.join(assets,'server.mjs'),'{port}'],readRoots:[assets],model:{id:preset.modelId,tools:true,responses:true,contextTokens:32768,outputTokens:4096,efforts:['default']}};
