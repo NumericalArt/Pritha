@@ -89,6 +89,10 @@ export function taskWorkload(db,chat,recipient,point) {
   return {used:[...used].sort(),proven:[...proven].sort(),maxCalls,recipientCalls,recipientJson,invalidTools,unmeasured,peakOutput:output || 0,peakResult:result || 0};
 }
 
+export function textOnlyTaskProfile(maxOutput, reasoningOff = false) {
+  return {capabilities:{read:false,edit:false,command:false,ask:false,web:false,external:false,image:false,file:false},maxCalls:0,maxOutput,reasoningOff};
+}
+
 export function assessTaskRoute(work,profile,needs,context) {
   const issues=[],warn=text=>issues.push({severity:'review',text}),block=text=>issues.push({severity:'blocked',text});
   const target=profile.task,required=new Set(needs.required);
@@ -98,7 +102,7 @@ export function assessTaskRoute(work,profile,needs,context) {
   const checks=categories.map(id=>{
     const observed=work.used.includes(id),hint=needs.draftHints.includes(id),needed=required.has(id);
     let supported=target.capabilities[id] ?? null;
-    if(id==='chain')supported=work.recipientCalls>=Math.max(2,needs.minCalls,work.maxCalls) || null;
+    if(id==='chain')supported=target.maxCalls!=null && target.maxCalls<2 ? false : work.recipientCalls>=Math.max(2,needs.minCalls,work.maxCalls) || null;
     if(id==='json')supported=null;
     const state=supported===true?'supported':supported===false?'unavailable':'unverified';
     const inDraft=id==='image' && needs.images>0 || id==='file' && needs.files>0;

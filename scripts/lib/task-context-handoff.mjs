@@ -161,14 +161,14 @@ export class TaskContextHandoffs {
   }
 
   // Use the same redaction, recipient history boundary and byte budget as delivery.
-  async inspectSelection({chat,id,revision,target,project,context,excluded=[],offset=0,sourceId,showPacket=false,costs,needs:requested,resumes=false,point}) {
+  async inspectSelection({chat,id,revision,target,project,context,excluded=[],offset=0,sourceId,showPacket=false,costs,needs:requested,resumes=false,point,textOnly=false}) {
     const db=this.conversations.open(),route={chat,revision:revision+1,session:target.chatId,version:0,point};
     let selection=contextSelection(context);
     const omit=new Set(excluded),keep=selection.messages==='visible'?null:new Set(selection.messages);
     const eligible=[],choices=[],evidence=[],history=createHash('sha256'),instructions=new Set(),includedInstructions=new Set();
     const formatInstructions=new Map();
     let total=0,selected=0,bytes=0,commands=0,observations=0,source=null,sourceTruncated=false;
-    for (const part of sourceEntries(db,route,{messages:'visible',commandResults:true,workspaceObservations:true})) {
+    for (const part of sourceEntries(db,route,{messages:'visible',commandResults:!textOnly,workspaceObservations:!textOnly})) {
       if (part.fact) {
         const command=part.fact.kind==='verified_command_result';
         if (command) commands++; else observations++;

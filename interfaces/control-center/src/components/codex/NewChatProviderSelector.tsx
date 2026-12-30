@@ -17,7 +17,7 @@ export function supportedEffort(effortIds:string[],current:string|undefined,mode
 
 /** Per-draft selection. Reading readiness or choosing here never writes global
  * settings or changes the binding of an existing chat. */
-export function NewChatProviderSelector({value,runtime,runtimeCurrent=false,disabled,onChange,purpose='new'}:{value?:DraftProviderSelection;runtime:RuntimeStatus|null;runtimeCurrent?:boolean;disabled:boolean;onChange:(value:DraftProviderSelection)=>void;purpose?:'new'|'switch'}){
+export function NewChatProviderSelector({value,runtime,runtimeCurrent=false,disabled,onChange,purpose='new',allowedProviders}:{value?:DraftProviderSelection;runtime:RuntimeStatus|null;runtimeCurrent?:boolean;disabled:boolean;onChange:(value:DraftProviderSelection)=>void;purpose?:'new'|'switch';allowedProviders?:ProviderConnectorId[]}){
   const switching=purpose==='switch',label=switching?'Destination':'New chat';
   const [settings,setSettings]=useState<ProviderSettings|null>(null),[ready,setReady]=useState<ProviderConnectorId[]>([]),[checked,setChecked]=useState(false);
   const [textOnly,setTextOnly]=useState<ProviderConnectorId[]>([]);
@@ -37,7 +37,7 @@ export function NewChatProviderSelector({value,runtime,runtimeCurrent=false,disa
   const connectorId=value?.connectorId || runtime?.connectorId || settings?.taskChat?.connectorId || settings?.activeConnectorId || 'codex';
   const transport=value?.transport || (runtime?.connectorId===connectorId?runtime.selected.transport:undefined) || (settings?.taskChat?.connectorId===connectorId?settings.taskChat.transport:TASK_TRANSPORTS[connectorId]);
   const requestedSelection:DraftProviderSelection={connectorId,...(connectorId==='cursor' || supportsDirectChat(connectorId)?{transport}:{}),...(runtime?.selected?.modelId?{modelId:runtime.selected.modelId}:{}),...(runtime?.selected?.effortId?{effortId:runtime.selected.effortId}:{}),...(connectorId==='codex' && runtime?.selected?.serviceTierId?{serviceTierId:runtime.selected.serviceTierId}:{}),...value};
-  const visibleProviders = PROVIDER_CONNECTOR_IDS.filter(id => id === connectorId || ready.includes(id));
+  const visibleProviders = PROVIDER_CONNECTOR_IDS.filter(id => (switching || id === connectorId || ready.includes(id)) && (!allowedProviders || allowedProviders.includes(id)));
   const models=Array.isArray(runtime?.models)?runtime.models.filter(row=>row.id):[];
   // A ready preview belongs to this draft selection (the parent rejects stale
   // responses). Its canonical model can resolve a saved alias such as sonnet.
@@ -79,7 +79,7 @@ export function NewChatProviderSelector({value,runtime,runtimeCurrent=false,disa
   },[value,disabled,settings,connectorId,ready,textOnly,onChange]);
   return <div className="new-chat-provider-selector" aria-label={label+' provider settings'}>
     <label>Provider<select aria-label={label+' provider'} value={connectorId} disabled={disabled || !settings || !checked} onChange={event=>chooseProvider(event.currentTarget.value as ProviderConnectorId)}>
-      {(switching ? PROVIDER_CONNECTOR_IDS : visibleProviders).map(id => (
+      {visibleProviders.map(id => (
         <option key={id} value={id} disabled={!switching && !ready.includes(id)}>
           {PROVIDER_LABELS[id]}{!ready.includes(id) && (switching ? ' · check connection' : checked ? ' · not ready' : ' · checking')}
         </option>

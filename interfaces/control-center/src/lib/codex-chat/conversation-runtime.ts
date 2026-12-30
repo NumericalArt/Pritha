@@ -115,7 +115,7 @@ export class ConversationRuntime {
       throw new ChatHistoryError(before.history.code,'The saved session could not be verified. Reconnect and retry.',503);
     idle(before,verifyResume);
     let ownership:TaskWorkspace;
-    try {ownership=await backend.workspaceForHandoff(saved.chatId,saved.connectorId==='codex',{session:saved,workspace});}
+    try {ownership=await backend.workspaceForHandoff(saved.chatId,saved.connectorId==='codex',{session:saved,workspace},workspace.mode==='read-only');}
     catch(error){
       if(saved.connectorId==='codex' && (error as {code?:string}).code==='native_session_unrestorable')return false;
       throw error;
@@ -131,6 +131,9 @@ export class ConversationRuntime {
     const active=this.state(chat), revision=active?.revision || 1;
     if (revision!==input.revision || (active?.session.chatId || chat)!==source.chatId) return stale();
     const route=input.route, backend=this.driver(source.connectorId).backend;
+    const textOnly=workspace.mode==='read-only';
+    if (textOnly && (input.branch || input.recovery || input.context.commandResults || input.context.workspaceObservations))
+      reject('workspace_handoff_read_only','This read-only thread can transfer selected dialogue only. Clear command results and workspace observations.');
     if (!input.branch && input.recovery?.action!=='branch' && source.connectorId===route.connectorId && sessionTransport(source)===route.transport && source.modelId===route.modelId)
       reject('conversation_same_session','Choose a different provider, transport or model.');
     const detail=await backend.threadDetail(source.chatId);
@@ -140,9 +143,13 @@ export class ConversationRuntime {
     await captureSession(this.store,backend,chat,revision,source.chatId,source.connectorId==='codex','seal');
     const sessions=this.store.savedSessions(chat),choice=input.recovery;
     const saved=choice || input.branch?undefined:sessions.find(s=>s.connectorId===route.connectorId && sessionTransport(s)===route.transport && s.modelId===route.modelId);
+    if (textOnly && !(route.connectorId==='neuraldeep' && route.transport==='codex-cli' ||
+        saved && route.connectorId==='codex' && route.transport==='codex-app-server'))
+      reject('provider_scope_unavailable','Choose NeuralDeep over Codex CLI or return to the saved Codex session for a text-only handoff.');
     const targetBackend=this.driver(route.connectorId).backend;
     const targetId=saved?.chatId || workspaceSessionRoute(chat,input.id,route.connectorId,route.transport).chatId;
     if(saved && !await this.savedDestination(chat,saved,workspace)){
+      if (textOnly) reject('native_session_unrestorable','The original read-only Codex session could not be restored. You can continue in this thread with NeuralDeep.');
       const segment=this.store.segments(chat).reverse().find(row=>row.session===saved.chatId);
       if(!segment)return stale();
       throw new CodexChatGatewayError('codex_recovery_available','The saved Codex session cannot be restored. Choose how to continue with the verified thread history.',409,false,
@@ -158,16 +165,16 @@ export class ConversationRuntime {
     const point=input.branch && this.store.branchPoint(chat,input.branch);
     const branchChoice=input.branch || (choice?.action==='branch'?choice:undefined);
     const branch=branchChoice && await inspectBranchFiles(workspace,branchChoice.mode,branchChoice.files);
-    const [profile,folder]=await Promise.all([targetBackend.reviewWorkspaceRoute(route,saved?.chatId),handoffWorkspaceVersion(workspace)]);
+    const [profile,folder]=await Promise.all([targetBackend.reviewWorkspaceRoute(route,saved?.chatId,textOnly),handoffWorkspaceVersion(workspace)]);
     const inspected=await this.store.handoffs.inspectSelection({chat,id:input.id,revision,target:{...route,chatId:targetId},
-      project:source.consentProjectVerified?source.project:null,context:input.context,excluded:input.excluded,offset,sourceId,showPacket,costs:profile,needs:input.needs,resumes:Boolean(saved),point});
+      project:source.consentProjectVerified?source.project:null,context:input.context,excluded:input.excluded,offset,sourceId,showPacket,costs:profile,needs:input.needs,resumes:Boolean(saved),point,textOnly});
     const version=createHash('sha256').update(JSON.stringify([chat,input.id,revision,source.chatId,source.modelId,source.nativeId,source.account,source.connectionIdentity,
       saved?.nativeId,saved?.account,saved?.storage,saved?.connectionIdentity,
       route.connectorId,route.transport,route.modelId,targetId,profile,folder.version,inspected.history,inspected.selection,
       inspected.view.direct,inspected.view.policy,inspected.plan?.key,taskNeeds(input.needs),inspected.fit,...(choice?[choice,branch]:[]),...(point?[input.branch,point,branch]:[])])).digest('hex');
     const preview={id:input.id,version,revision,current:{connectorId:source.connectorId,transport:sessionTransport(source),modelId:source.modelId},
       destination:route,resumes:Boolean(saved),...(branch?{branch}:{}),...(point?{branchPoint:{turnId:point.turnId,messageId:point.messageId,role:point.role,preview:point.preview}}:{}),
-      workspace:{branch:folder.branch,changedFiles:folder.changedFiles},permissions:profile.permissions,billing:profile.billing,context:inspected.view,fit:inspected.fit};
+      workspace:{branch:folder.branch,changedFiles:folder.changedFiles,...(textOnly?{textOnly:true}:{})},permissions:profile.permissions,billing:profile.billing,context:inspected.view,fit:inspected.fit};
     return {preview,profile,selection:inspected.selection,plan:inspected.plan,destination:{...route,...(saved?{chatId:targetId}:{})}};
   }
 
@@ -178,7 +185,7 @@ export class ConversationRuntime {
       if (active?.summary.archived) reject('conversation_archived','Unarchive this conversation before switching.');
       const source=await driver.backend.taskSession(active?.session.chatId || chat);
       if (active) this.store.verifyActive(chat,active.revision,source);
-      const workspace=await driver.backend.workspaceForHandoff(source.chatId);
+      const workspace=await driver.backend.workspaceForHandoff(source.chatId,false,undefined,!input.branch && !input.recovery);
       const release=driver.backend.holdTaskSession(source,workspace);
       try {return await this.inspectSwitch(chat,input,source,workspace,offset,sourceId,showPacket);}
       finally {release();}
@@ -247,7 +254,7 @@ export class ConversationRuntime {
         const latest=await this.inspectSwitch(chat,row.request,source,workspace);
         if (latest.preview.version!==version) stale();
         if (target && !latest.preview.resumes) {
-          const bound=await this.driver(target.connectorId).backend.reviewWorkspaceRoute(row.request.route,target.chatId);
+          const bound=await this.driver(target.connectorId).backend.reviewWorkspaceRoute(row.request.route,target.chatId,workspace.mode==='read-only');
           if (bound.identity!==latest.profile.identity || bound.billing!==latest.profile.billing ||
               JSON.stringify(bound.task)!==JSON.stringify(latest.profile.task) || bound.contextTokens!==latest.profile.contextTokens ||
               bound.outputTokens!==latest.profile.outputTokens) stale();
@@ -329,7 +336,7 @@ export class ConversationRuntime {
       const route = prepare || sameDeepSeek ? workspaceRoute(source,request.destination.connectorId,
         requestedTransport ?? (existing?.transport === 'acp' ? 'deepseek-harness' : undefined),request.destination.modelId) : undefined;
       const needsWorkspace = prepare || request.context || isWorkspaceSessionClient(source.clientThreadId) || isWorkspaceSessionClient(existing?.clientThreadId);
-      const workspace = needsWorkspace ? await sourceDriver.backend.workspaceForHandoff(sourceId) : undefined;
+      const workspace = needsWorkspace ? await sourceDriver.backend.workspaceForHandoff(sourceId,false,undefined,Boolean(reviewed) && !branch) : undefined;
       const releaseSource = sourceDriver.backend.holdTaskSession(source,workspace);
       try {
         if (reviewed && workspace) {
@@ -377,7 +384,7 @@ export class ConversationRuntime {
         await captureSession(this.store,from,chat,request.expectedRevision,source.chatId,source.connectorId==="codex","seal");
         await captureSession(this.store,to,chat,request.expectedRevision,target.chatId,target.connectorId==="codex","destination");
         if (workspace) {
-          const destination = await to.workspaceForHandoff(target.chatId,target.connectorId === 'codex');
+          const destination = await to.workspaceForHandoff(target.chatId,target.connectorId === 'codex',undefined,Boolean(reviewed) && workspace.mode==='read-only');
           if (destination.id !== expectedWorkspace?.id || destination.cwd !== expectedWorkspace.cwd || destination.branch !== expectedWorkspace.branch)
             reject("workspace_handoff_unverified","The destination no longer owns the original worktree.");
           if (target.connectorId!=='codex' && (isWorkspaceSessionClient(target.clientThreadId) || source.connectorId === 'deepseek' && target.connectorId === 'deepseek'))

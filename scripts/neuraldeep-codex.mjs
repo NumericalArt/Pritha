@@ -2,7 +2,7 @@
 import {openResponsesBudget} from './lib/responses-request-budget.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import {factorySubjectInstructions} from './lib/chat-subject.mjs';
-import { realpathSync, rmSync } from 'node:fs';
+import { readdirSync, realpathSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listenNeuralDeepAdapter, closeNeuralDeepAdapter } from './neuraldeep/responses-adapter.mjs';
@@ -43,6 +43,7 @@ export function buildCodexExecArgs(options){
   if(roots.length>16)throw fail('provider_writable_roots_invalid');
   const sandbox=options.sandbox || 'read-only';
   const config={
+    ...(options.textOnly?{project_doc_max_bytes:0}:{}),
     model_provider:'neuraldeep',approval_policy:'never',sandbox_mode:sandbox,web_search:'disabled',
     'model_providers.neuraldeep.name':'NeuralDeep through Pritha',
     'model_providers.neuraldeep.base_url':endpoint.href,
@@ -95,6 +96,9 @@ export async function startNeuralDeepRun(options,dependencies={}){
   if(options.hostAttachments && !options.hostExecutionContext)throw fail('provider_attachments_unverified');
   const root=realpathSync(options.root),cwd=realpathSync(options.cwd);
   const stateRoot=path.resolve(options.stateRoot),privateRoot=path.resolve(options.privateRoot);
+  if (options.textOnly && (options.sandbox!=='read-only' || options.hostExecutionContext || options.hostAttachments || options.images?.length ||
+      cwd!==privateStateDirectory(stateRoot,path.join(privateRoot,'empty-workspace'),{create:false}) || readdirSync(cwd).length))
+    throw fail('provider_scope_unavailable','A text-only session requires an empty private folder and no tools or attachments.');
   const key=(dependencies.readCredential || readProviderCredential)('neuraldeep',{stateRoot,env:options.env || process.env});
   if(!key)throw fail('provider_pending_auth','Connect NeuralDeep in Settings before starting a task.');
   const binary=resolveCodexProviderBinary(options.codexBin,options.env || process.env);

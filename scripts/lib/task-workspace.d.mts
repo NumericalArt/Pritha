@@ -5,7 +5,7 @@ export type TaskWorkspace = {id:string;mode:'worktree'|'serialized'|'read-only';
 export function inspectTaskWorkspace(source:string):Promise<{source:string;git:boolean;baseRevision:string|null;dirty:boolean}>;
 export function prepareTaskWorkspace(options:{coordinator:ExecutionCoordinator;source:string;directory:string;id:string;mode?:'worktree'|'serialized'|'read-only';baseRevision?:string}):Promise<TaskWorkspace>;
 export function verifyTaskWorkspace(workspace:TaskWorkspace):Promise<TaskWorkspace>;
-export function verifyHandoffWorkspace(coordinator:ExecutionCoordinator,workspace:TaskWorkspace|undefined,project:string,sandbox?:string):Promise<TaskWorkspace>;
+export function verifyHandoffWorkspace(coordinator:ExecutionCoordinator,workspace:TaskWorkspace|undefined,project:string,sandbox?:string,allowTextOnly?:boolean):Promise<TaskWorkspace>;
 export function assertHandoffTurnSettled(coordinator:ExecutionCoordinator,chatId:string):void;
 export function taskWorkspaceResources(workspace:Pick<TaskWorkspace,'cwd'>,sandbox:string):{resources:string[];mode:'write'|'read'};
 export function reviewTaskWorkspace(workspace:TaskWorkspace):Promise<Record<string,unknown>>;

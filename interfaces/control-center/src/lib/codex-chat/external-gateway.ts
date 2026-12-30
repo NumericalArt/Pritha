@@ -37,13 +37,14 @@ export class ExternalChatGateway implements TaskChatBackend {
     const binding=chatId?this.core.require(chatId):null,selected=binding?.executionConfig || {...this.options.configuration(),...preset},status=await this.health(binding?.modelId || selected.modelId,selected);
     const providerId=(this.options.connectorId+'_runtime') as NonNullable<RuntimeStatus['effectiveProvider']> & `${string}_runtime`;
     const protocol=runtimeProtocol(this.options.connectorId,selected.transport);
-    const c=status.capabilities,availability=status.status==='ready'?'ready':status.status==='not-configured' || status.status==='unavailable'?'unavailable':'degraded';
+    const c=binding?.executionConfig.textOnly ? {...status.capabilities,tools:false,approvals:false,attachments:{files:false,images:false}} : status.capabilities;
+    const availability=status.status==='ready'?'ready':status.status==='not-configured' || status.status==='unavailable'?'unavailable':'degraded';
     const selectedModelId=binding?.modelId || (status.status==='ready'?status.model?.id:null) || selected.modelId;
     const nativeAcp=this.options.connectorId==='google' || this.options.connectorId==='cursor';
     const boundLabel=this.options.connectorId==='cursor' && /^(auto|default|automatic)$/i.test(selectedModelId)?'Model chosen by client':selectedModelId;
     return {connectorId:this.options.connectorId,preferredProvider:providerId,effectiveProvider:providerId,effectiveProtocol:protocol,availability,fallbackEnabled:false,
       providers:[{providerId,label:this.options.connectorId,availability,version:status.version,protocol,locationLabel:this.options.connectorId==='local'?'Local model':this.options.connectorId,stateIdentityHash:binding?.stateIdentityHash || null,warning:status.error?.message || null,
-        capabilities:{fullChat:status.status==='ready',nativeHistory:false,listThreads:true,readThread:true,forkThread:false,archiveThread:true,unarchiveThread:true,renameThread:false,pinThread:false,steerTurn:c.steer,interruptTurn:c.interrupt,commandApprovals:c.approvals,...(isLightweightTransport(selected.transport) || nativeAcp?{factoryTools:false}:{}),fileChangeApprovals:c.approvals,permissionApprovals:c.approvals,requestUserInput:c.approvals,historyPagination:true,audioInput:false,imageInput:c.attachments.images,fileMetadata:c.attachments.files,goalControl:false}}],
+        capabilities:{fullChat:status.status==='ready',nativeHistory:false,listThreads:true,readThread:true,forkThread:false,archiveThread:true,unarchiveThread:true,renameThread:false,pinThread:false,steerTurn:c.steer,interruptTurn:c.interrupt,commandApprovals:c.approvals,...(isLightweightTransport(selected.transport) || nativeAcp || binding?.executionConfig.textOnly?{factoryTools:false}:{}),fileChangeApprovals:c.approvals,permissionApprovals:c.approvals,requestUserInput:c.approvals,historyPagination:true,audioInput:false,imageInput:c.attachments.images,fileMetadata:c.attachments.files,goalControl:false}}],
       models:(binding || !nativeAcp && !status.models?.length?[{id:selectedModelId,label:boundLabel,efforts:selected.reasoningEffort?[selected.reasoningEffort]:[]}]:(status.models || []).filter(row=>row.available!==false && (protocol==='chat_completions'?row.chatCompletions!==false && row.inputModalities?.includes('text') && (selected.transport===DIRECT_CHAT_TRANSPORT || row.tools===true):row.tools!==false && row.responses!==false))).map(row=>({id:row.id,label:('label' in row && typeof row.label==='string'?row.label:row.id),effortIds:row.efforts || (selected.reasoningEffort?[selected.reasoningEffort]:[]),serviceTierIds:[],defaultEffortId:selected.reasoningEffort || null,inputModalities:c.attachments.images?['text','image']:['text']})),
       selected:{transport:selected.transport || TASK_TRANSPORTS[this.options.connectorId],modelId:selectedModelId,effortId:binding?.effortId || selected.reasoningEffort || null,serviceTierId:null,sandboxMode:selected.transport!==DIRECT_CHAT_TRANSPORT && selected.sandbox==='workspace-write'?'workspace_write':'read_only',approvalMode:c.approvals?'on_request':'never'},probedAt:status.checkedAt};
   }
@@ -62,7 +63,7 @@ export class ExternalChatGateway implements TaskChatBackend {
   };
   threadDetail:TaskChatBackend['threadDetail']=async chat=>{
     await this.core.reconcile(chat);const binding=this.core.require(chat),thread=this.summary(binding),active=this.core.activeIntent(chat),control=executionChannelView(this.core.execution,'provider-control:'+chat);
-    return {thread,factoryControl:factoryControlView(this.core,binding),activeTurnId:active?.turnId || null,controls:control?{turnId:String(control.turnId),steer:control.steer===true,interrupt:control.interrupt===true}:null,pendingRequests:this.core.pendingRequests(chat),queued:await this.core.queued(chat),streamUrl:'/api/codex-chat/v1/threads/'+encodeURIComponent(chat)+'/events',continuationState:thread.continuationState,history:{state:'available',code:null,recoverable:false}};
+    return {thread,textOnlyHandoff:binding.executionConfig.textOnly===true,factoryControl:factoryControlView(this.core,binding),activeTurnId:active?.turnId || null,controls:control?{turnId:String(control.turnId),steer:control.steer===true,interrupt:control.interrupt===true}:null,pendingRequests:this.core.pendingRequests(chat),queued:await this.core.queued(chat),streamUrl:'/api/codex-chat/v1/threads/'+encodeURIComponent(chat)+'/events',continuationState:thread.continuationState,history:{state:'available',code:null,recoverable:false}};
   };
   // A direct send that finds every task slot busy waits in this chat's queue instead of failing.
   startTurn:TaskChatBackend['startTurn']=async(chat,input,options)=>{
@@ -95,15 +96,15 @@ export class ExternalChatGateway implements TaskChatBackend {
   }
   set handoffs(value:TaskChatBackend['handoffs']) { this.core.handoffs = value; }
   workspaceObservations(chat:string,turn:string) { return this.core.workspaceObservations(chat,turn); }
-  workspaceForHandoff(chatId:string) { return this.core.workspaceForHandoff(chatId); }
+  workspaceForHandoff(chatId:string,_confirm=false,_expected?:{session:TaskSession;workspace:TaskWorkspace},allowTextOnly=false) { return this.core.workspaceForHandoff(chatId,allowTextOnly); }
   branchWorkspace(...args:Parameters<ProviderTaskRuntime['branchWorkspace']>) {return this.core.branchWorkspace(...args);}
   checkWorkspaceAccess = async (chatId?:string,route?:WorkspaceRoute) => {
     const binding=chatId ? this.core.require(chatId) : undefined;
     await this.core.workspaceHandoffProfile(binding?.executionConfig,route,Boolean(binding?.nativeThreadId));
   };
-  async reviewWorkspaceRoute(route:WorkspaceRoute,chatId?:string) {
+  async reviewWorkspaceRoute(route:WorkspaceRoute,chatId?:string,textOnly=false) {
     const binding=chatId ? this.core.require(chatId) : undefined;
-    const {executionConfig,budget,task}=await this.core.workspaceHandoffProfile(binding?.executionConfig,route,Boolean(binding?.nativeThreadId));
+    const {executionConfig,budget,task}=await this.core.workspaceHandoffProfile(binding?.executionConfig,route,Boolean(binding?.nativeThreadId),textOnly);
     const id=this.options.connectorId;
     const report=(id==='neuraldeep' || id==='cursor')?(await this.health(executionConfig.modelId,executionConfig)).billing:null;
     let billing=id==='local'?'Local runtime':id==='cursor' || id==='google' || executionConfig.authMode==='local-cli-session'?'Native provider account':'Provider API account';
@@ -111,12 +112,12 @@ export class ExternalChatGateway implements TaskChatBackend {
     if (report?.mode==='wallet') billing='Provider wallet';
     if (report?.tier && /^[\w +.-]{1,48}$/.test(report.tier)) billing+=' · '+report.tier;
     const identity=createHash('sha256').update(JSON.stringify(executionConfig)).digest('hex');
-    return {identity,billing,permissions:'Workspace tools with host approvals',...budget,task};
+    return {identity,billing,permissions:textOnly?'Text only · no project files, commands or tools':'Workspace tools with host approvals',...budget,task};
   }
   prepareWorkspaceSession = (clientId:string,workspace:TaskWorkspace,route?:WorkspaceRoute) => this.core.prepareWorkspaceSession(clientId,workspace,route);
   holdTaskSession(session:TaskSession, workspace?:TaskWorkspace) {
     const resources = ['chat-binding:' + session.chatId];
-    if (workspace) resources.push('workspace:' + workspace.cwd);
+    if (workspace && workspace.mode!=='read-only') resources.push('workspace:' + workspace.cwd);
     const lease = this.core.execution.claim(resources,randomUUID(),{kind:'metadata'});
     if (!lease && workspace) throw new CodexChatGatewayError('workspace_handoff_busy','Another operation owns this session or working folder. Wait for it to finish before switching.',409);
     if (!lease) throw new CodexChatGatewayError('conversation_session_busy','The source or destination session still owns an operation.',409);

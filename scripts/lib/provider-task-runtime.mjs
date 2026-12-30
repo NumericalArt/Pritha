@@ -12,6 +12,7 @@ import { providerProcessTreesExited } from './provider-process-proof.mjs';
 import {directToolSchemas} from '../openai-compatible/direct-tools.mjs';
 import {directChatLimits,directToolFramingBytes,MAX_TOOL_STEPS} from '../openai-compatible/direct-chat.mjs';
 import { neuralDeepExecutionProfile } from '../neuraldeep/model-execution-profile.mjs';
+import { textOnlyTaskProfile } from './task-route-fit.mjs';
 import { PROVIDER_HOST_TOOL_DEFINITIONS, settledHandoffTool } from './provider-host-tools.mjs';
 import { readAcpTurn } from './acp/client.mjs';
 import { ProviderApprovalBroker,answerProviderRequest,pendingProviderRequests,expireProviderRequests } from './provider-approvals.mjs';
@@ -135,11 +136,12 @@ export class ProviderTaskRuntime {
     const directory=privateStateDirectory(this.stateRoot,path.join(this.privateRoot,'workspaces'));
     return prepareBranchWorkspace(this.execution,directory,parent,id,review,selected);
   }
-  workspaceForHandoff(chatId) {
+  workspaceForHandoff(chatId,allowTextOnly=false) {
     const binding = this.require(chatId);
     assertHandoffTurnSettled(this.execution, chatId);
     if (binding.origin !== 'chat' || binding.workspacePath !== binding.workspace?.cwd) throw failure('conversation_scope_unavailable');
-    return verifyHandoffWorkspace(this.execution, binding.workspace, this.root, binding.executionConfig.sandbox);
+    const textOnly=allowTextOnly && this.connectorId==='neuraldeep' && isWorkspaceSessionClient(binding.clientThreadId) && binding.executionConfig.textOnly===true;
+    return verifyHandoffWorkspace(this.execution, binding.workspace, this.root, binding.executionConfig.sandbox, textOnly);
   }
   checkHandoffTools(capabilities) {
     if (this.options.configuration().sandbox !== 'workspace-write') {
@@ -149,22 +151,29 @@ export class ProviderTaskRuntime {
       throw failure('workspace_handoff_tools_unavailable', 'The destination needs host-enforced tools and approval requests for this workspace.', 422);
     }
   }
-  async workspaceHandoffProfile(pinned, route, resumes=false) {
-    this.checkHandoffTools();
+  async workspaceHandoffProfile(pinned, route, resumes=false, textOnly=pinned?.textOnly===true) {
+    if (textOnly && (this.connectorId!=='neuraldeep' || (route?.transport ?? pinned?.transport)!=='codex-cli' ||
+        pinned && (!pinned.textOnly || pinned.sandbox!=='read-only')))
+      throw failure('provider_scope_unavailable','This route cannot run a text-only handoff.',422);
+    if (!textOnly) this.checkHandoffTools();
     if (route && (!isTaskChatTransport(this.connectorId,route.transport) || route.transport===DIRECT_CHAT_TRANSPORT))
       throw failure('provider_transport_unavailable');
-    const config = {...this.options.configuration(), ...(route ? {transport:route.transport} : {}), ...(route?.modelId ? {modelId:route.modelId} : {})};
+    const config = {...this.options.configuration(), ...(route ? {transport:route.transport} : {}), ...(route?.modelId ? {modelId:route.modelId} : {}),
+      ...(textOnly ? {sandbox:'read-only',textOnly:true} : {})};
     const executionConfig = pinned || (this.options.resolveConfiguration ? await this.options.resolveConfiguration(config) : config);
+    if (Boolean(executionConfig.textOnly)!==textOnly || textOnly && executionConfig.sandbox!=='read-only')
+      throw failure('runtime_identity_mismatch','The saved session has a different execution scope.');
     if (route && ((executionConfig.transport ?? TASK_TRANSPORTS[this.connectorId]) !== route.transport ||
         route.modelId && executionConfig.modelId !== route.modelId ||
         route.connectionIdentity && executionConfig.credentialIdentity !== route.connectionIdentity))
       throw failure('runtime_identity_mismatch','The saved provider account or model has changed.');
     const capabilities = await this.options.preflight({connectorId:this.connectorId, modelId:executionConfig.modelId, executionConfig}, {phase:'create'});
-    this.checkHandoffTools(capabilities || {});
+    if (!textOnly) this.checkHandoffTools(capabilities || {});
     const budget=this.handoffBudget(executionConfig,capabilities,resumes);
     return {executionConfig,capabilities,budget,task:this.taskCapabilities(executionConfig,capabilities,budget)};
   }
   taskCapabilities(executionConfig,capabilities,budget) {
+    if (executionConfig.textOnly) return textOnlyTaskProfile(budget.outputTokens,neuralDeepExecutionProfile(executionConfig.modelId).thinking==='disabled-by-selected-alias');
     const lightweight=executionConfig.transport===DIRECT_AGENT_TRANSPORT;
     const names=lightweight?directToolSchemas(executionConfig.sandbox).map(row=>row.function.name):PROVIDER_HOST_TOOL_DEFINITIONS.map(row=>row.name);
     const model=this.connectorId==='neuraldeep'?neuralDeepExecutionProfile(executionConfig.modelId):null;
@@ -179,7 +188,7 @@ export class ProviderTaskRuntime {
     const tools=config.transport===DIRECT_AGENT_TRANSPORT?directToolSchemas(config.sandbox):PROVIDER_HOST_TOOL_DEFINITIONS;
     const budget={contextTokens:capabilities.contextTokens || profile?.declaredContextTokens,
       outputTokens:Math.min(capabilities.outputTokens || profile?.applicationOutputCap || 8192,profile?.applicationOutputCap || Infinity),
-      toolBytes:config.transport===DIRECT_CHAT_TRANSPORT?0:Buffer.byteLength(JSON.stringify(tools))+(config.transport===DIRECT_AGENT_TRANSPORT?0:2048)};
+      toolBytes:config.textOnly || config.transport===DIRECT_CHAT_TRANSPORT?0:Buffer.byteLength(JSON.stringify(tools))+(config.transport===DIRECT_AGENT_TRANSPORT?0:2048)};
     return isLightweightTransport(config.transport)?{...budget,...directChatLimits(capabilities.contextTokens,capabilities.outputTokens),
       framingBytes:config.transport===DIRECT_AGENT_TRANSPORT?directToolFramingBytes(this.connectorId==='local' && resumes):64}:budget;
   }
@@ -187,11 +196,12 @@ export class ProviderTaskRuntime {
   async prepareWorkspaceSession(clientId, workspace, route) {
     if (!isWorkspaceSessionClient(clientId)) throw failure('invalid_request');
     return this.execution.withMutation('provider-create:' + this.connectorId + ':' + clientId, async () => {
-      await verifyHandoffWorkspace(this.execution, workspace, this.root, 'workspace-write');
+      const textOnly=workspace.mode==='read-only';
+      await verifyHandoffWorkspace(this.execution, workspace, this.root, textOnly?'read-only':'workspace-write', textOnly);
       const request = {source:'workspace-handoff', workspaceId:workspace.id, ...(route ? {route} : {})};
       const existing = this.registry.findByClient(clientId);
       if (existing && (existing.createHash !== hash(request) || existing.workspacePath !== workspace.cwd)) throw failure('idempotency_conflict');
-      const {executionConfig, capabilities} = await this.workspaceHandoffProfile(existing?.executionConfig,route,Boolean(existing?.nativeThreadId));
+      const {executionConfig, capabilities} = await this.workspaceHandoffProfile(existing?.executionConfig,route,Boolean(existing?.nativeThreadId),textOnly);
       if (existing) return existing.chatId;
       return this.registry.create({clientThreadId:clientId, request, modelId:executionConfig.modelId,
         effortId:executionConfig.reasoningEffort, timeoutMs:executionConfig.timeoutMs, workspace, workspacePath:workspace.cwd,
@@ -279,6 +289,8 @@ export class ProviderTaskRuntime {
     return {...common,kind:'queue',queueId:queued.id,revision:queued.revision,status:queued.state,reason:queued.reason || null};
   }
   validateTurn(binding,input){
+    if (binding.executionConfig.textOnly && input?.attachments?.length)
+      throw failure('provider_scope_unavailable','This session accepts text messages only.',422);
     if(input && ['subject','factoryIntent','workspace'].some(key=>Object.hasOwn(input,key)))throw failure('runtime_identity_mismatch','This chat retains its original subject and factory phase.');
     if(input?.transport!==undefined || input?.settings?.transport!==undefined)throw failure('runtime_identity_mismatch','Transport is bound when this chat is created.');
     if(isLightweightTransport(binding.executionConfig.transport) && input?.attachments?.length)throw failure('provider_attachments_unverified','Paste attachment text into this chat or use a file in its workspace.',422);
@@ -316,7 +328,7 @@ export class ProviderTaskRuntime {
       if(!['reserved','not_dispatched'].includes(intent.state))throw failure('fallback_confirmation_required','The original dispatch is unconfirmed and will not be repeated.');
       if(queue?.attachmentReceipt && intent.attachmentReceipt && JSON.stringify(queue.attachmentReceipt)!==JSON.stringify(intent.attachmentReceipt))throw failure('attachment_integrity_failed');
       const handedOff = isWorkspaceSessionClient(binding.clientThreadId);
-      if (handedOff) await this.workspaceForHandoff(chat);
+      if (handedOff) await this.workspaceForHandoff(chat,binding.executionConfig.textOnly===true);
       else await verifyTaskWorkspace(binding.workspace);
       if(binding.workspace.agentId){
         const child=resolveProviderAgentWorkspace({root:this.root,stateRoot:this.stateRoot,agentParent:this.options.agentParent},binding.workspace.agentId);
@@ -326,7 +338,7 @@ export class ProviderTaskRuntime {
       const budget=this.handoffBudget(binding.executionConfig,capabilities,Boolean(binding.nativeThreadId));
       const guard=this.handoffs?.pendingTaskGuard(chat);
       if(guard)this.handoffs.verifyTaskGuard(guard,this.taskCapabilities(binding.executionConfig,capabilities,budget));
-      if (handedOff) this.checkHandoffTools(capabilities || {});
+      if (handedOff && !binding.executionConfig.textOnly) this.checkHandoffTools(capabilities || {});
       if(binding.workspace.factorySlug && (capabilities.approvals!==true || capabilities.tools!==true))throw failure('voice_factory_tools_unavailable');
       const attachments=await this.attachmentInput(binding,input,{phase:'turn',expected:queue?.attachmentReceipt || intent.attachmentReceipt,retain:true});
       const contextCosts={...budget,inputBytes:Buffer.byteLength(text),
@@ -359,7 +371,7 @@ export class ProviderTaskRuntime {
         this.execution.updateIntent(key,{state:'dispatching',turnId:turn.turnId,owner:lease.owner,generation:lease.generation},intent.revision);
         const active={chat,turnId:turn.turnId,clientMessageId:input.clientMessageId,key,lease,capabilities,contextCosts,controller:new AbortController(),run:null,identity:null,started:false,stopping:false,finished:false};
         this.active.set(chat,active);
-        if(capabilities.approvals===true)active.approvals=new ProviderApprovalBroker({coordinator:this.execution,chatId:chat,turnId:turn.turnId,lease,signal:active.controller.signal,emit:()=>this.emit(chat,'history.changed',{})});
+        if(capabilities.approvals===true && !binding.executionConfig.textOnly)active.approvals=new ProviderApprovalBroker({coordinator:this.execution,chatId:chat,turnId:turn.turnId,lease,signal:active.controller.signal,emit:()=>this.emit(chat,'history.changed',{})});
         active.cleanup=registerExecutionChannel(this.execution,channelKey(chat),{view:()=>active.finished?null:{turnId:active.turnId,steer:capabilities.steer===true,interrupt:true},call:request=>this.controlOwned(active,request)});
         this.registry.updateTurn(chat,turn.turnId,row=>({...row,status:'in_progress'}));
         this.registry.mutate(chat,row=>({...row,lastStatus:'active',updatedAt:stamp()}));
@@ -371,9 +383,10 @@ export class ProviderTaskRuntime {
     });
   }
   async launch(binding,active,text,attachments){
+    const textOnly=binding.executionConfig.textOnly===true;
     const verifyWorkspaceAccess = isWorkspaceSessionClient(binding.clientThreadId) ? async () => {
-      this.checkHandoffTools(active.capabilities);
-      await verifyHandoffWorkspace(this.execution,binding.workspace,this.root,binding.executionConfig.sandbox);
+      if (!textOnly) this.checkHandoffTools(active.capabilities);
+      await verifyHandoffWorkspace(this.execution,binding.workspace,this.root,binding.executionConfig.sandbox,textOnly);
       active.lease.assertOwned();
     } : undefined;
     let journal,delivery,completedResult;
@@ -415,12 +428,15 @@ export class ProviderTaskRuntime {
         inputBytes:active.contextCosts.inputBytes+Buffer.byteLength(delivery.prompt || '')+(delivery.prompt ? 4 : 2)});
       active.handoff=Boolean(handoff);
       const localResume=this.connectorId==='local' && binding.executionConfig.transport===DIRECT_AGENT_TRANSPORT && Boolean(binding.nativeThreadId);
+      const providerRoot=path.join(this.privateRoot,this.connectorId);
+      const privateRoot=textOnly?privateStateDirectory(this.stateRoot,path.join(providerRoot,'text-sessions',hash(binding.chatId))):providerRoot;
+      const cwd=textOnly?privateStateDirectory(this.stateRoot,path.join(privateRoot,'empty-workspace')):binding.workspacePath;
       let recovery=0,result;
       for(;;){
       const attempt=recovery;
       const accountingId=recovery?active.turnId+':empty-recovery:'+recovery:active.turnId;
       completedResult=undefined;
-      active.run=await this.options.launch({...binding.executionConfig,root:this.root,stateRoot:this.stateRoot,privateRoot:path.join(this.privateRoot,this.connectorId),cwd:binding.workspacePath,
+      active.run=await this.options.launch({...binding.executionConfig,root:this.root,stateRoot:this.stateRoot,privateRoot,cwd,
         ...(reservedAccounting?{tokenBudget:factoryBudget.check().remainingTokens,onBudgetCheckpoint:snapshot=>factoryBudget.checkpoint(accountingId,'preparation',snapshot)}:{}),
         ...(!reservedAccounting && factoryBudget?{onNativeUsage:nativeUsage}:{}),
         ...(isLightweightTransport(binding.executionConfig.transport)?{chatId:binding.chatId,loadHistory:budget=>this.registry.history.directChatHistory(binding.chatId,active.turnId,budget)}:{}),

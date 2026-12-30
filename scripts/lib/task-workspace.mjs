@@ -114,11 +114,19 @@ export async function verifyTaskWorkspace(workspace) {
 }
 
 /** Reopen the exact worktree recorded by this instance. Never provision a replacement. */
-export async function verifyHandoffWorkspace(coordinator, workspace, project, sandbox) {
+export async function verifyHandoffWorkspace(coordinator, workspace, project, sandbox, allowTextOnly = false) {
+  const saved = workspace?.id && coordinator.getIntent('task-workspace:' + workspace.id);
   if (sandbox === 'read-only' || workspace?.mode === 'read-only') {
+    if (allowTextOnly && sandbox === 'read-only' && workspace?.mode === 'read-only') {
+      const root = canonical(project);
+      if (workspace.cwd !== root || workspace.source !== root || workspace.branch !== null || workspace.agentId || workspace.factorySlug ||
+          saved?.kind !== 'task-workspace' || saved.state !== 'reserved' || saved.hash !== digest(JSON.stringify({root,mode:'read-only'})) ||
+          !['id','mode','source','cwd','baseRevision','branch'].every(key => saved.workspace?.[key] === workspace[key]))
+        throw new ExecutionConflict('workspace_handoff_unverified', 'The original read-only task binding could not be verified.');
+      return workspace;
+    }
     throw new ExecutionConflict('workspace_handoff_read_only', 'This task has read-only workspace access.');
   }
-  const saved = workspace?.id && coordinator.getIntent('task-workspace:' + workspace.id);
   if (sandbox !== 'workspace-write' || workspace?.mode !== 'worktree' || workspace.agentId || workspace.factorySlug
       || saved?.kind !== 'task-workspace' || saved.state !== 'ready' || workspace.source !== canonical(project)
       || workspace.cwd === workspace.source || !['id','mode','source','cwd','baseRevision','branch'].every(key => saved.workspace?.[key] === workspace[key])) {
@@ -156,6 +164,8 @@ export function taskWorkspaceResources(workspace, sandbox) {
 
 /** Read-only review; no merge, ref update, removal or auto-cleanup. */
 export async function handoffWorkspaceVersion(workspace) {
+  // A dialogue review depends only on the verified binding, never on project files.
+  if (workspace.mode === 'read-only') return {version:digest(JSON.stringify([workspace.id,workspace.mode,workspace.source,workspace.baseRevision])),branch:null,changedFiles:0};
   const options={cwd:workspace.cwd,encoding:'utf8',timeout:30000,maxBuffer:16*1024*1024};
   const [head,status,index]=await Promise.all([
     git(workspace.cwd,['rev-parse','HEAD']),

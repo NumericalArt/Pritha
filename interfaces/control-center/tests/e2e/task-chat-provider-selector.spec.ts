@@ -304,6 +304,39 @@ for(const connectorId of ['codex','neuraldeep'])test(`new agent intent survives 
   expect(body.subject).toBeUndefined();await f.finish(0,'chat_'+connectorId+'_factory');
 });
 
+test('a read-only Task Chat reviews selected text and offers its supported executors',async({page})=>{
+  const f=await fixture(page,false,false,true),chat='chat_native_saved';
+  const envelope=(data:unknown)=>({apiVersion:'1',requestId:'readonly-switch-fixture',data});
+  await page.route('**/api/codex-chat/v1/threads/'+chat,route=>route.fulfill({json:envelope({...f.detail(chat),textOnlyHandoff:true})}));
+  const seen:string[][]=[];
+  await page.route('**/transitions/preview*',route=>{
+    const request=route.request().postDataJSON(),included=!request.excluded.includes('answer');
+    expect(request.context).toEqual({messages:'visible',commandResults:false,workspaceObservations:false});
+    seen.push(request.excluded);
+    return route.fulfill({json:envelope({
+      id:request.id,revision:1,version:'a'.repeat(64),expires:Date.now()+300000,resumes:false,
+      current:{connectorId:'codex',transport:'codex-app-server',modelId:'native-model'},destination:request.route,
+      workspace:{textOnly:true,branch:null,changedFiles:0},permissions:'Text only',billing:'Provider account',
+      fit:{status:'ready',issues:[],checks:[],availableBytes:10000,remainingBytes:9000,maxCalls:0,maxOutput:1024,observedCalls:0,recipientCalls:0},
+      context:{choices:[{id:'answer',role:'assistant',preview:'Earlier answer',included}],total:1,selected:included?1:0,
+        commands:0,observations:0,evidence:[],offset:0,bytes:100,more:false,direct:true}
+    })});
+  });
+  await page.goto('/task-chat?group=my_chats&chat='+chat);
+  await page.getByRole('button',{name:'Switch executor',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Switch executor'}),providers=dialog.getByLabel('Destination provider',{exact:true});
+  await expect(providers.locator('option')).toHaveCount(2);
+  await providers.selectOption('neuraldeep');
+  await dialog.getByLabel('Destination model',{exact:true}).selectOption('gpt-oss-120b');
+  await dialog.getByRole('button',{name:'Review context',exact:true}).click();
+  await expect(dialog.getByText('Text-only handoff · selected dialogue')).toBeVisible();
+  await expect(dialog.getByLabel(/Verified command results|Workspace observations/)).toHaveCount(0);
+  await dialog.getByLabel(/Earlier answer/).uncheck();
+  await expect.poll(()=>seen.at(-1)).toEqual(['answer']);
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  expect(f.writes()).toBe(0);
+});
+
 for(const width of [1440,390]) test('switch executor reviews exact context and preserves the open Task Chat at '+width,async({page,request})=>{
   await page.setViewportSize({width,height:850});
   const actionLabel=width===390?'Сменить исполнителя':'Switch executor';

@@ -12,7 +12,7 @@ import {dialogueNeeds} from '../../../../../scripts/lib/task-dialogue-needs.mjs'
 
 const json={'Content-Type':'application/json'};
 const limits={timeoutMs:45000,maxBodyBytes:512*1024};
-const initialContext=():ContextSelection=>({messages:'visible',commandResults:true,workspaceObservations:true});
+const initialContext=(textOnly=false):ContextSelection=>({messages:'visible',commandResults:!textOnly,workspaceObservations:!textOnly});
 type Pending={id:string;version:string;acceptLimitations?:string};
 type SelectedMessage=BranchAnchor & Pick<BranchPoint,'role'|'preview'>;
 export type BranchControl={open:(message:SelectedMessage)=>void};
@@ -34,7 +34,7 @@ export function SwitchExecutor({detail,runtime,blocked,draft,attachments,branchC
   const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[reviewing,setReviewing]=useState(false);
   const [selection,setSelection]=useState<DraftProviderSelection>({connectorId:connector});
   const [catalog,setCatalog]=useState<RuntimeStatus|null>(null),[catalogError,setCatalogError]=useState('');
-  const [context,setContext]=useState<ContextSelection>(initialContext),[excluded,setExcluded]=useState<string[]>([]);
+  const [context,setContext]=useState<ContextSelection>(()=>initialContext(detail.textOnlyHandoff)),[excluded,setExcluded]=useState<string[]>([]);
   const [requirements,setRequirements]=useState<TaskNeeds>({}),[accepted,setAccepted]=useState('');
   const [offset,setOffset]=useState(0),[sourceId,setSourceId]=useState(''),[tick,setTick]=useState(0);
   const [showPacket,setShowPacket]=useState(false);
@@ -64,7 +64,8 @@ export function SwitchExecutor({detail,runtime,blocked,draft,attachments,branchC
   const model=saved?.modelId || catalog?.selected.modelId;
   const route= {connectorId:selection.connectorId,transport,modelId:model} as TransitionRoute;
   const same=connector===route.connectorId && currentTransport===transport && currentModel===model;
-  const canReview=Boolean(model && (branchSetup || !same) && transport!==DIRECT_CHAT_TRANSPORT && (saved || catalog?.availability==='ready'));
+  const supported=!detail.textOnlyHandoff || route.connectorId==='neuraldeep' || Boolean(saved && route.connectorId==='codex');
+  const canReview=Boolean(supported && model && (branchSetup || !same) && transport!==DIRECT_CHAT_TRANSPORT && (saved || catalog?.availability==='ready'));
   const draftInfo=useMemo(()=>({draftHints:open?dialogueNeeds(draft):[],draftBytes:open && draft?new TextEncoder().encode(JSON.stringify([{type:'text',text:draft.trim(),text_elements:[]}])).length:0}),[open,draft]);
   const needs=message?requirements:{...requirements,...draftInfo,images:attachments.filter(row=>row.kind==='image').length,files:attachments.filter(row=>row.kind==='file').length,
     attachmentBytes:attachments.reduce((n,row)=>n+row.size,0)};
@@ -110,7 +111,7 @@ export function SwitchExecutor({detail,runtime,blocked,draft,attachments,branchC
     setRequirements({});setAccepted('');resetRecovery();
     if(point){setMessage(point);setBranchSetup(true);}
     setSelection({connectorId:connector,transport:currentTransport,modelId:currentModel});
-    setContext(initialContext());setExcluded([]);setOffset(0);setSourceId('');setPreview(null);
+    setContext(initialContext(detail.textOnlyHandoff));setExcluded([]);setOffset(0);setSourceId('');setPreview(null);
     setReviewing(false);setShowPacket(false);setNotice('');setOpen(true);
   }
   useImperativeHandle(branchControl,()=>({open:begin}));
@@ -250,7 +251,8 @@ export function SwitchExecutor({detail,runtime,blocked,draft,attachments,branchC
         missing && !recovery && !branchSetup && reviewing ? <SessionRecovery russian={actionLabel==='Сменить исполнителя'} executor={PROVIDER_LABELS[connector]} evidence={evidence} onSelect={continueWith}/> :
         !reviewing ? <>
           <p>Current executor · {routeText({connectorId:connector,transport:currentTransport,modelId:currentModel})}</p>
-          <NewChatProviderSelector purpose="switch" value={selection} runtime={catalog} disabled={busy} onChange={choose}/>
+          {detail.textOnlyHandoff && <p>This read-only thread shares selected messages. NeuralDeep runs without project files or tools. You can return to the original Codex session.</p>}
+          <NewChatProviderSelector purpose="switch" allowedProviders={detail.textOnlyHandoff?['codex','neuraldeep']:undefined} value={selection} runtime={catalog} disabled={busy} onChange={choose}/>
           {branchSetup && <label>Branch workspace <select value={mode} onChange={e=>{setMode(e.target.value as typeof mode);setBranchFiles([]);}}>
             <option value="">Choose a workspace</option><option value="shared">Share current folder</option><option value="clean">Clean copy at current commit</option>
             <option value="selected">Copy selected changes</option></select></label>}
@@ -268,7 +270,7 @@ export function SwitchExecutor({detail,runtime,blocked,draft,attachments,branchC
             {branch && preview.branch && <BranchFileSelection files={branch.files} review={preview.branch} onChange={setBranchFiles}/>}
             {recovery?.action==='branch' && preview.branch && <BranchFileSelection files={recovery.files} review={preview.branch} latest onChange={files=>setRecovery({...recovery,files})}/>}
             <dl className="executor-details"><dt>From</dt><dd>{routeText(preview.current)}</dd><dt>To</dt><dd>{routeText(preview.destination)} · {preview.resumes?'Resume saved session':'New session'}</dd>
-              <dt>Workspace</dt><dd>{preview.workspace.branch || 'Task worktree'} · {preview.workspace.changedFiles} changed {preview.workspace.changedFiles===1?'file':'files'}</dd>
+              <dt>Workspace</dt><dd>{preview.workspace.textOnly?'Text-only handoff · selected dialogue':<>{preview.workspace.branch || 'Task worktree'} · {preview.workspace.changedFiles} changed {preview.workspace.changedFiles===1?'file':'files'}</>}</dd>
               <dt>Permissions</dt><dd>{preview.permissions}</dd><dt>Billing</dt><dd>{preview.billing}</dd></dl>
             <ExecutorCompatibility fit={preview.fit} needs={needs} disabled={busy} fresh={fresh} accepted={fresh && accepted===preview.version}
               onChange={next=>{setRequirements({required:next.required,minCalls:next.minCalls,minOutput:next.minOutput});setAccepted('');}}
@@ -286,8 +288,8 @@ export function SwitchExecutor({detail,runtime,blocked,draft,attachments,branchC
                 <button onClick={()=>setSourceId('')}>Close message</button></div>}
               <div className="executor-actions">{offset>0 && <button onClick={()=>setOffset(Math.max(0,offset-40))}>Previous messages</button>}
                 {view.more && <button onClick={()=>setOffset(offset+40)}>More messages</button>}</div>
-              <label><input type="checkbox" checked={context.commandResults} onChange={e=>setContext({...context,commandResults:e.target.checked})}/> Verified command results ({view.commands})</label>
-              <label><input type="checkbox" checked={Boolean(context.workspaceObservations)} onChange={e=>setContext({...context,workspaceObservations:e.target.checked})}/> Workspace observations ({view.observations})</label>
+              {!detail.textOnlyHandoff && <><label><input type="checkbox" checked={context.commandResults} onChange={e=>setContext({...context,commandResults:e.target.checked})}/> Verified command results ({view.commands})</label>
+              <label><input type="checkbox" checked={Boolean(context.workspaceObservations)} onChange={e=>setContext({...context,workspaceObservations:e.target.checked})}/> Workspace observations ({view.observations})</label></>}
               {view.evidence.length>0 && <details><summary>Recorded evidence · first {view.evidence.length}</summary>{view.evidence.map((fact,i)=><p key={i}>{fact.kind.replaceAll('_',' ')} · {fact.preview}</p>)}</details>}
             </fieldset>
             {!view.direct && <section aria-label="Summary recipient"><h3>Context Handoff summary</h3>

@@ -10,7 +10,8 @@ import { claudeHandoffSimulator } from './helpers/claude-handoff-simulator.mjs';
 import test from 'node:test';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {prepareTaskWorkspace,verifyHandoffWorkspace} from '../scripts/lib/task-workspace.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { load, threadRoutes } from './helpers/task-chat-gateway.mjs';
@@ -279,6 +280,91 @@ for(const decision of ['accept','decline']) test('two Task Chat clients keep a q
     const runs=path.join(h.f.worktree,'.check-runs');
     assert.deepEqual(existsSync(runs)?readFileSync(runs,'utf8').trim().split('\n'):[],decision==='accept'?['run']:[]);
   });
+
+test('a reviewed read-only switch delivers dialogue once without sharing workspace tools, evidence or attachments',async t=>{
+  const outbound=[],result='fixture-response/84';
+  const h=await setup(t,async options=>{
+    assert.equal(options.sandbox,'read-only');
+    assert.equal(options.textOnly,true);
+    assert.equal(options.hostExecutionContext,undefined);
+    assert.equal(options.approve,undefined);
+    assert.ok(options.cwd.startsWith(h.stateRoot+path.sep));
+    assert.deepEqual(readdirSync(options.cwd),[]);
+    outbound.push(options.prompt);
+    const sessionId='11111111-2222-4333-8444-555555555555';
+    const completion=(async()=>{
+      await options.beforeStart({identity:'a'.repeat(64),evidence:{fixture:true}});
+      await options.onEvent({type:'thread.started',thread_id:sessionId});
+      await options.onEvent({type:'item.completed',item:{type:'agent_message',id:'answer',text:result,phase:'final_answer',status:'completed'}});
+      return {ok:true,sessionId,processTreeExited:true};
+    })();
+    return {completion,stop:()=>false};
+  });
+  const client='readonly_test_chat',workspace=await prepareTaskWorkspace({coordinator:h.execution,id:client,
+    source:h.f.source,directory:h.stateRoot,mode:'read-only'});
+  await h.native.store.patch(chat,{clientThreadId:client,workspace,sandbox:'read-only'});
+  h.rpcThread.cwd=workspace.cwd;
+  const original=h.rpcThread.turns[0];
+  original.items[0].content=[{type:'text',text:'Exclude this message from the handoff.'}];
+  original.items[1].text='fixture-response';
+  h.config.sandbox='read-only';
+  const provider=h.native.runtime.provider;
+  h.native.runtime.provider=async id=>{const p=await provider(id);p.view.capabilities.turnWithoutEnvironment=true;return p;};
+  const http=await threadRoutes(h.gateway,chat,h.modules);
+  const request={id:'review_readonly_out',revision:1,route:{connectorId:'neuraldeep',transport:'codex-cli',modelId:h.config.modelId},
+    context:{messages:'visible',commandResults:false,workspaceObservations:false}};
+  async function review(input) {
+    const response=await http.transition('preview',input,'?packet=1');
+    assert.equal(response.status,200,JSON.stringify(response.error));
+    return response.data;
+  }
+  async function commit(view) {
+    const input={id:view.id,version:view.version,confirm:true,acceptLimitations:view.version};
+    const response=await http.transition('commit',input);
+    assert.equal(response.status,200,JSON.stringify(response.error));
+    assert.deepEqual((await http.transition('commit',input)).data,response.data);
+  }
+  assert.equal((await http.detail()).data.textOnlyHandoff,true);
+  for(const key of ['commandResults','workspaceObservations']){
+    const rejected=await http.transition('preview',{...request,context:{...request.context,[key]:true}});
+    assert.equal(rejected.error.code,'workspace_handoff_read_only');
+  }
+  await assert.rejects(h.gateway.previewWorkspaceHandoff(chat),{code:'workspace_handoff_read_only'});
+  await assert.rejects(verifyHandoffWorkspace(h.execution,{...workspace,id:'unbound_workspace'},workspace.source,'read-only',true),{code:'workspace_handoff_unverified'});
+  await assert.rejects(verifyHandoffWorkspace(h.execution,workspace,workspace.source,'workspace-write',true),{code:'workspace_handoff_read_only'});
+  const other=await http.transition('preview',{...request,route:{connectorId:'claude',transport:'claude-code',modelId:'fixture'}});
+  assert.equal(other.error.code,'provider_scope_unavailable');
+  assert.equal((await review({...request,needs:{required:['command']}})).fit.status,'blocked');
+  assert.equal((await review({...request,needs:{required:['chain']}})).fit.status,'blocked');
+  const first=await review(request);
+  assert.equal(first.workspace.textOnly,true);
+  const exclude=first.context.choices.filter(row=>row.role==='user').map(row=>row.id);
+  const selected=await review({...request,excluded:exclude});
+  assert.deepEqual(selected.context.outgoing,[{role:'assistant',source:'codex',text:'fixture-response'}]);
+  await commit(selected);
+  const target=h.store.active(chat).session.chatId,binding=h.external.core.require(target);
+  assert.equal(binding.workspace.id,workspace.id);
+  assert.equal(binding.executionConfig.sandbox,'read-only');
+  assert.equal(binding.executionConfig.textOnly,true);
+  const message={clientMessageId:'readonly_external_turn',input:[{type:'text',text:'Use the previous answer.'}]};
+  await assert.rejects(h.gateway.startTurn(chat,{...message,clientMessageId:'readonly_attachment',attachments:['old-upload']}),{code:'provider_scope_unavailable'});
+  await h.gateway.startTurn(chat,message);
+  await h.external.core.active.get(target)?.completion;
+  await h.gateway.startTurn(chat,message);
+  assert.equal(outbound.length,1);
+  assert.match(outbound[0],/fixture-response/);
+  assert.doesNotMatch(outbound[0],/Exclude this message/);
+  const back=await review({...request,id:'review_readonly_back',revision:2,route:{connectorId:'codex',transport:'codex-app-server',modelId:h.binding.modelId}});
+  assert.equal(back.resumes,true);
+  assert.equal(back.context.outgoing.filter(entry=>entry.text===result).length,1);
+  await commit(back);
+  assert.equal(h.store.active(chat).session.nativeId,h.binding.nativeThreadId);
+  const delivery=h.store.handoffs.prepare(chat,'readonly_native_turn',{inputBytes:64});
+  assert.equal(packet(delivery.text).entries.filter(entry=>entry.text===result).length,1);
+  h.store.handoffs.confirm(chat,'readonly_native_turn');
+  await http.detail();await http.page();
+  assert.equal(h.store.handoffs.prepare(chat,'readonly_next_turn',{inputBytes:64}),null);
+});
 
 test('workspace checks reject a read-only source or target, missing tools, a busy folder and a different branch before activation',async t=>{
   const h=await setup(t);

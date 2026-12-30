@@ -1693,7 +1693,7 @@ export function CodexChatPage() {
   const canChooseExecutor=displayedDetail && displayedDetail.thread.origin==='chat' && displayedDetail.thread.group==='my_chats' &&
     !displayedDetail.thread.archived && !displayedDetail.factoryControl?.available && !displayedDetail.voiceWorkflow;
   function branchAction(turn:TurnView,message:MessageView,id:string|null) {
-    if(!canChooseExecutor || message.status!=='completed' || message.phase==='commentary' ||
+    if(!canChooseExecutor || displayedDetail?.textOnlyHandoff || message.status!=='completed' || message.phase==='commentary' ||
       !['completed','interrupted','failed'].includes(turn.status))return null;
     return <button type="button" className="codex-text-action" onClick={()=>branchControl.current?.open({
       turnId:turn.turnId,messageId:id,role:message.role,preview:message.markdown.slice(0,180),

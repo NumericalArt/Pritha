@@ -17,6 +17,7 @@ export type TaskFit={status:'ready'|'review'|'blocked';issues:{severity:'review'
   availableBytes:number;remainingBytes:number|null;window:number|null;maxOutput:number|null;maxCalls:number|null;observedCalls:number;recipientCalls:number;observedOutput:number};
 export type TurnWork={used:TaskNeed[];completed:TaskNeed[];calls:number;completedCalls:number;validJson:boolean};
 export function taskNeeds(value?:TaskNeeds):Required<TaskNeeds>;
+export function textOnlyTaskProfile(maxOutput:number|null,reasoningOff?:boolean):RouteCapabilities;
 export function turnWorkload(turn:TurnView):{item(row:TurnView['items'][number]):void;finish():TurnWork};
 export function contextSelection(value:unknown):ContextSelection|null;
 export type CommandObservation = {operationId:string;exitCode:number;output:string;truncated:boolean;files:{path:string;sha256:string}[]};
@@ -32,7 +33,7 @@ export type HandoffSummaryView={
 export type ContextHandoffs = {
   hasWork(chat:string,turn:string):boolean;
   recordWork(chat:string,turn:string,work:TurnWork):void;
-  inspectSelection(input:{chat:string;id:string;revision:number;target:{chatId:string;connectorId:ProviderConnectorId;modelId:string};project:string|null;context:ContextSelection;excluded?:string[];offset?:number;sourceId?:string;showPacket?:boolean;costs:WorkspaceReviewProfile;needs?:TaskNeeds;resumes?:boolean;point?:ResolvedBranchPoint}):Promise<{selection:ContextSelection;history:string;plan:{key:string}|null;fit:TaskFit;view:TransitionContextView}>;
+  inspectSelection(input:{chat:string;id:string;revision:number;target:{chatId:string;connectorId:ProviderConnectorId;modelId:string};project:string|null;context:ContextSelection;excluded?:string[];offset?:number;sourceId?:string;showPacket?:boolean;costs:WorkspaceReviewProfile;needs?:TaskNeeds;resumes?:boolean;textOnly?:boolean;point?:ResolvedBranchPoint}):Promise<{selection:ContextSelection;history:string;plan:{key:string}|null;fit:TaskFit;view:TransitionContextView}>;
   prepareReviewedSummary(plan:{key:string},current:()=>string|undefined,approval?:string):Promise<void>;
   reviewRecord(chat:string,id:string):{version:string;expires:number;request:TransitionInput;summary:string|null;receipt:SessionReceipt|null;attempt:string|null}|undefined;
   saveReview(chat:string,id:string,version:string,request:TransitionInput,summary:string|null,fit:TaskFit,profile:WorkspaceReviewProfile):number;
@@ -67,7 +68,7 @@ export type TransitionContextView = {
   summary:HandoffSummaryView['summary'];
 };
 export type TransitionPreview = {id:string;version:string;expires:number;revision:number;branch?:BranchFiles;branchPoint?:BranchPoint;current:{connectorId:ProviderConnectorId;transport:string|null;modelId:string};
-  destination:TransitionRoute;resumes:boolean;workspace:{branch:string|null;changedFiles:number};permissions:string;billing:string;context:TransitionContextView;fit:TaskFit};
+  destination:TransitionRoute;resumes:boolean;workspace:{branch:string|null;changedFiles:number;textOnly?:boolean};permissions:string;billing:string;context:TransitionContextView;fit:TaskFit};
 export function workspaceSessionId(connector:ProviderConnectorId,clientId:string):string;
 export function sessionTransport(session:TaskSession):string|null;
 export function workspaceSessionRoute(chat:string,transitionId:string,connectorId:ProviderConnectorId,transport?:WorkspaceTransport):{clientId:string;chatId:string};

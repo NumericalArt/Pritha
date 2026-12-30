@@ -1,4 +1,4 @@
-import {conversationWorkspace, isWorkspaceSessionClient, workspaceSessionId, type TaskSession, type WorkspaceRoute, type WorkspaceReviewProfile} from '../../../../../scripts/lib/task-conversations.mjs';
+import {conversationWorkspace, isWorkspaceSessionClient, textOnlyTaskProfile, workspaceSessionId, type TaskSession, type WorkspaceRoute, type WorkspaceReviewProfile} from '../../../../../scripts/lib/task-conversations.mjs';
 import {readBoundFactoryProgress} from '../../../../../scripts/agents-mother/factory-progress.mjs';
 import { HistoryReader, HistoryError, HISTORY_READ_MS, type HistoryContext } from "./history-reader";
 import { planOperationDecision, resolveOperationDecision, type OperationAction, type OperationRequest } from "../../../../../scripts/agents-mother/operation-decisions.mjs";
@@ -434,7 +434,7 @@ export class CodexChatGateway {
       ? switchedModel.serviceTierIds[0] : tier;
     const modalities = modelId ? await this.runtime.modelInputModalities(binding.providerId, modelId) : null;
     return { ...status, effectiveProvider: binding.providerId, availability: status.desktopCodexAccount ? status.availability : bound.availability, fallbackEnabled: false,
-      selected: { ...status.selected, modelId,effortId,serviceTierId,...(binding.workspace?.factorySlug?{sandboxMode:'read_only' as const}: {}) },
+      selected: { ...status.selected, modelId,effortId,serviceTierId,...(binding.sandbox==='read-only'?{sandboxMode:'read_only' as const}: {}) },
       models: modelId ? [{ id: modelId, label: modelId, inputModalities: modalities, effortIds: [effortId || "medium"], serviceTierIds: [serviceTierId || "standard"], defaultEffortId: effortId }] : [],
     };
   }
@@ -749,6 +749,7 @@ export class CodexChatGateway {
     const controlTurnId = control ? this.activeTurns.get(chatId)?.turnId || turnIdFor(chatId,control.nativeTurnId) : null;
     return {
       thread: summary,
+      textOnlyHandoff:binding.origin==='chat' && binding.group==='my_chats' && binding.sandbox==='read-only' && binding.workspace?.mode==='read-only' && !binding.workspace.factorySlug && !binding.workspace.agentId,
       ...(binding.workspace?.factorySlug?{factoryControl:readBoundFactoryProgress({root:this.root,stateRoot:this.store.stateRoot,slug:binding.workspace.factorySlug,target:binding.workspace.factoryTarget,initialMaxTokens:binding.workspace.factoryInitialMaxTokens,chatId,connectorId:'codex',model:binding.modelId,effort:binding.factoryEffortId})}:{}),
       voiceWorkflow:voice ? {taskId:voice.taskId,state:voice.state,revision:voice.revision,question:voice.question || null,questionId:voice.questionId || null} : null,
       queued: await this.queuedMessages(chatId),
@@ -1413,10 +1414,11 @@ export class CodexChatGateway {
     }
 
     await this.checkDesktopAccount(binding.providerId);
+    const guard=this.handoffs?.pendingTaskGuard(chatId);
+    const readOnly=binding.workspace?.mode==='read-only';
     const hasHistoryImages = nativeHistoryHasImages(binding, native, this.root);
     const attachmentInput = await this.prepareAttachmentInput(binding.modelId ? { ...input, settings: { ...input.settings, modelId: binding.modelId } } : input, binding.providerId, hasHistoryImages);
-    const guard=this.handoffs?.pendingTaskGuard(chatId);
-    const reviewed=guard?await this.reviewWorkspaceRoute({transport:'codex-app-server',modelId:binding.modelId},chatId):undefined;
+    const reviewed=guard?await this.reviewWorkspaceRoute({transport:'codex-app-server',modelId:binding.modelId},chatId,readOnly):undefined;
     if(guard && reviewed)this.handoffs!.verifyTaskGuard(guard,reviewed.task);
     const handoffCosts = {...reviewed,...binding.contextUsage,inputBytes:Buffer.byteLength(JSON.stringify(attachmentInput.nativeInput)),toolBytes:8192,transportBytes:64000,
       attachmentBytes:attachmentInput.files.reduce((sum,file)=>sum+file.view.size,0)};
@@ -1425,6 +1427,9 @@ export class CodexChatGateway {
         throw new CodexChatGatewayError('runtime_identity_mismatch','The receiving session no longer matches this worktree.',409);
     };
     const pendingHandoff = await this.handoffs?.preflight(chatId,input.clientMessageId,handoffCosts,verifyHandoffRecipient);
+    const textOnly=readOnly && Boolean(guard || pendingHandoff);
+    if (textOnly && (binding.sandbox!=='read-only' || !providerView.capabilities.turnWithoutEnvironment || attachmentInput.files.length))
+      throw new CodexChatGatewayError('provider_scope_unavailable','The reviewed handoff requires a text message and a read-only session with environment access disabled.',422);
     if (pendingHandoff) verifyHandoffRecipient();
     const attachmentMessage = attachmentInput.files.length ? { requestHash, attachments: attachmentInput.files.map(file => file.view), manifest: attachmentInput.manifest } : undefined;
     if (attachmentMessage) {
@@ -1514,6 +1519,7 @@ export class CodexChatGateway {
         threadId: binding.nativeThreadId,
         clientUserMessageId: input.clientMessageId,
         input: attachmentInput.nativeInput,
+        ...(textOnly ? {environments:[],approvalPolicy:'never'} : {}),
         ...(binding.workspace ? {cwd:binding.workspace.cwd} : {}),
         ...(binding.sandbox ? {sandboxPolicy:binding.sandbox === "read-only" ? {type:"readOnly"} : binding.sandbox === "danger-full-access" ? {type:"dangerFullAccess"} : {type:"workspaceWrite",writableRoots:[binding.workspace?.cwd || this.root],networkAccess:false,excludeTmpdirEnvVar:true,excludeSlashTmp:true}} : {}),
         ...(binding.modelId || input.settings?.modelId ? { model: binding.modelId || input.settings?.modelId } : {}),
@@ -1633,13 +1639,13 @@ export class CodexChatGateway {
       ...conversationWorkspace(binding.workspace?.source || workspace,workspace)};
   }
 
-  async workspaceForHandoff(chatId: string, confirmResume = false, expected?:{session:TaskSession;workspace:TaskWorkspace}) {
+  async workspaceForHandoff(chatId: string, confirmResume = false, expected?:{session:TaskSession;workspace:TaskWorkspace},allowTextOnly=false) {
     const binding = await this.requireBinding(chatId);
     if (binding.origin !== 'chat' || binding.group !== 'my_chats' || !binding.workspace ||
         (binding.workspace.id !== binding.clientThreadId && !isWorkspaceSessionClient(binding.clientThreadId)))
       throw new CodexChatGatewayError('workspace_handoff_unverified','This Codex thread needs its original isolated task worktree for a writable handoff.',409);
     assertHandoffTurnSettled(this.store.execution, chatId);
-    const workspace = await verifyHandoffWorkspace(this.store.execution, binding.workspace, this.root, binding.sandbox);
+    const workspace = await verifyHandoffWorkspace(this.store.execution, binding.workspace, this.root, binding.sandbox,allowTextOnly);
     if(expected && (expected.session.nativeId!==binding.nativeThreadId || expected.session.clientThreadId!==binding.clientThreadId ||
       expected.session.storage!==binding.stateIdentityHash || expected.session.modelId!==binding.modelId || expected.session.runtimeId!==binding.providerId ||
       expected.workspace.id!==workspace.id || expected.workspace.cwd!==workspace.cwd || expected.workspace.branch!==workspace.branch))
@@ -1677,7 +1683,7 @@ export class CodexChatGateway {
   branchWorkspace(parent:TaskWorkspace,id:string,review:BranchFiles,selected:string[]) {
     return prepareBranchWorkspace(this.store.execution,path.join(this.store.root,'workspaces'),parent,id,review,selected);
   }
-  async reviewWorkspaceRoute(route:WorkspaceRoute,chatId?:string):Promise<WorkspaceReviewProfile> {
+  async reviewWorkspaceRoute(route:WorkspaceRoute,chatId?:string,textOnly=false):Promise<WorkspaceReviewProfile> {
     if (route.transport!=='codex-app-server') throw new CodexChatGatewayError('provider_transport_unavailable','Choose the Codex App Server transport.',422);
     const taskProfile=(caps:RuntimeCapabilityMap,modalities?:string[]|null,model?:RuntimeStatus['models'][number])=>({
       capabilities:{read:true,edit:true,command:true,ask:caps.requestUserInput ?? null,file:caps.fileMetadata ?? null,
@@ -1688,11 +1694,14 @@ export class CodexChatGateway {
       const binding=await this.requireBinding(chatId);
       if (binding.modelId!==route.modelId) throw new CodexChatGatewayError('runtime_identity_mismatch','The saved Codex model changed.',409);
       const {view}=await this.runtime.provider(binding.providerId);
+      if (textOnly && (binding.sandbox!=='read-only' || binding.workspace?.mode!=='read-only' || !view.capabilities.turnWithoutEnvironment))
+        throw new CodexChatGatewayError('provider_scope_unavailable','This Codex runtime cannot receive the handoff with environment access disabled.',422);
       const model=(await this.runtime.modelOptions?.(binding.providerId))?.find(row=>row.id===binding.modelId);
       const modalities=view.capabilities.imageInput?await this.runtime.modelInputModalities(binding.providerId,binding.modelId):null;
       return {identity:hash([binding.providerId,binding.stateIdentityHash,binding.modelId,binding.sandbox]),
-        billing:'Connected Codex account',permissions:'Codex workspace sandbox and session approvals',toolBytes:8192,transportBytes:64000,
-        contextTokens:model?.contextTokens,outputTokens:model?.outputTokens?Math.min(model.outputTokens,4096):undefined,...binding.contextUsage,task:taskProfile(view.capabilities,modalities,model)};
+        billing:'Connected Codex account',permissions:textOnly?'Read-only Codex session · environment access disabled for delivery':'Codex workspace sandbox and session approvals',toolBytes:8192,transportBytes:64000,
+        contextTokens:model?.contextTokens,outputTokens:model?.outputTokens?Math.min(model.outputTokens,4096):undefined,...binding.contextUsage,
+        task:textOnly?textOnlyTaskProfile(model?.outputTokens ?? null):taskProfile(view.capabilities,modalities,model)};
     }
     const status=await this.runtimeStatus(), provider=status.providers.find(row=>row.providerId===status.effectiveProvider),model=status.models.find(row=>row.id===route.modelId);
     if (status.availability!=='ready' || !provider?.stateIdentityHash || !model ||
@@ -1704,7 +1713,7 @@ export class CodexChatGateway {
 
   holdTaskSession(session: TaskSession, workspace?:TaskWorkspace) {
     const resources = [nativeThreadLeaseKey(session.storage,session.nativeId!), 'chat-binding:' + session.chatId];
-    if (workspace) resources.push(...taskWorkspaceResources(workspace,'workspace-write').resources);
+    if (workspace && workspace.mode!=='read-only') resources.push(...taskWorkspaceResources(workspace,'workspace-write').resources);
     const lease = this.store.execution.claim(resources,randomUUID(),{kind:'metadata'});
     if (!lease && workspace) throw new CodexChatGatewayError('workspace_handoff_busy','Another operation owns this session or working folder. Wait for it to finish before switching.',409);
     if (!lease) throw new CodexChatGatewayError('conversation_session_busy','The source or destination session still owns an operation.',409);

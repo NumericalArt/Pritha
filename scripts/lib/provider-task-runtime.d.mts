@@ -46,9 +46,9 @@ export class ProviderTaskRuntime {
   voiceTaskChat(taskId:string):string|null;
   voiceTaskLinks(chatId:string):TaskLinkView[];
   activeIntent(chatId:string):ExecutionIntent|null;
-  workspaceForHandoff(chatId:string):Promise<TaskWorkspace>;
+  workspaceForHandoff(chatId:string,allowTextOnly?:boolean):Promise<TaskWorkspace>;
   branchWorkspace(parent:TaskWorkspace,id:string,review:import('./task-branch-workspace.mjs').BranchFiles,selected:string[]):Promise<TaskWorkspace>;
-  workspaceHandoffProfile(pinned?:ProviderChatBinding['executionConfig'],route?:import('./task-conversations.mjs').WorkspaceRoute,resumes?:boolean):Promise<{executionConfig:ProviderChatBinding['executionConfig'];capabilities:Record<string,unknown>;budget:{toolBytes:number;outputTokens:number;contextTokens?:number;framingBytes?:number};task:import('./task-conversations.mjs').RouteCapabilities}>;
+  workspaceHandoffProfile(pinned?:ProviderChatBinding['executionConfig'],route?:import('./task-conversations.mjs').WorkspaceRoute,resumes?:boolean,textOnly?:boolean):Promise<{executionConfig:ProviderChatBinding['executionConfig'];capabilities:Record<string,unknown>;budget:{toolBytes:number;outputTokens:number;contextTokens?:number;framingBytes?:number};task:import('./task-conversations.mjs').RouteCapabilities}>;
   prepareWorkspaceSession(clientId:string,workspace:TaskWorkspace,route?:import('./task-conversations.mjs').WorkspaceRoute):Promise<string>;
   create(input:CreateThreadInput,host?:{voice:{topicId:string;generation:number;preset:ProviderPreset}}):Promise<{binding:ProviderChatBinding;replayed:boolean}>;
   voiceReceipt(chatId:string,clientMessageId:string):import('./voice-task-bridge.mjs').VoiceBackendReceipt|null;

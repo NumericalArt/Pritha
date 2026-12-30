@@ -7,7 +7,7 @@ import { providerChatId, isWorkspaceSessionClient } from './provider-chat-regist
 import { contextSelection, initializeHandoffs, TaskContextHandoffs } from './task-context-handoff.mjs';
 export { isWorkspaceSessionClient };
 export {contextSelection};
-export {taskNeeds,turnWorkload} from './task-route-fit.mjs';
+export {taskNeeds,turnWorkload,textOnlyTaskProfile} from './task-route-fit.mjs';
 import { redactPrivateTranscriptText } from './redaction.mjs';
 import {copyBranchHistory,resolveBranchPoint} from './task-branch-history.mjs';
 import {TASK_TRANSPORTS} from './provider-profile.mjs';

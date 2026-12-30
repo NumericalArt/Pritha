@@ -820,6 +820,7 @@ export class CodexRuntimeManager {
         } catch {capabilities.factoryTools=false;}
         try {
           const schema = JSON.parse(readFileSync(path.join(schemaRoot, "v2", "TurnStartParams.json"), "utf8"));
+          capabilities.turnWithoutEnvironment = Boolean(schema.properties?.environments?.items);
           capabilities.imageInput = schema.definitions?.UserInput?.oneOf?.some((variant: { properties?: { type?: { enum?: string[] } } }) => variant.properties?.type?.enum?.includes("localImage")) === true;
         } catch { capabilities.imageInput = false; }
         if (!capabilities.fullChat) warning = "This Codex runtime does not expose the required stable chat core.";

@@ -24,6 +24,7 @@ export type RuntimeCapabilityMap = {
   interruptTurn: boolean;
   commandApprovals: boolean;
   factoryTools?: boolean;
+  turnWithoutEnvironment?: boolean;
   fileChangeApprovals: boolean;
   permissionApprovals: boolean;
   requestUserInput: boolean;
@@ -222,6 +223,7 @@ export type PendingRequestView = {
 
 export type FactoryMilestone={kind:string;label:string;summary:string};
 export type ThreadDetail = {
+  textOnlyHandoff?: boolean;
   conversation?: {revision:number; segmentCount:number; connectorId:string;segments?:RouteMarker[];parent?:{chatId:string;event:number;point?:import('../../../../../scripts/lib/task-conversations.mjs').BranchPoint}|null;pendingRecovery?:{id:string;version:string}|null};
   factoryControl?:{available:false;errorCode:string}|{available:true;slug:string;phase:string;running:boolean;documentsApproved:boolean;workflowBudget?:import("../../../../../scripts/agents-mother/factory-budget.mjs").FactoryBudgetView;milestone:FactoryMilestone;builder:{provider:string;modelId:string;effort:string};delivery:null|import('../../../../../scripts/agents-mother/task-delivery.mjs').DeliveryExplanation;firstUse?:null|{unverifiedRequirements?:string[];directory:string;commit:string;interactionHref?:string;modelVerification?:'protected-local-responder';liveModelVerified?:false;disposition?:'verified-worktree'|'applied-local-project';commands:{cli?:string;server:string;http:string};observed:{cli?:unknown;http:unknown}}};
   voiceWorkflow?: {taskId:string;state:string;revision:number;question:string|null;questionId:string|null} | null;
