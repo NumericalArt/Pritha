@@ -7,11 +7,11 @@ import { desktopChatModels, requestOpenAIText } from "./desktop-chat-models.mjs"
 import { privateStateFile } from "./private-state-path.mjs";
 import { readBoundedRegularFile } from "./safe-file-read.mjs";
 import { readProviderSettingsInput } from "./provider-settings-api.mjs";
-import { HELP_PAGE_TRANSPORTS, isHelpPageTransport } from "./help-page-route.mjs";
-import { savedHelpPage } from "./task-assignments.mjs";
+import { TEXT_FUNCTIONS, TEXT_TRANSPORTS, isTextFunction, isTextTransport } from "./assistant-text-routes.mjs";
+import { savedAssistantRoute } from "./task-assignments.mjs";
 import { ProviderConfigurationError } from "./provider-profile.mjs";
 
-const providers = new Set(Object.keys(HELP_PAGE_TRANSPORTS));
+const providers = new Set(Object.keys(TEXT_TRANSPORTS));
 const modelId = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,191}$/;
 const reply = (value, status = 200) => Response.json(value, { status, headers: { "cache-control": "no-store" } });
 const errors = {
@@ -27,6 +27,7 @@ const errors = {
   no_free_model: [422, "No free chat model is available for this key. Choose another provider or turn off Free models only."],
   no_model: [422, "This account has no compatible chat model. Check model access with the provider."],
   changed: [409, "The assistant connection changed. Review the current connection and try again."],
+  direct_credential_unavailable: [400, "The connection saved for Connect & Chat is unavailable. Review its assignment in Settings."],
   help_credential_unavailable: [400, "The connection saved for Help is unavailable. Review the Help assignment in Settings or use the offline guide."],
   provider_input_too_large: [413, "The message is too long. Shorten it and try again."],
   provider_timeout: [504, "The provider timed out. Your question is still here."],
@@ -94,45 +95,47 @@ async function requestReply(provider, model, messages, auth) {
   return result.content.filter(block => block.type === "text").map(block => block.text).join("\n\n").trim();
 }
 
-export async function helpPageCatalog(provider, transport, { stateRoot, privateRoot = path.join(stateRoot, "private"), settingsKey, listModels = desktopChatModels }) {
-  if (!isHelpPageTransport(provider, transport))
-    throw new ProviderConfigurationError("help_assignment_invalid", "Choose a supported Help provider and text transport.");
+export async function assistantTextCatalog(functionId, provider, transport, { stateRoot, privateRoot = path.join(stateRoot, "private"), settingsKey, listModels = desktopChatModels }) {
+  const { label, errorPrefix } = TEXT_FUNCTIONS[functionId];
+  if (!isTextTransport(provider, transport))
+    throw new ProviderConfigurationError(errorPrefix + "_assignment_invalid", "Choose a supported " + label + " provider and text transport.");
   try {
     let credential = "settings", key = settingsKey(provider);
     if (!key) {
       const { connection } = readConnection(stateRoot, path.join(privateRoot, "pritha-assistant", ".env.local"));
-      if (connection?.provider !== provider || connection.source !== "entered") fail("help_credential_unavailable");
+      if (connection?.provider !== provider || connection.source !== "entered") fail(errorPrefix + "_credential_unavailable");
       credential = connection.id;
       key = keyFor(connection, settingsKey);
     }
     const models = (await listModels(provider, key)).filter(row => acceptsModel(provider, row.id));
     return { models, credential };
   } catch (error) {
-    const message = error.code === "help_credential_unavailable" ? "Connect this provider in Settings or Connect & chat to list its text models."
-      : errors[error.code]?.[1] || "The Help model catalog is unavailable. Check this provider’s connection.";
-    throw new ProviderConfigurationError("help_catalog_unavailable", message);
+    const message = error.code === errorPrefix + "_credential_unavailable" ? "Connect this provider in Settings or Connect & chat to list its text models."
+      : errors[error.code]?.[1] || "The model catalog is unavailable. Check this provider’s connection.";
+    throw new ProviderConfigurationError(errorPrefix + "_catalog_unavailable", message);
   }
 }
 
 export async function prithaAssistantRequest(request, { stateRoot, privateRoot = path.join(stateRoot, "private"), settingsKey, guide, store, listModels = desktopChatModels, chat = requestReply }) {
   const target = path.join(privateRoot, "pritha-assistant", ".env.local");
-  const page = request.headers.get("x-pritha-function") === "help.page";
+  let functionId = request.headers.get("x-pritha-function");
   function effective(doc) {
-    const saved = page && savedHelpPage(doc ?? {});
+    const saved = functionId && savedAssistantRoute(doc ?? {}, functionId);
     if (!saved) return readConnection(stateRoot, target).connection;
-    return { id: "help.page:" + saved.id, provider: saved.route.connectorId, transport: saved.route.transport,
+    return { id: functionId + ":" + saved.id, provider: saved.route.connectorId, transport: saved.route.transport,
       model: saved.route.modelId, source: "assignment", credential: saved.credential };
   }
-  const current = () => effective(page ? store?.read() : undefined);
+  const current = () => effective(functionId ? store?.read() : undefined);
   function credentialFor(connection) {
     if (connection.source !== "assignment") return keyFor(connection, settingsKey);
     if (connection.credential === "settings") return keyFor({provider: connection.provider, source: "settings"}, settingsKey);
     const legacy = readConnection(stateRoot, target).connection;
-    if (legacy?.id !== connection.credential || legacy.provider !== connection.provider || legacy.source !== "entered") fail("help_credential_unavailable");
+    if (legacy?.id !== connection.credential || legacy.provider !== connection.provider || legacy.source !== "entered") fail(TEXT_FUNCTIONS[functionId].errorPrefix + "_credential_unavailable");
     return keyFor(legacy, settingsKey);
   }
   try {
-    if (page && !store) fail("state");
+    if (functionId !== null && !isTextFunction(functionId)) fail("input");
+    if (functionId && !store) fail("state");
     if (request.method === "GET") return reply({ connection: metadata(current()) });
     let origin;
     try { origin = new URL(request.headers.get("origin")); } catch { /* Missing or invalid browser origin. */ }
@@ -142,7 +145,9 @@ export async function prithaAssistantRequest(request, { stateRoot, privateRoot =
       return reply({ error: "Open the assistant in this Control Center." }, 403);
     }
     const input = await readProviderSettingsInput(request, 256 * 1024);
-    if (page && (input.action !== "ask" || Object.keys(input).some(k => !["action","connectionId","messages","screen"].includes(k)))) fail("input");
+    // Older Connect & Chat tabs still carry their shared connection ID.
+    if (!functionId && store && input.action === "ask" && input.screen === "connect") functionId = "text.direct";
+    if (functionId && (input.action !== "ask" || Object.keys(input).some(k => !["action","connectionId","messages","screen"].includes(k)))) fail("input");
     const connection = current();
     expectConnection(connection, input.connectionId);
     if (input.action === "activate") {
@@ -163,12 +168,12 @@ export async function prithaAssistantRequest(request, { stateRoot, privateRoot =
         messages.at(-1)?.role !== "user" || messages.some(m => !m || !["user", "assistant"].includes(m.role) ||
         typeof m.content !== "string" || !m.content.trim() || Object.keys(m).some(k => k !== "role" && k !== "content"))) fail("input");
     const last = messages.at(-1);
-    const turns = [...messages.slice(0, -1), { role: "user", content: guide(input.screen, connection.source === "assignment") + "\n\nUser question:\n" + last.content }];
+    const turns = functionId === "text.direct" && connection.source === "assignment" ? messages : [...messages.slice(0, -1), { role: "user", content: guide(input.screen, connection.source === "assignment") + "\n\nUser question:\n" + last.content }];
     function dispatch(destination) {
       expectConnection(destination, input.connectionId);
       return chat(destination.provider, destination.model, turns, { apiKey: credentialFor(destination), signal: request.signal, transport: destination.transport });
     }
-    const text = await (page && store ? store.inspectLocked(doc => ({ result: dispatch(effective(doc)) })).result : dispatch(connection));
+    const text = await (functionId && store ? store.inspectLocked(doc => ({ result: dispatch(effective(doc)) })).result : dispatch(connection));
     expectConnection(current(), input.connectionId);
     if (typeof text !== "string" || !text.trim()) fail("provider_unavailable");
     return reply({ text });

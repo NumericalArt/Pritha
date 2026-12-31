@@ -4,7 +4,7 @@ import { useState } from "react";
 import { connections, screens, type AssistantProvider, type Screen } from "@/lib/assistant-guide";
 import { ContinueConversation } from "@/app/task-chat/direct/ContinueConversation";
 import { useAssistant } from "./AssistantProvider";
-import { HELP_TRANSPORT_LABELS } from "../../../../../scripts/lib/help-page-route.mjs";
+import { TEXT_TRANSPORT_LABELS } from "../../../../../scripts/lib/assistant-text-routes.mjs";
 import styles from "@/app/task-chat/direct/direct.module.css";
 
 export function AssistantActivation({ provider, onProvider }: { provider: AssistantProvider; onProvider: (provider: AssistantProvider) => void }) {
@@ -39,24 +39,36 @@ export function AssistantActivation({ provider, onProvider }: { provider: Assist
   </form>;
 }
 
-export function AssistantConversation({ screen, manage = false }: { screen: Screen; manage?: boolean }) {
+export function SharedConnectionControls({ showModel = false }: { showModel?: boolean }) {
   const assistant = useAssistant();
+  if (!assistant.connection) return null;
+  return <>{showModel && <p>{connections[assistant.connection.provider].name} · {assistant.connection.model}</p>}
+    <button type="button" disabled={assistant.busy} className="outline-button" onClick={() => void assistant.disconnect()}>Disconnect assistant</button></>;
+}
+
+export function AssistantConversation({ screen, manage = false, directState }: {
+  screen: Screen; manage?: boolean; directState?: ReturnType<typeof useAssistant>;
+}) {
+  const contextual = useAssistant();
+  const assistant = directState ?? contextual;
+  const direct = Boolean(directState && assistant.connection?.source === "assignment");
   const connection = assistant.connection;
   if (!connection) return null;
   const name = connections[connection.provider].name;
-  return <form className={styles.form} aria-label="Pritha assistant conversation" onSubmit={event => { event.preventDefault(); void assistant.ask(screen); }}>
-    <div><h2>Pritha assistant</h2><small>{name} · {connection.transport && HELP_TRANSPORT_LABELS[connection.transport] + " · "}{connection.model}</small></div>
-    {connection.source === "assignment" && <small>Sends this question, recent messages from this Help conversation and the built-in guide for this screen.</small>}
-    <div className={styles.transcript} role="log" aria-label="Assistant replies">{assistant.messages.map((m, i) =>
-      <article key={i}><strong>{m.role === "user" ? "You" : "Pritha"}</strong><p>{m.content}</p></article>)}</div>
-    <label>Ask your assistant<textarea rows={2} maxLength={16000} value={assistant.draft} disabled={assistant.busy}
-      placeholder={"Ask about " + screens[screen].title} onChange={event => assistant.setDraft(event.target.value)} /></label>
+  return <form className={styles.form} aria-label={direct ? "Direct chat" : "Pritha assistant conversation"} onSubmit={event => { event.preventDefault(); void assistant.ask(screen); }}>
+    <div><h2>{direct ? "Direct chat" : "Pritha assistant"}</h2><small>{name} · {connection.transport && TEXT_TRANSPORT_LABELS[connection.transport] + " · "}{connection.model}</small></div>
+    {direct ? <small>Sends this message and recent direct chat messages to the selected model. <a href="/settings#providers">Manage Connect &amp; Chat assignment</a></small>
+      : connection.source === "assignment" && <small>Sends this question, recent messages from this Help conversation and the built-in guide for this screen.</small>}
+    <div className={styles.transcript} role="log" aria-label={direct ? "Direct chat replies" : "Assistant replies"}>{assistant.messages.map((m, i) =>
+      <article key={i}><strong>{m.role === "user" ? "You" : direct ? connection.model : "Pritha"}</strong><p>{m.content}</p></article>)}</div>
+    <label>{direct ? "Message" : "Ask your assistant"}<textarea rows={2} maxLength={16000} value={assistant.draft} disabled={assistant.busy}
+      placeholder={direct ? "Write a message" : "Ask about " + screens[screen].title} onChange={event => assistant.setDraft(event.target.value)} /></label>
     <div className={styles.actions}><button type="submit" className="primary-action-button" disabled={assistant.busy || !assistant.draft.trim()}>
-      {assistant.busy ? "Working…" : "Ask assistant"}</button>
-      {assistant.messages.length > 0 && <button type="button" className="outline-button" disabled={assistant.busy} onClick={assistant.clearChat}>Clear assistant conversation</button>}</div>
+      {assistant.busy ? "Working…" : direct ? "Send" : "Ask assistant"}</button>
+      {assistant.messages.length > 0 && <button type="button" className="outline-button" disabled={assistant.busy} onClick={assistant.clearChat}>{direct ? "Clear direct chat" : "Clear assistant conversation"}</button>}</div>
     {assistant.error && <p role="alert">{assistant.error}</p>}
-    <ContinueConversation source={"Pritha assistant · " + name} messages={assistant.messages} nextRequest={assistant.draft} disabled={assistant.busy} />
+    <ContinueConversation source={direct ? "Connect & Chat · " + name + " · " + connection.model : "Pritha assistant · " + name} messages={assistant.messages} nextRequest={assistant.draft} disabled={assistant.busy} />
     {manage && <details><summary>Manage connection</summary><p>Disconnect to remove this assistant connection and its saved conversation.</p>
-      <button type="button" disabled={assistant.busy} className="outline-button" onClick={() => void assistant.disconnect()}>Disconnect assistant</button></details>}
+      <SharedConnectionControls /></details>}
   </form>;
 }

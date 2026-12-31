@@ -7,8 +7,8 @@ import { SetupGuide } from "./SetupGuide";
 import styles from "./direct.module.css";
 
 import { connections } from "@/lib/assistant-guide";
-import { useAssistant } from "@/components/assistant/AssistantProvider";
-import { AssistantActivation, AssistantConversation } from "@/components/assistant/AssistantPanel";
+import { useAssistant, useFunctionAssistant } from "@/components/assistant/AssistantProvider";
+import { AssistantActivation, AssistantConversation, SharedConnectionControls } from "@/components/assistant/AssistantPanel";
 
 type ApiProvider = keyof typeof connections;
 type Connection = ApiProvider | "codex" | "help";
@@ -20,9 +20,12 @@ function isConnection(value: unknown): value is Connection {
   return typeof value === "string" && (value === "codex" || value === "help" || Object.hasOwn(connections, value));
 }
 
-export function DirectChat({ desktop, requested, initialProvider }: { desktop: boolean; requested?: string; initialProvider?: string }) {
+export function DirectChat({ desktop, requested, initialProvider, manageShared }: { desktop: boolean; requested?: string; initialProvider?: string; manageShared?: boolean }) {
   const assistant = useAssistant();
   const [connection, setConnection] = useState<Connection>(desktop && isConnection(requested) ? requested : "help");
+  const direct = useFunctionAssistant("text.direct", connection === "help");
+  const assigned = direct.connection?.source === "assignment";
+  const sharedDetails = useRef<HTMLDetailsElement>(null);
   const [setupProvider, setSetupProvider] = useState<ApiProvider>(
     initialProvider && Object.hasOwn(connections, initialProvider) ? initialProvider as ApiProvider : "openrouter");
   const activation = useRef<HTMLElement>(null);
@@ -38,16 +41,22 @@ export function DirectChat({ desktop, requested, initialProvider }: { desktop: b
   return <section className={styles.chat}>
     <h1>Connect &amp; chat</h1>
     {connection === "help" && <>
+      {assigned && <AssistantConversation screen="connect" directState={direct} />}
       <h2>Offline setup guide</h2>
       <p><a href="#offline-setup-question">Ask the offline guide</a> without a key, or connect a provider to keep a Pritha assistant available from Help.</p>
-      <section ref={activation}>{assistant.connection ? <AssistantConversation screen="connect" manage /> :
-        <AssistantActivation key={setupProvider} provider={setupProvider} onProvider={setSetupProvider} />}</section>
+      <section ref={activation}>{assigned ? <details ref={sharedDetails} open={Boolean(initialProvider || manageShared)}>
+        <summary>Shared assistant connection</summary>
+        {assistant.connection ? <SharedConnectionControls showModel /> : <AssistantActivation key={setupProvider} provider={setupProvider} onProvider={setSetupProvider} />}
+      </details> : direct.connection ? <AssistantConversation screen="connect" directState={direct} manage />
+        : direct.loaded ? <AssistantActivation key={setupProvider} provider={setupProvider} onProvider={setSetupProvider} />
+        : !direct.loaded && direct.error && <p role="alert">{direct.error} <button type="button" onClick={() => void direct.refresh()}>Check connection again</button></p>}</section>
       <SetupGuide connect={provider => {
         if (provider === "codex") {
           if (desktop) choose("codex");
           else window.location.assign("/settings");
           return;
         }
+        if (sharedDetails.current) sharedDetails.current.open = true;
         setSetupProvider(provider);
         requestAnimationFrame(() => {
           activation.current?.scrollIntoView({ block: "center" });

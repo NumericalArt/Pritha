@@ -56,6 +56,71 @@ test("Page Help reloads its own route and sends only its own conversation", asyn
   expect(questions).toHaveLength(1);
 });
 
+test("Connect & Chat saves its own destination and transcript alongside an existing Help assignment", async ({ page }) => {
+  const help = { id: "help.page:existing", source: "assignment", provider: "neuraldeep", transport: "chat-completions", model: "help-model" };
+  const direct = { id: "text.direct:new", source: "assignment", provider: "openai", transport: "responses", model: "direct-model" };
+  const routeOf = (c: typeof direct) => ({ connectorId: c.provider, transport: c.transport, modelId: c.model });
+  let pinned = false, revision = 4;
+  const sent: { scope: string; input: unknown }[] = [];
+  await page.addInitScript(id => localStorage.setItem("pritha.help.page.conversation.v1", JSON.stringify({
+    id, messages: [{ role: "user", content: "help-only question" }, { role: "assistant", content: "help-only answer" }],
+  })), help.id);
+  await page.route("**/api/task-runtime/assignments*", async route => {
+    const req = route.request(), params = new URL(req.url()).searchParams;
+    if (params.has("models")) return route.fulfill({ json: { ok: true, data: { models: [
+      { id: params.get("models") === "help.page" ? help.model : direct.model },
+    ] } } });
+    if (req.method() === "POST") {
+      expect(req.postDataJSON()).toEqual({ expectedRevision: revision, function: "text.direct", route: pinned ? null : routeOf(direct) });
+      pinned = !pinned; revision++;
+    }
+    return route.fulfill({ json: { ok: true, data: { revision, taskChat: null, summary: null,
+      helpPage: routeOf(help), textDirect: pinned ? routeOf(direct) : null,
+      projectVerified: true, rules: { global: "ask", project: "inherit" }, effective: { mode: "ask", source: "global", version: 0 } } } });
+  });
+  await page.route("**/api/pritha-assistant", async route => {
+    const req = route.request(), scope = req.headers()["x-pritha-function"];
+    if (req.method() === "GET") return route.fulfill({ json: { connection: scope === "help.page" ? help : scope === "text.direct" && pinned ? direct : null } });
+    sent.push({ scope, input: req.postDataJSON() });
+    return route.fulfill({ json: { text: "direct-only answer" } });
+  });
+  await page.goto("/settings#providers");
+  const form = page.locator("section.function-assignments:visible");
+  await form.getByLabel("Connect & Chat provider").selectOption("openai");
+  await form.getByLabel("Connect & Chat transport").selectOption("responses");
+  await form.getByLabel("Connect & Chat model").selectOption(direct.model);
+  await form.getByRole("button", { name: "Save Connect & Chat assignment" }).click();
+  await expect(form.getByRole("button", { name: "Reverify Connect & Chat assignment" })).toBeVisible();
+  await page.reload();
+  await expect(form.getByLabel("Connect & Chat transport")).toHaveValue("responses");
+  await expect(form.getByLabel("Connect & Chat model")).toHaveValue(direct.model);
+  await expect(form.getByLabel("Page Help model")).toHaveValue(help.model);
+  await page.goto("/task-chat/direct");
+  const chat = page.getByRole("form", { name: "Direct chat", exact: true }), log = chat.getByRole("log");
+  await expect(chat.getByText("OpenAI · Responses API · direct-model")).toBeVisible();
+  await expect(log.locator("article")).toHaveCount(0);
+  await chat.getByLabel("Message", { exact: true }).fill("direct-only question");
+  await chat.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(log.getByText("direct-only answer")).toHaveCount(1);
+  await page.reload();
+  await expect(log.getByText("direct-only answer")).toHaveCount(1);
+  await page.getByRole("button", { name: "Help", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("log").getByText("help-only answer")).toHaveCount(1);
+  await expect(dialog.getByRole("log")).not.toContainText("direct-only");
+  expect(sent).toEqual([{ scope: "text.direct", input: { action: "ask", connectionId: direct.id, screen: "connect",
+    messages: [{ role: "user", content: "direct-only question" }] } }]);
+  await page.goto("/settings#providers");
+  await form.getByLabel("Connect & Chat provider").selectOption("");
+  await form.getByRole("button", { name: "Save Connect & Chat assignment" }).click();
+  await expect(form.getByRole("button", { name: "Save Connect & Chat assignment" })).toBeDisabled();
+  await page.reload();
+  await expect(form.getByLabel("Connect & Chat provider")).toHaveValue("");
+  await expect(form.getByLabel("Page Help model")).toHaveValue(help.model);
+  await page.goto("/task-chat/direct");
+  await expect(page.getByRole("form", { name: "Activate your Pritha assistant" })).toBeVisible();
+});
+
 test("opening Pritha starts the offline guide and connects the provider chosen in Help", async ({ page, context }) => {
   const assistantPosts: string[] = [];
   page.on("request", r => {

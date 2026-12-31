@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { helpPageCatalog, prithaAssistantRequest } from "../scripts/lib/pritha-assistant.mjs";
+import { assistantTextCatalog, prithaAssistantRequest } from "../scripts/lib/pritha-assistant.mjs";
 import { RuntimeSettingsStore } from "../scripts/lib/runtime-settings-store.mjs";
 import { saveAssignment } from "../scripts/lib/task-assignments.mjs";
 
@@ -32,27 +32,27 @@ function fixture(t) {
 
 const pageHeader = { "x-pritha-function": "help.page" };
 const scope = { actor: "a".repeat(64), project: null };
-function helpFixture(t) {
+function assignedFixture(t) {
   const f = fixture(t);
   const file = path.join(f.options.stateRoot, "runtime.json");
   const store = new RuntimeSettingsStore(file);
   f.options.store = store;
   f.options.guide = (screen, pageOnly) => pageOnly ? "Built-in guide for " + screen : "Shared guide";
-  async function assign(route) {
-    const evidence = route && await helpPageCatalog(route.connectorId, route.transport, f.options);
-    return saveAssignment(store, scope, { expectedRevision: store.read().providerSettingsRevision ?? 0, function: "help.page", route }, evidence);
+  async function assign(route, functionId = "help.page") {
+    const evidence = route && await assistantTextCatalog(functionId, route.connectorId, route.transport, f.options);
+    return saveAssignment(store, scope, { expectedRevision: store.read().providerSettingsRevision ?? 0, function: functionId, route }, evidence);
   }
   return { ...f, store, assign, reconnect: () => { f.options.store = new RuntimeSettingsStore(file); } };
 }
 
-for (const [provider, transport, model, url] of [
+for (const functionId of ["help.page", "text.direct"]) for (const [provider, transport, model, url] of [
   ["neuraldeep", "chat-completions", "gpt-oss-120b", "https://api.neuraldeep.ru/v1/chat/completions"],
   ["openrouter", "chat-completions", "fixture/selected", "https://openrouter.ai/api/v1/chat/completions"],
   ["claude", "anthropic-messages", "claude-sonnet-4-6", "https://api.anthropic.com/v1/messages"],
   ["openai", "chat-completions", "gpt-4.1-mini", "https://api.openai.com/v1/chat/completions"],
   ["openai", "responses", "gpt-4.1-mini", "https://api.openai.com/v1/responses"],
-]) test("reloaded Page Help dispatches the selected model over " + provider + " / " + transport, async t => {
-  const f = helpFixture(t), sent = [], route = { connectorId: provider, transport, modelId: model };
+]) test("reloaded " + functionId + " dispatches the selected model over " + provider + " / " + transport, async t => {
+  const f = assignedFixture(t), sent = [], route = { connectorId: provider, transport, modelId: model };
   f.options.settingsKey = id => id === provider ? key : "";
   f.options.listModels = async () => [{ id: "first" }, { id: model }];
   delete f.options.chat; // Exercise the shipped transport and decoder.
@@ -66,32 +66,35 @@ for (const [provider, transport, model, url] of [
       {type:"reasoning"}, {type:"message",role:"assistant",content:[{type:"output_text",text}]}]});
     return Response.json({model:upstreamModel,choices:[{message:{role:"assistant",content:text},finish_reason:"stop"}]});
   });
-  assert.deepEqual((await f.assign(route)).helpPage, route);
+  const headers = { "x-pritha-function": functionId };
+  const direct = functionId === "text.direct";
+  const saved = await f.assign(route, functionId);
+  assert.deepEqual(direct ? saved.textDirect : saved.helpPage, route);
   f.reconnect();
   assert.equal((await f.call()).data.connection,null);
-  const { connection } = (await f.call(null,pageHeader)).data;
+  const { connection } = (await f.call(null,headers)).data;
   assert.deepEqual({ ...connection, id: "" }, {id:"",source:"assignment",provider,transport,model});
   const input={action:"ask",connectionId:connection.id,screen:"settings",messages:[{role:"user",content:question}]};
-  assert.deepEqual((await f.call(input,pageHeader)).data,{text});
+  assert.deepEqual((await f.call(input,headers)).data,{text});
   assert.equal(sent.length,1);
   assert.equal(sent[0].destination,url);
   const { body }=sent[0];
-  assert.deepEqual(body.input ?? body.messages,[{role:"user",content:"Built-in guide for settings\n\nUser question:\n"+question}]);
+  assert.deepEqual(body.input ?? body.messages,[{role:"user",content:direct ? question : "Built-in guide for settings\n\nUser question:\n"+question}]);
   assert.equal(body.model,model);
   const allowedFields=["input","messages","model","max_output_tokens","max_completion_tokens","max_tokens","store","provider","stream"];
   assert.ok(Object.keys(body).every(field=>allowedFields.includes(field)));
   if (provider==="openai") assert.equal(body.store,false);
   if (provider==="openrouter") assert.deepEqual(body.provider,{allow_fallbacks:false});
-  assert.equal((await f.call({...input,tools:["read_file"]},pageHeader)).status,400);
-  assert.equal((await f.call({...input,messages:[{role:"user",content:[{type:"image",url:"private"}]}]},pageHeader)).status,400);
+  assert.equal((await f.call({...input,tools:["read_file"]},headers)).status,400);
+  assert.equal((await f.call({...input,messages:[{role:"user",content:[{type:"image",url:"private"}]}]},headers)).status,400);
   assert.equal(sent.length,1);
   upstreamModel="another-model";
-  assert.equal((await f.call(input,pageHeader)).status,502);
+  assert.equal((await f.call(input,headers)).status,502);
   assert.doesNotMatch(JSON.stringify(f.store.read())+JSON.stringify(sent),new RegExp(key));
 });
 
 test("Help binds an entered credential to its connection, rejects stale dispatch and preserves shared defaults", async t => {
-  const f=helpFixture(t);
+  const f=assignedFixture(t);
   const legacy=(await f.call(activation)).data.connection;
   assert.equal((await f.call(null,pageHeader)).data.connection.id,legacy.id);
   const route={connectorId:"openrouter",transport:"chat-completions",modelId:"example/paid"};
@@ -122,20 +125,53 @@ test("Help binds an entered credential to its connection, rejects stale dispatch
   assert.equal(f.calls.length,1);
 });
 
-test("reassigning Help discards an in-flight reply without retrying the question", async t => {
-  const f=helpFixture(t),route={connectorId:"neuraldeep",transport:"chat-completions",modelId:"first"};
+test("direct and Help bind independently across reload, including older Connect & Chat tabs", async t => {
+  const f = assignedFixture(t), direct = { "x-pritha-function": "text.direct" };
+  const shared = (await f.call(activation)).data.connection;
+  const route = { connectorId: "openrouter", transport: "chat-completions", modelId: "example/paid" };
+  await f.assign(route);
+  const savedHelp = f.store.read().helpPage;
+  const help = (await f.call(null, pageHeader)).data.connection;
+  assert.equal((await f.call(null, direct)).data.connection.id, shared.id);
+  await f.assign(route, "text.direct");
+  f.reconnect();
+  const assigned = (await f.call(null, direct)).data.connection;
+  assert.notEqual(assigned.id, help.id);
+  assert.deepEqual((await f.call(null, pageHeader)).data.connection, help);
+  assert.equal((await f.call(ask(help.id, "connect"), direct)).status, 409);
+  assert.equal((await f.call(ask(shared.id, "connect"))).status, 409);
+  assert.equal((await f.call(ask(assigned.id, "connect"), pageHeader)).status, 409);
+  assert.equal((await f.call(ask(shared.id), { "x-pritha-function": "unknown" })).status, 400);
+  assert.equal((await f.call({ action: "disconnect", connectionId: assigned.id }, direct)).status, 400);
+  const input = ask(assigned.id, "connect");
+  input.messages.unshift({ role: "user", content: "direct only" }, { role: "assistant", content: "previous reply" });
+  assert.equal((await f.call(input, direct)).status, 200);
+  assert.deepEqual(f.calls[0].messages, input.messages);
+  assert.equal(f.calls.length, 1);
+  await f.assign(route, "text.direct");
+  assert.equal((await f.call(null, direct)).data.connection.id, assigned.id);
+  await f.assign(null, "text.direct");
+  assert.equal((await f.call(ask(assigned.id), direct)).status, 409);
+  assert.deepEqual((await f.call(null, direct)).data.connection, shared);
+  assert.deepEqual(f.store.read().helpPage, savedHelp);
+  assert.equal(f.calls.length, 1);
+});
+
+for (const functionId of ["help.page", "text.direct"]) test("reassigning " + functionId + " discards an in-flight reply without retrying the question", async t => {
+  const f=assignedFixture(t),route={connectorId:"neuraldeep",transport:"chat-completions",modelId:"first"};
   f.options.settingsKey=()=>key;
   f.options.listModels=async()=>[{id:"first"},{id:"second"}];
-  await f.assign(route);
-  const {connection}= (await f.call(null,pageHeader)).data;
+  const headers = { "x-pritha-function": functionId };
+  await f.assign(route, functionId);
+  const {connection}= (await f.call(null,headers)).data;
   const started=Promise.withResolvers(),reply=Promise.withResolvers(),sent=[];
   f.options.chat=async(provider,model)=>{sent.push({provider,model});started.resolve();return reply.promise;};
-  const pending=f.call(ask(connection.id),pageHeader);
+  const pending=f.call(ask(connection.id),headers);
   await started.promise;
-  await f.assign({...route,modelId:"second"});
+  await f.assign({...route,modelId:"second"}, functionId);
   reply.resolve("Old destination reply.");
   assert.equal((await pending).status,409);
-  assert.equal((await f.call(ask(connection.id),pageHeader)).status,409);
+  assert.equal((await f.call(ask(connection.id),headers)).status,409);
   assert.deepEqual(sent,[{provider:"neuraldeep",model:"first"}]);
 });
 

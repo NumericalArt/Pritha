@@ -9,8 +9,8 @@ import {getCodexChatGateway} from '../codex-chat/gateway';
 import {resolvePrithaRoot,resolvePrithaStateRoot,resolvePrithaStatePath} from '../pritha-paths';
 import {getProviderSettingsDocument,providerSettingsStore,providerSettingsErrorResponse} from './provider-settings-server';
 import {ProviderConfigurationError,TASK_TRANSPORTS} from './provider-profile';
-import {helpPageCatalog} from '../../../../../scripts/lib/pritha-assistant.mjs';
-import {helpPageAssignment} from '../../../../../scripts/lib/help-page-route.mjs';
+import {assistantTextCatalog} from '../../../../../scripts/lib/pritha-assistant.mjs';
+import {assistantTextRoute,isTextFunction} from '../../../../../scripts/lib/assistant-text-routes.mjs';
 import {assistantConnectionOptions} from './assistant-connection-server';
 
 function summaryTransport() {
@@ -36,8 +36,9 @@ export async function assignmentRequest(request:Request,chat?:string) {
   try {
     const transport=summaryTransport();
     const params=new URL(request.url).searchParams;
-    if (!chat && request.method==='GET' && params.get('models')==='help.page') {
-      const {models}=await helpPageCatalog(params.get('provider'),params.get('transport'),assistantConnectionOptions());
+    const catalog=params.get('models');
+    if (!chat && request.method==='GET' && isTextFunction(catalog)) {
+      const {models}=await assistantTextCatalog(catalog,params.get('provider'),params.get('transport'),assistantConnectionOptions());
       return reply({models});
     }
     if (!chat && request.method==='GET' && params.get('models')==='summary')
@@ -66,9 +67,9 @@ export async function assignmentRequest(request:Request,chat?:string) {
       }
       return reply(saveAssignment(store,scope,patch));
     }
-    if (patch.function==='help.page') {
-      const route=helpPageAssignment(patch.route);
-      const evidence=route ? await helpPageCatalog(route.connectorId,route.transport,assistantConnectionOptions()) : undefined;
+    if (isTextFunction(patch.function)) {
+      const route=assistantTextRoute(patch.function,patch.route);
+      const evidence=route ? await assistantTextCatalog(patch.function,route.connectorId,route.transport,assistantConnectionOptions()) : undefined;
       return reply(saveAssignment(store,scope,patch,evidence));
     }
     const route=summaryAssignment(patch.route);

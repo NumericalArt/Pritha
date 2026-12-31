@@ -59,7 +59,7 @@ function HelpContents({ screen, close, desktop }: { screen: Screen; close: () =>
           router.push(provider === "codex" ? (desktop ? "/task-chat/direct?connect=codex" : "/settings") :
             "/task-chat/direct?assistantProvider=" + provider);
         }} /></details>
-      <Link className={assistant.connection ? "outline-button" : "primary-action-button"} href={assigned ? "/settings#providers" : "/task-chat/direct?connect=help"} onClick={close}>
+      <Link className={assistant.connection ? "outline-button" : "primary-action-button"} href={assigned ? "/settings#providers" : "/task-chat/direct?connect=help&manage=assistant"} onClick={close}>
         {assigned ? "Manage Page Help assignment" : assistant.connection ? "Manage assistant connection" : "Set up your assistant"}</Link>
   </>;
 }

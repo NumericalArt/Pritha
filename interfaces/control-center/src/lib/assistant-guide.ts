@@ -9,7 +9,7 @@ export const connections = {
 export const screens = {
   connect: {
     title: "Connect & chat",
-    guide: "Ask the offline guide about setup. To activate your Pritha assistant, choose the service that issued your API key and select Activate assistant. Use Continue in Task Chat when you need files or tools.",
+    guide: "Ask the offline guide about setup. To activate your Pritha assistant, choose the service that issued your API key and select Activate assistant. Choose a direct chat provider, transport and model in Settings under Function assignments. Use Continue in Task Chat when you need files or tools.",
   },
   agents: {
     title: "Agents",
@@ -29,7 +29,7 @@ export const screens = {
   },
   settings: {
     title: "Settings",
-    guide: "Open Providers to review model access, sign-in requirements and readiness for Task Chat. Under Function assignments, choose the provider, transport and model for Page Help. Under General, Pritha updates checks for new releases. Use Connect & chat to manage your shared assistant.",
+    guide: "Open Providers to review model access, sign-in requirements and readiness for Task Chat. Under Function assignments, choose the provider, transport and model for Connect & Chat and Page Help independently. Under General, Pritha updates checks for new releases. Use Connect & chat to manage your shared assistant.",
   },
   knowledge: {
     title: "Knowledge",

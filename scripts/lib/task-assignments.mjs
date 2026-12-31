@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {ProviderConfigurationError, isTaskChatTransport} from './provider-profile.mjs';
-import {helpPageAssignment} from './help-page-route.mjs';
+import {TEXT_FUNCTIONS, assistantTextRoute, isTextFunction} from './assistant-text-routes.mjs';
 
 export const CONSENT_MODES = Object.freeze(['ask', 'remember', 'automatic', 'deny']);
 export const SUMMARY_TRANSPORT = 'chat-completions';
@@ -58,19 +58,21 @@ function consentState(doc, scope) {
   return {keys, levels:Object.fromEntries(levels), source, effective, grantKey, basis,
     remembered:Boolean(grantKey && doc.contextConsentGrants?.[grantKey]===basis)};
 }
-export function savedHelpPage(doc) {
-  if (doc.helpPage == null) return null;
-  const {id,route,credential}=doc.helpPage;
+export function savedAssistantRoute(doc, functionId) {
+  const descriptor=TEXT_FUNCTIONS[functionId], saved=doc[descriptor.field];
+  if (saved == null) return null;
+  const {id,route,credential}=saved;
   const uuid=value=>typeof value==='string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
   if (!uuid(id) || !(credential==='settings' || uuid(credential)) || !route)
-    fail('help_assignment_corrupt','The stored Help assignment needs recovery.');
-  return {id,route:helpPageAssignment(route),credential};
+    fail(descriptor.errorPrefix+'_assignment_corrupt','The stored '+descriptor.label+' assignment needs recovery.');
+  return {id,route:assistantTextRoute(functionId,route),credential};
 }
 export function assignmentView(doc, scope) {
   const policy=consentState(doc,scope);
   const summary=summaryAssignment(doc.contextSummary?.route);
   if (summary && (!fingerprint(doc.contextSummary.identity) || !Number.isSafeInteger(doc.contextSummary.version))) fail('summary_assignment_corrupt','The summary destination needs recovery.');
-  return {revision:revision(doc),taskChat:taskAssignment(doc.taskChatRoute),summary,helpPage:savedHelpPage(doc)?.route ?? null,
+  return {revision:revision(doc),taskChat:taskAssignment(doc.taskChatRoute),summary,
+    helpPage:savedAssistantRoute(doc,'help.page')?.route ?? null, textDirect:savedAssistantRoute(doc,'text.direct')?.route ?? null,
     projectVerified:Boolean(policy.keys.project),threadVerified:Boolean(policy.keys.thread),
     rules:Object.fromEntries(Object.entries(policy.levels).map(([level,rule])=>[level,rule?.mode ?? 'inherit'])),
     effective:{mode:policy.effective.mode,source:policy.source,version:policy.effective.version},
@@ -82,22 +84,23 @@ function targetIdentity(route, evidence) {
   return digest([route,evidence.identity]);
 }
 export function saveAssignment(store, scope, patch, evidence) {
-  if (!fields(patch,['expectedRevision','function','route']) || !Object.hasOwn(patch,'route') || !['task.chat','context.summary','help.page'].includes(patch.function))
+  if (!fields(patch,['expectedRevision','function','route']) || !Object.hasOwn(patch,'route') || (!['task.chat','context.summary'].includes(patch.function) && !isTextFunction(patch.function)))
     fail('task_assignment_invalid','Choose a function and its route.');
-  const validators={'task.chat':taskAssignment,'context.summary':summaryAssignment,'help.page':helpPageAssignment};
-  const route=validators[patch.function](patch.route);
+  const descriptor=TEXT_FUNCTIONS[patch.function];
+  const route=descriptor ? assistantTextRoute(patch.function,patch.route)
+    : (patch.function==='task.chat' ? taskAssignment : summaryAssignment)(patch.route);
   const doc=store.mutate(current=>{
     compareRevision(current,patch.expectedRevision);
     if (patch.function==='task.chat') current.taskChatRoute=route;
     else if (patch.function==='context.summary') current.contextSummary=route ? {route,identity:targetIdentity(route,evidence),version:revision(current)+1} : null;
     else {
       if (route && (!evidence?.models?.some(model=>model.id===route.modelId) || !evidence.credential))
-        fail('help_model_unavailable','Choose a model from the current Help provider catalog.');
-      const previous=savedHelpPage(current);
+        fail(descriptor.errorPrefix+'_model_unavailable','Choose a model from the current '+descriptor.label+' provider catalog.');
+      const previous=savedAssistantRoute(current,patch.function);
       const same=route && previous?.credential===evidence.credential && previous.route.connectorId===route.connectorId
         && previous.route.transport===route.transport && previous.route.modelId===route.modelId;
-      current.helpPage=route ? {route,credential:evidence.credential,id:same ? previous.id : randomUUID()} : null;
-      savedHelpPage(current);
+      current[descriptor.field]=route ? {route,credential:evidence.credential,id:same ? previous.id : randomUUID()} : null;
+      savedAssistantRoute(current,patch.function);
     }
     return current;
   },{expectedRevision:patch.expectedRevision});

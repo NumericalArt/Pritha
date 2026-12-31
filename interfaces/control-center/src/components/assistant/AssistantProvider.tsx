@@ -2,10 +2,10 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { AssistantConnection, AssistantProvider as Provider, Screen } from "@/lib/assistant-guide";
+import type { TextFunction } from "../../../../../scripts/lib/assistant-text-routes.mjs";
 import { withoutPastedKeys, type Message } from "@/app/task-chat/direct/ContinueConversation";
 
 const endpoint = "/api/pritha-assistant";
-const pageHeaders = { "x-pritha-function": "help.page" };
 
 function restore(storage: string, id?: string): Message[] {
   try {
@@ -30,8 +30,8 @@ function recentTurns(messages: Message[]) {
 }
 
 type Activation = { provider: Provider; source: "entered" | "settings"; key: string; freeOnly: boolean };
-function useAssistantState(page = false, active = true) {
-  const savedChat = page ? "pritha.help.page.conversation.v1" : "pritha.assistant.conversation.v1";
+function useAssistantState(scope?: TextFunction, active = true) {
+  const savedChat = "pritha." + (scope ?? "assistant") + ".conversation.v1";
   const [connection, setConnection] = useState<AssistantConnection | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -56,34 +56,34 @@ function useAssistantState(page = false, active = true) {
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const version = ++refreshVersion.current;
     try {
-      const response = await fetch(endpoint, { cache: "no-store", signal, headers: page ? pageHeaders : undefined });
+      const response = await fetch(endpoint, { cache: "no-store", signal, headers: scope ? { "x-pritha-function": scope } : undefined });
       if (!response.ok) throw new Error();
       const data = await response.json();
       if (!signal?.aborted && refreshVersion.current === version) { acceptConnection(data.connection ?? null); setError(""); }
     } catch { if (!signal?.aborted && refreshVersion.current === version) setError("Could not check the assistant connection. The offline guide is available."); }
-  }, [acceptConnection, page]);
+  }, [acceptConnection, scope]);
   useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
     void refresh(controller.signal);
     const changed = () => { void refresh(controller.signal); };
-    if (page) window.addEventListener("pritha-function-assignment-changed", changed);
+    if (scope) window.addEventListener("pritha-function-assignment-changed", changed);
     return () => { controller.abort(); window.removeEventListener("pritha-function-assignment-changed", changed); };
-  }, [refresh, page, active]);
+  }, [refresh, scope, active]);
 
-  async function submit(action: string, fields: Record<string, unknown>, apply: (data: { connection?: AssistantConnection; text?: string }) => void, fromPage = page) {
+  async function submit(action: string, fields: Record<string, unknown>, apply: (data: { connection?: AssistantConnection; text?: string }) => void, fromFunction = scope) {
     if (pending.current || !loaded) return false;
     const controller = new AbortController();
     const id = currentId.current;
     pending.current = controller; setBusy(true); setError("");
     try {
       const response = await fetch(endpoint, { method: "POST", cache: "no-store", signal: controller.signal,
-        headers: { "content-type": "application/json", ...(fromPage ? pageHeaders : {}) }, body: JSON.stringify({ action, connectionId: id, ...fields }) });
+        headers: { "content-type": "application/json", ...(fromFunction ? { "x-pritha-function": fromFunction } : {}) }, body: JSON.stringify({ action, connectionId: id, ...fields }) });
       const data = await response.json();
       if (!response.ok) {
         if (response.status === 409) {
-          if (fromPage && !page) window.dispatchEvent(new Event("pritha-function-assignment-changed"));
+          if (fromFunction && !scope) window.dispatchEvent(new Event("pritha-function-assignment-changed"));
           await refresh(controller.signal);
         }
         throw new Error(typeof data.error === "string" ? data.error : "The assistant request failed.");
@@ -105,9 +105,10 @@ function useAssistantState(page = false, active = true) {
     return submit("activate", input, data => {
       if (!data.connection?.id) throw new Error("The new connection could not be confirmed.");
       clearChat(); acceptConnection(data.connection);
+      window.dispatchEvent(new Event("pritha-function-assignment-changed"));
     });
   }
-  async function ask(screen: Screen, fromPage = page) {
+  async function ask(screen: Screen, fromFunction = scope) {
     if (!connection || !draft.trim()) return;
     if (withoutPastedKeys(draft) !== draft) { setError("Enter API keys only in the assistant connection form."); return; }
     const next: Message[] = [...messages, { role: "user", content: draft.trim() }];
@@ -117,10 +118,13 @@ function useAssistantState(page = false, active = true) {
       setMessages(result); setDraft("");
       try { localStorage.setItem(savedChat, JSON.stringify({ id: connection.id, messages: result })); }
       catch { setError("The reply is available here, but this conversation could not be saved on this device."); }
-    }, fromPage);
+    }, fromFunction);
   }
   function disconnect() {
-    return submit("disconnect", {}, () => { clearChat(); acceptConnection(null); });
+    return submit("disconnect", {}, () => {
+      clearChat(); acceptConnection(null);
+      window.dispatchEvent(new Event("pritha-function-assignment-changed"));
+    });
   }
   return { connection, loaded, messages, draft, setDraft, busy, error, refresh, activate, ask, disconnect, clearChat };
 }
@@ -130,18 +134,22 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const state = useAssistantState();
   return <AssistantContext.Provider value={state}>{children}</AssistantContext.Provider>;
 }
-export function PageAssistantProvider({ children, active }: { children: ReactNode; active: boolean }) {
+export function useFunctionAssistant(scope: TextFunction, active = true) {
   const shared = useAssistant();
-  const scoped = useAssistantState(true, active);
+  const scoped = useAssistantState(scope, active);
   const assigned = scoped.connection?.source === "assignment";
   const same = scoped.connection?.id === shared.connection?.id;
   const refreshShared = shared.refresh;
   useEffect(() => {
-    if (scoped.loaded && !assigned && !same) void refreshShared();
-  }, [scoped.loaded, assigned, same, refreshShared]);
-  // An inherited connection keeps the existing shared conversation. Every page question
-  // still checks its effective destination on the server before dispatch.
-  const state = scoped.loaded && !assigned && same ? { ...shared, ask: (screen: Screen) => shared.ask(screen, true) } : scoped;
+    if (active && scoped.loaded && !assigned && !same) void refreshShared();
+  }, [active, scoped.loaded, assigned, same, refreshShared]);
+  // Inherited conversations share their history. Each send still binds its function on the server.
+  if (!scoped.loaded || assigned) return scoped;
+  if (same) return { ...shared, ask: (screen: Screen) => shared.ask(screen, scope) };
+  return { ...scoped, connection: null, loaded: false, error: shared.error || scoped.error, refresh: refreshShared };
+}
+export function PageAssistantProvider({ children, active }: { children: ReactNode; active: boolean }) {
+  const state = useFunctionAssistant("help.page", active);
   return <AssistantContext.Provider value={state}>{children}</AssistantContext.Provider>;
 }
 export function useAssistant() {
