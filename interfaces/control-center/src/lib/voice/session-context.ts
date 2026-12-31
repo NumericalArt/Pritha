@@ -4,11 +4,12 @@ import { VoiceSessionContexts, VoiceContextError, type VoiceContext } from '../.
 import { nativeExecutionCoordinator } from '../codex-chat/native-turn-coordinator';
 import { resolvePrithaStateRoot } from '../pritha-paths';
 import { getProviderSettings } from '../settings/provider-settings-server';
+import { newVoiceTaskSelection } from '../settings/provider-profile';
 import { requireVoiceEngine, VoiceEngineError } from '../realtime/voice-engine-server';
 import { getPrithaRuntimeSettings } from '../realtime/pritha-runtime';
 import { isVoiceModel, type PrithaVoiceId } from '../realtime/voice-settings';
 
-export type VoiceTaskSelection = Pick<VoiceContext, 'connectorId' | 'preset' | 'serviceTier'> & { contextId: string };
+export type VoiceTaskSelection = Pick<VoiceContext, 'connectorId' | 'preset' | 'serviceTier'> & { contextId: string; transport?:string };
 const stores = new Map<string, VoiceSessionContexts>();
 const cookieName = 'pritha-voice-owner';
 function store() {
@@ -57,16 +58,14 @@ export function voiceTaskSelection(context: VoiceContext, forNewTask = false): V
   if (forNewTask) {
     const settings = getProviderSettings(), native = getPrithaRuntimeSettings();
     if (process.env.PRITHA_VOICE_OFFLINE === '1' || settings.activeConnectorId === 'local') throw new VoiceEngineError('voice_offline', 'Cloud voice is disabled.');
-    // Audio/search retain the immutable session configuration. A newly created
-    // task takes the explicitly committed common default once at host dispatch;
-    // continuations and retries are subsequently governed by their saved task.
-    return {contextId: context.id, connectorId: settings.activeConnectorId,
-      preset: {...settings.providerPresets[settings.activeConnectorId]}, serviceTier: native.codexServiceTier};
+    return {contextId:context.id, ...newVoiceTaskSelection(settings), serviceTier:native.codexServiceTier};
   }
   return { contextId: context.id, connectorId: context.connectorId, preset: { ...context.preset }, serviceTier: context.serviceTier };
 }
 export function voiceContextView(context: VoiceContext) {
-  return { id: context.id, engine: context.engine, voiceApi: context.voiceApi, taskConnectorId: context.connectorId, taskModelId: context.preset.modelId };
+  const assigned=getProviderSettings().voiceDelegate;
+  return { id:context.id, engine:context.engine, voiceApi:context.voiceApi, taskConnectorId:assigned?.connectorId ?? context.connectorId,
+    taskModelId:assigned?.modelId ?? context.preset.modelId, ...(assigned ? {taskTransport:assigned.transport} : {}) };
 }
 export function nativeVoiceContextOptions(context: VoiceContext) {
   if (context.engine !== 'openai' || !isVoiceModel(context.voiceModel)) throw new VoiceContextError('voice_context_engine_mismatch');

@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {ProviderConfigurationError, isTaskChatTransport} from './provider-profile.mjs';
+import {ProviderConfigurationError, isTaskChatTransport, voiceTaskTransports} from './provider-profile.mjs';
 import {TEXT_FUNCTIONS, assistantTextRoute, isTextFunction} from './assistant-text-routes.mjs';
 
 export const CONSENT_MODES = Object.freeze(['ask', 'remember', 'automatic', 'deny']);
@@ -21,6 +21,14 @@ export function taskAssignment(value) {
   if (!fields(value, ['connectorId','transport','modelId']) || !isTaskChatTransport(value.connectorId,value.transport)
       || typeof value.modelId !== 'string' || !modelId.test(value.modelId))
     fail('task_assignment_invalid','Choose an available Task Chat connection, transport and model.');
+  return {connectorId:value.connectorId, transport:value.transport, modelId:value.modelId};
+}
+
+export function voiceDelegateAssignment(value) {
+  if (value == null) return null;
+  if (!fields(value, ['connectorId','transport','modelId']) || !voiceTaskTransports(value.connectorId).includes(value.transport)
+      || typeof value.modelId !== 'string' || !modelId.test(value.modelId))
+    fail('voice_assignment_invalid', 'Choose a supported Voice Control task provider, transport and model.');
   return {connectorId:value.connectorId, transport:value.transport, modelId:value.modelId};
 }
 
@@ -71,7 +79,7 @@ export function assignmentView(doc, scope) {
   const policy=consentState(doc,scope);
   const summary=summaryAssignment(doc.contextSummary?.route);
   if (summary && (!fingerprint(doc.contextSummary.identity) || !Number.isSafeInteger(doc.contextSummary.version))) fail('summary_assignment_corrupt','The summary destination needs recovery.');
-  return {revision:revision(doc),taskChat:taskAssignment(doc.taskChatRoute),summary,
+  return {revision:revision(doc),taskChat:taskAssignment(doc.taskChatRoute),voiceDelegate:voiceDelegateAssignment(doc.voiceDelegateRoute),summary,
     helpPage:savedAssistantRoute(doc,'help.page')?.route ?? null, textDirect:savedAssistantRoute(doc,'text.direct')?.route ?? null,
     projectVerified:Boolean(policy.keys.project),threadVerified:Boolean(policy.keys.thread),
     rules:Object.fromEntries(Object.entries(policy.levels).map(([level,rule])=>[level,rule?.mode ?? 'inherit'])),
@@ -84,14 +92,15 @@ function targetIdentity(route, evidence) {
   return digest([route,evidence.identity]);
 }
 export function saveAssignment(store, scope, patch, evidence) {
-  if (!fields(patch,['expectedRevision','function','route']) || !Object.hasOwn(patch,'route') || (!['task.chat','context.summary'].includes(patch.function) && !isTextFunction(patch.function)))
+  if (!fields(patch,['expectedRevision','function','route']) || !Object.hasOwn(patch,'route') || (!['task.chat','voice.delegate','context.summary'].includes(patch.function) && !isTextFunction(patch.function)))
     fail('task_assignment_invalid','Choose a function and its route.');
   const descriptor=TEXT_FUNCTIONS[patch.function];
   const route=descriptor ? assistantTextRoute(patch.function,patch.route)
-    : (patch.function==='task.chat' ? taskAssignment : summaryAssignment)(patch.route);
+    : ({'task.chat':taskAssignment,'voice.delegate':voiceDelegateAssignment,'context.summary':summaryAssignment})[patch.function](patch.route);
   const doc=store.mutate(current=>{
     compareRevision(current,patch.expectedRevision);
     if (patch.function==='task.chat') current.taskChatRoute=route;
+    else if (patch.function==='voice.delegate') current.voiceDelegateRoute=route;
     else if (patch.function==='context.summary') current.contextSummary=route ? {route,identity:targetIdentity(route,evidence),version:revision(current)+1} : null;
     else {
       if (route && (!evidence?.models?.some(model=>model.id===route.modelId) || !evidence.credential))

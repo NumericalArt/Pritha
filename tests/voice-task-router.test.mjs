@@ -7,6 +7,7 @@ import path from 'node:path';
 import ts from '../interfaces/control-center/node_modules/typescript/lib/typescript.js';
 import { ExecutionCoordinator } from '../scripts/lib/execution-coordinator.mjs';
 import * as bindingsModule from '../scripts/lib/voice-topic-bindings.mjs';
+import * as profile from '../scripts/lib/provider-profile.mjs';
 import * as bridgeModule from '../scripts/lib/voice-task-bridge.mjs';
 const require = createRequire(import.meta.url);
 function fixture(t) {
@@ -42,6 +43,7 @@ function fixture(t) {
   const module = { exports: {} }, dependencies = {
     '../../../../../scripts/lib/voice-topic-bindings.mjs': bindingsModule,
     '../../../../../scripts/lib/voice-task-bridge.mjs': bridgeModule,
+    '../settings/provider-profile': profile,
     '../codex-chat/native-turn-coordinator': { nativeExecutionCoordinator: () => coordinator },
     '../codex-chat/gateway': { getCodexChatGateway: () => ({ voiceTaskBackend: connector => { assert.equal(connector, 'neuraldeep'); return backend; } }) },
     '../pritha-paths': { resolvePrithaStateRoot: () => stateRoot },

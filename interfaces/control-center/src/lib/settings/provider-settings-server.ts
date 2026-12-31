@@ -1,5 +1,5 @@
 import path from "node:path";
-import {taskAssignment} from "../../../../../scripts/lib/task-assignments.mjs";
+import {taskAssignment,voiceDelegateAssignment} from "../../../../../scripts/lib/task-assignments.mjs";
 import { RuntimeSettingsStore, providerSettingsSnapshot, updateStoredProviderSettings, type ProviderSettingsPatch } from "../../../../../scripts/lib/runtime-settings-store.mjs";
 import { ProviderConfigurationError, isProviderConnectorId, resolveProviderSelection } from "./provider-profile";
 import { PrithaStateFileError, resolvePrithaSetupFile, resolvePrithaStatePath, resolvePrithaStateRoot, resolvePrithaRoot } from "../pritha-paths";
@@ -19,7 +19,7 @@ function options() {
 export function getProviderSettingsDocument() { const document=providerSettingsStore().read();return {settings:providerSettingsSnapshot(document,options()),document}; }
 export function getProviderSettings() {
   const {document,settings}=getProviderSettingsDocument();
-  return {...settings,taskChat:taskAssignment(document.taskChatRoute)};
+  return {...settings,taskChat:taskAssignment(document.taskChatRoute),voiceDelegate:voiceDelegateAssignment(document.voiceDelegateRoute)};
 }
 export async function updateProviderSettings(patch: ProviderSettingsPatch) {
   if (patch?.activeConnectorId !== undefined) {

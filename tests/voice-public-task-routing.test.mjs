@@ -168,6 +168,23 @@ test('a host voice session pins the selected provider and preset after the globa
   const result=await f.run({task:'Inspect fixture'},{taskSelection:selection});
   assert.equal(result.connector_id,'neuraldeep');assert.equal(f.reservations[0].preset.modelId,'session-pinned');assert.equal(f.calls.includes('native-start'),false);
 });
+test('a configured Voice executor owns the task on both public entry paths',async t=>{
+  const f=fixture(t,{connector:'claude'});
+  const route={connectorId:'deepseek',modelId:'deepseek-flash',transport:'deepseek-harness'};
+  f.settings.voiceDelegate=route;
+  for(const host of [{},{taskSelection:{contextId:'voice-test',...profile.newVoiceTaskSelection(f.settings)}}]){
+    const result=await f.run({task:'Report the sum',continuation_mode:'force_new'},host);
+    assert.equal(result.connector_id,route.connectorId);assert.equal(result.requested_transport,route.transport);
+    const reserved=f.reservations.at(-1);
+    assert.equal(reserved.preset.modelId,route.modelId);assert.equal(reserved.transport,route.transport);
+  }
+});
+test('an explicit unavailable native transport cannot send the task to the other sidecar',async t=>{
+  const f=fixture(t,{connector:'codex'});
+  f.settings.voiceDelegate={connectorId:'codex',modelId:'fixed',transport:'codex-app'};
+  const result=await f.run({task:'Report the sum'});
+  assert.equal(result.error,'voice_transport_unavailable');assert.equal(f.calls.includes('native-start'),false);
+});
 test('native tasks persist session model settings across approval while retaining current security policy',async t=>{
   const f=fixture(t,{approval:true}),selection={contextId:'fixture-context',connectorId:'codex',preset:{modelId:'native-pinned',reasoningEffort:'ultra',timeoutMs:30000},serviceTier:'fast'};
   const result=await f.run({task:'Implement fixture',write_mode:'workspace_write'},{taskSelection:selection});

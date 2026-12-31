@@ -1,5 +1,6 @@
 import { VoiceBindingError } from './voice-topic-bindings.mjs';
 import {normalizeChatSubject} from './chat-subject.mjs';
+import {TASK_TRANSPORTS} from './provider-profile.mjs';
 
 /** Voice uses the same provider runtime as typed Task Chat: one queue, history,
  * approval broker, workspace policy and execution coordinator. */
@@ -13,6 +14,8 @@ export function providerVoiceTaskBackend(runtime) {
   function check(topic) {
     if (topic.connectorId !== runtime.connectorId || !topic.chatId) throw new VoiceBindingError('voice_topic_provider_mismatch');
     const binding = runtime.require(topic.chatId);
+    if (topic.transport && topic.transport !== (binding.executionConfig.transport ?? TASK_TRANSPORTS[topic.connectorId]))
+      throw new VoiceBindingError('voice_topic_transport_mismatch');
     if ((!runtime.isTypedFactory(binding) && (binding.voiceTopicId !== topic.topicId || binding.voiceTopicGeneration !== topic.scope.generation
         || binding.origin !== 'voice' || binding.group !== 'voice_work')) || binding.modelId !== (topic.resolvedModelId || topic.preset.modelId)
         || binding.effortId !== topic.preset.reasoningEffort) throw new VoiceBindingError('voice_topic_chat_mismatch');
@@ -36,13 +39,13 @@ export function providerVoiceTaskBackend(runtime) {
           || request.chat.workspace.baseRevision !== topic.workspace.baseRevision || request.chat.workspace.agentId!==topic.workspace.agentId || request.chat.workspace.factorySlug!==factory)) throw new VoiceBindingError('voice_topic_workspace_mismatch');
       const existing=factory?runtime.factoryConversation(factory):null;
       if(existing && runtime.isTypedFactory(existing)){
-        const {sandbox,...savedPreset}=existing.executionConfig;
+        const {sandbox,transport,...savedPreset}=existing.executionConfig;
         const preset={...savedPreset,modelId:existing.modelId,reasoningEffort:existing.effortId,timeoutMs:existing.timeoutMs};
         check({...topic,chatId:existing.chatId,resolvedModelId:existing.modelId,preset});
         return {chatId:existing.chatId,modelId:existing.modelId,factoryPreset:preset};
       }
       const result = await runtime.create({ title: 'Voice · ' + (topic.scope.label || topic.scope.id).slice(0, 100), workspace: topic.workspace, clientThreadId: topic.clientThreadId, source: 'chat',
-        settings: pinnedSettings(topic, request.chat.settings),...(subject?{subject}:{}) },
+        settings: pinnedSettings(topic, request.chat.settings),...(topic.transport?{transport:topic.transport}:{}),...(subject?{subject}:{}) },
       { voice: { topicId: topic.topicId, generation: topic.scope.generation, preset: topic.preset } });
       check({ ...topic, chatId: result.binding.chatId, resolvedModelId: result.binding.modelId });
       return { chatId: result.binding.chatId, modelId: result.binding.modelId };

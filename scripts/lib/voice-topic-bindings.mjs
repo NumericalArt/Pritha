@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { isProviderConnectorId, normalizeProviderPreset } from './provider-profile.mjs';
+import { isProviderConnectorId, normalizeProviderPreset, TASK_TRANSPORTS, voiceTaskTransports } from './provider-profile.mjs';
 import {normalizeChatSubject} from './chat-subject.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -76,6 +76,7 @@ export class VoiceTopicBindings {
     if (topic.stateIdentity !== this.stateIdentity || !generation(topic.scope.generation)
         || topic.topicId !== this.topicId(scope, topic.scope.generation)) fail('voice_binding_instance_mismatch');
     presetOf(topic.connectorId, topic.preset);
+    if (topic.transport !== undefined && !voiceTaskTransports(topic.connectorId).includes(topic.transport)) fail('voice_topic_transport_mismatch');
     if (!topic.workspace) fail('voice_binding_workspace_missing');
     workspaceOf(topic.workspace);
     return topic;
@@ -101,12 +102,13 @@ export class VoiceTopicBindings {
    * another model for the same topic requires reset. Explicit continuation uses
    * its exact topic, even after the global default changes.
    */
-  reserve({ taskId, scope, connectorId, preset, workspace, requestHash, reset = false, continueTopicId, expectedGeneration }) {
+  reserve({ taskId, scope, connectorId, preset, transport, workspace, requestHash, reset = false, continueTopicId, expectedGeneration }) {
     if (!id(taskId) || typeof requestHash !== 'string' || !/^[a-f0-9]{64}$/.test(requestHash)) fail('voice_task_identity_invalid');
     scope = scopeOf(scope); preset = presetOf(connectorId, preset); workspace = workspaceOf(workspace);
     if (typeof reset !== 'boolean' || expectedGeneration !== undefined && (!generation(expectedGeneration) || !continueTopicId)) fail('voice_topic_generation_invalid');
     if (continueTopicId && (reset || expectedGeneration === undefined)) fail('voice_topic_generation_required');
-    const reservationHash = digest({ scope, connectorId, preset, workspace, requestHash, reset, continueTopicId, expectedGeneration });
+    if (transport !== undefined && !voiceTaskTransports(connectorId).includes(transport)) fail('voice_topic_transport_mismatch');
+    const reservationHash = digest({ scope, connectorId, preset, transport, workspace, requestHash, reset, continueTopicId, expectedGeneration });
     return this.coordinator.transaction(() => {
       const prior = this.task(taskId);
       if (prior) {
@@ -117,12 +119,14 @@ export class VoiceTopicBindings {
       if (continueTopicId && (!topic || topic.scope.kind !== scope.kind || topic.scope.id !== scope.id
           || topic.scope.generation !== expectedGeneration)) fail('voice_topic_generation_conflict');
       if (continueTopicId && digest(topic.workspace) !== digest(workspace)) fail('voice_topic_workspace_mismatch');
-      if (!continueTopicId && (reset || topic?.connectorId !== connectorId || digest(topic.workspace) !== digest(workspace))) {
+      const changedRoute = topic && (transport || topic.transport) && (preset.modelId !== topic.preset.modelId ||
+        (transport ?? TASK_TRANSPORTS[connectorId]) !== (topic.transport ?? TASK_TRANSPORTS[topic.connectorId]));
+      if (!continueTopicId && (reset || topic?.connectorId !== connectorId || changedRoute || digest(topic.workspace) !== digest(workspace))) {
         const next = (this.latest(scope)?.scope.generation || 0) + 1;
         if (!generation(next)) fail('voice_topic_generation_exhausted');
         const now = stamp();
         topic = { topicId: this.topicId(scope, next), scope: { ...scope, generation: next },
-          connectorId, preset, workspace, resolvedModelId: null, stateIdentity: this.stateIdentity, chatId: null, sessionId: null,
+          connectorId, preset, ...(transport ? {transport} : {}), workspace, resolvedModelId: null, stateIdentity: this.stateIdentity, chatId: null, sessionId: null,
           clientThreadId: 'voice_' + digest([this.stateIdentity, scope.kind, scope.id, next]).slice(0, 48),
           revision: 1, createdAt: now, updatedAt: now };
         this.db.prepare('INSERT INTO voice_topic_bindings VALUES (?,?,?,?,?)').run(topic.topicId, scope.kind, scope.id, next, JSON.stringify(topic));

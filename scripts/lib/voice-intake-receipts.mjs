@@ -21,7 +21,8 @@ export function voiceIntakeIdentity(input){
   });
   if(total>25*1024**2)throw fail('voice_intake_input_invalid');
   const confirmation={...input.confirmation};delete confirmation.timestamp;
-  const selection={connectorId:input.selection.connectorId,preset:input.selection.preset,serviceTier:input.selection.serviceTier};
+  const selection={connectorId:input.selection.connectorId,preset:input.selection.preset,serviceTier:input.selection.serviceTier,
+    ...(input.selection.transport ? {transport:input.selection.transport} : {})};
   const content=JSON.stringify({sessionId:input.sessionId,text:input.text,confirmation,selection,files});
   if(Buffer.byteLength(content)>64*1024)throw fail('voice_intake_input_invalid');
   const digest=hash(JSON.stringify([input.contextId,input.sourceIntakeId]));

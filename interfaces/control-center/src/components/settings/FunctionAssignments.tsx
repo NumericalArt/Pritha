@@ -2,14 +2,14 @@
 
 import {ThreadHandoffSummary} from './ThreadHandoffSummary';
 import {useCallback,useEffect,useId,useState} from 'react';
-import {DIRECT_AGENT_TRANSPORT,DIRECT_CHAT_TRANSPORT,supportsDirectChat,PROVIDER_CONNECTOR_IDS,PROVIDER_LABELS,TASK_TRANSPORTS,type ProviderConnectorId,type TaskRoute} from '@/lib/settings/provider-profile';
+import {DIRECT_AGENT_TRANSPORT,DIRECT_CHAT_TRANSPORT,supportsDirectChat,voiceTaskTransports,PROVIDER_CONNECTOR_IDS,PROVIDER_LABELS,TASK_TRANSPORTS,type ProviderConnectorId,type TaskRoute} from '@/lib/settings/provider-profile';
 import type {AssignmentPatch,AssignmentView,ConsentLevel,ConsentMode,ConsentPatch} from '../../../../../scripts/lib/task-assignments.mjs';
 import {TEXT_FUNCTIONS,TEXT_TRANSPORTS,TEXT_TRANSPORT_LABELS,type TextFunction,type TextProvider,type TextTransport} from '../../../../../scripts/lib/assistant-text-routes.mjs';
 import {connections} from '@/lib/assistant-guide';
 
 const settingsUrl='/api/task-runtime/assignments';
 const labels:Record<ConsentMode|'inherit',string>={inherit:'Inherit',ask:'Ask every time',remember:'Remember first approval for this project',automatic:'Allow this exact destination automatically',deny:'Block transfer'};
-const transports:Record<string,string>={'codex-app-server':'Codex App Server','codex-cli':'Codex CLI','claude-code':'Claude Code','antigravity-cli':'Antigravity CLI (ACP)','chat-completions':'Chat Completions API'};
+const transports:Record<string,string>={'codex-app':'Codex App','deepseek-harness':'DeepSeek Harness','codex-app-server':'Codex App Server','codex-cli':'Codex CLI','claude-code':'Claude Code','antigravity-cli':'Antigravity CLI (ACP)','chat-completions':'Chat Completions API'};
 type View=AssignmentView & {profileDefault?:TaskRoute};
 type Change=Omit<AssignmentPatch,'expectedRevision'>|Omit<ConsentPatch,'expectedRevision'>;
 
@@ -142,15 +142,19 @@ function SummaryRouteForm({state}:{state:FormState}) {
         if(await state.save({function:'context.summary',route})){setConnection(null);setModel(null);setInput(null);setOutput(null);}}}>{saved && !changed?'Reverify summary assignment':'Save summary assignment'}</button>
   </fieldset>;
 }
-function AssistantRouteForm({state,functionId}:{state:FormState;functionId:TextFunction}) {
-  const {field,label}=TEXT_FUNCTIONS[functionId];
+function CatalogRouteForm({state,functionId}:{state:FormState;functionId:TextFunction|'voice.delegate'}) {
+  const voice=functionId==='voice.delegate';
+  const {field,label}=voice ? {field:'voiceDelegate' as const,label:'Voice Control tasks'} : TEXT_FUNCTIONS[functionId];
+  const providers=voice ? PROVIDER_CONNECTOR_IDS.filter(id=>voiceTaskTransports(id).length).map(id=>[id,PROVIDER_LABELS[id]])
+    : Object.entries(connections).map(([id,info])=>[id,info.name]);
   const saved=state.view![field];
-  const [choice,setChoice]=useState<TextProvider|''|null>(null);
-  const [protocol,setProtocol]=useState<TextTransport|null>(null);
+  const [choice,setChoice]=useState<TextProvider|ProviderConnectorId|''|null>(null);
+  const [protocol,setProtocol]=useState<string|null>(null);
   const [model,setModel]=useState<string|null>(null);
   const [catalog,setCatalog]=useState<{url:string;models:string[];notice:string}|null>(null);
   const provider=choice ?? saved?.connectorId ?? '';
-  const transport=protocol ?? (provider && (provider===saved?.connectorId ? saved.transport : TEXT_TRANSPORTS[provider][0]));
+  const available=voice ? voiceTaskTransports(provider) : provider ? TEXT_TRANSPORTS[provider as TextProvider] : [];
+  const transport=protocol ?? (provider && (provider===saved?.connectorId ? saved.transport : available[0]));
   const sameConnection=provider===saved?.connectorId && transport===saved?.transport;
   const selected=model ?? (sameConnection ? saved!.modelId : '');
   const url=provider && transport ? settingsUrl+'?'+new URLSearchParams({models:functionId,provider,transport}) : '';
@@ -163,7 +167,7 @@ function AssistantRouteForm({state,functionId}:{state:FormState;functionId:TextF
         const result=await response.json();
         if (!response.ok || !result.ok) throw new Error(result.message || 'The model catalog is unavailable.');
         const models=result.data.models.map((row:{id:string})=>row.id);
-        if (!controller.signal.aborted) setCatalog({url,models,notice:models.length?'':'This connection has no available text models.'});
+        if (!controller.signal.aborted) setCatalog({url,models,notice:models.length?'':'This connection has no available models.'});
       } catch(error) {
         if (!controller.signal.aborted) setCatalog({url,models:[],notice:error instanceof Error?error.message:'Could not load text models.'});
       }
@@ -174,28 +178,30 @@ function AssistantRouteForm({state,functionId}:{state:FormState;functionId:TextF
   const changed=provider ? !sameConnection || selected!==saved?.modelId : Boolean(saved);
   return <fieldset disabled={state.disabled}><legend>{label} · {functionId}</legend>
     <label>Provider <select aria-label={label+' provider'} value={provider} onChange={event=>{
-      setChoice(event.currentTarget.value as TextProvider|'');setProtocol(null);setModel(null);setCatalog(null);
-    }}><option value="">Use shared assistant</option>{Object.entries(connections).map(([id,info])=><option key={id} value={id}>{info.name}</option>)}</select></label>
+      setChoice(event.currentTarget.value as typeof provider);setProtocol(null);setModel(null);setCatalog(null);
+    }}><option value="">{voice?'Follow provider profile':'Use shared assistant'}</option>{providers.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
     {provider && <><label>Transport <select aria-label={label+' transport'} value={transport} onChange={event=>{
-      setProtocol(event.currentTarget.value as TextTransport);setModel('');setCatalog(null);
-    }}>{TEXT_TRANSPORTS[provider].map(id=><option key={id} value={id}>{TEXT_TRANSPORT_LABELS[id]}</option>)}</select></label>
+      setProtocol(event.currentTarget.value);setModel('');setCatalog(null);
+    }}>{available.map(id=><option key={id} value={id}>{TEXT_TRANSPORT_LABELS[id as TextTransport] ?? transports[id] ?? id}</option>)}</select></label>
       <label>Model <select aria-label={label+' model'} value={selected} onChange={event=>setModel(event.currentTarget.value)}>
         <option value="">Choose a model</option>{selected && !current?.models.includes(selected) && <option value={selected}>{selected} · saved</option>}
         {current?.models.map(id=><option key={id} value={id}>{id}</option>)}</select></label>
-      {(!current || current.notice) && <small role="status">{current?.notice || 'Loading text models…'}</small>}
+      {(!current || current.notice) && <small role="status">{current?.notice || 'Loading models…'}</small>}
     </>}
-    <p>{functionId==='text.direct'
+    <p>{voice ? 'New tasks use this route. Tasks already started keep their original executor.' : functionId==='text.direct'
       ? (provider ? 'The direct chat sends its own conversation to this model.' : 'Connect & Chat uses your shared assistant connection and conversation.')
       : (provider ? 'Page Help uses a separate conversation. The offline guide is always available.' : 'Help uses the shared assistant. Without a connection, it opens the offline guide.')}</p>
     <button className="outline-button" type="button" disabled={provider ? !current?.models.includes(selected) : !changed}
-      onClick={async()=>{const route=provider && transport ? {connectorId:provider,transport,modelId:selected} : null;
+      onClick={async()=>{const route=provider && transport ? (voice
+        ? {connectorId:provider as ProviderConnectorId,transport,modelId:selected}
+        : {connectorId:provider as TextProvider,transport:transport as TextTransport,modelId:selected}) : null;
         if(await state.save({function:functionId,route})){setChoice(null);setProtocol(null);setModel(null);}}}>{saved && !changed ? 'Reverify' : 'Save'} {label} assignment</button>
   </fieldset>;
 }
 export function FunctionAssignments() {
   const state=useAssignments(settingsUrl);
   return <section className="settings-section function-assignments" aria-label="Function assignments"><h2>Function assignments</h2>
-    {state.view && <><TaskRouteForm state={state}/><AssistantRouteForm state={state} functionId="text.direct"/><AssistantRouteForm state={state} functionId="help.page"/><SummaryRouteForm state={state}/><h3>Consent to share dialogue for a summary</h3>
+    {state.view && <><TaskRouteForm state={state}/><CatalogRouteForm state={state} functionId="voice.delegate"/><CatalogRouteForm state={state} functionId="text.direct"/><CatalogRouteForm state={state} functionId="help.page"/><SummaryRouteForm state={state}/><h3>Consent to share dialogue for a summary</h3>
       <ConsentRule state={state} level="global"/><ConsentRule state={state} level="project"/><PolicyStatus view={state.view}/></>}
     <Notes state={state}/></section>;
 }

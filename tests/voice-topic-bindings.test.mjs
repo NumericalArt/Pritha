@@ -24,6 +24,18 @@ function fixture(t) {
 }
 const error = code => value => value.code === code;
 
+test('a new delegated route starts a new topic while an explicit continuation retains its saved executor',t=>{
+  const {bindings,open}=fixture(t);
+  const first=input('first','deepseek',{transport:'codex-cli'});
+  const old=bindings.reserve(first).topic;
+  const switched=bindings.reserve({...first,taskId:'second',transport:'deepseek-harness'}).topic;
+  const updated=bindings.reserve({...first,taskId:'third',transport:'deepseek-harness',preset:{...first.preset,modelId:'new-model'}}).topic;
+  assert.deepEqual([old,switched,updated].map(t=>t.scope.generation),[1,2,3]);
+  const continued=open().reserve({...first,taskId:'continued',continueTopicId:old.topicId,expectedGeneration:1}).topic;
+  assert.deepEqual(continued,old);
+  assert.throws(()=>bindings.reserve({...first,taskId:'wrong',transport:'chat-completions'}),error('voice_topic_transport_mismatch'));
+});
+
 test('all five providers persist their topic, model, chat and session across restart without dispatch', t => {
   const { bindings, open } = fixture(t);
   for (const connector of PROVIDER_CONNECTOR_IDS) {

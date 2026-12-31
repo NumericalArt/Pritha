@@ -4,6 +4,20 @@ export const TASK_TRANSPORTS = Object.freeze({
   deepseek: "codex-cli", google: "antigravity-cli", cursor: "grok-build", neuraldeep: "codex-cli",
 });
 export const PROVIDER_CONNECTOR_IDS = Object.freeze(Object.keys(TASK_TRANSPORTS));
+// Voice tasks use the native Codex sidecars or a Voice-capable Task Chat harness.
+export function voiceTaskTransports(connectorId) {
+  if (!isProviderConnectorId(connectorId) || connectorId === 'cursor' || connectorId === 'google') return [];
+  if (connectorId === 'codex') return ['codex-app', 'codex-cli'];
+  return connectorId === 'deepseek' ? [TASK_TRANSPORTS.deepseek, 'deepseek-harness'] : [TASK_TRANSPORTS[connectorId]];
+}
+
+export function newVoiceTaskSelection(settings) {
+  const route = settings.voiceDelegate;
+  const connectorId = route?.connectorId ?? settings.activeConnectorId;
+  const preset = { ...settings.providerPresets[connectorId] };
+  if (route) preset.modelId = route.modelId;
+  return { connectorId, preset, ...(route ? { transport: route.transport } : {}) };
+}
 export const DIRECT_CHAT_TRANSPORT = 'chat-completions';
 export const DIRECT_AGENT_TRANSPORT = 'chat-completions-tools';
 export function isLightweightTransport(transport) {

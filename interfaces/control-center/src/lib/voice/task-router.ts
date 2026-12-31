@@ -5,6 +5,7 @@ import { nativeExecutionCoordinator } from '../codex-chat/native-turn-coordinato
 import { getCodexChatGateway } from '../codex-chat/gateway';
 import { resolvePrithaStateRoot } from '../pritha-paths';
 import type { ProviderConnectorId, ProviderPreset } from '../settings/provider-profile';
+import { TASK_TRANSPORTS } from '../settings/provider-profile';
 
 const routers = new Map<string, { bindings: VoiceTopicBindings; bridge: VoiceTaskBridge; backend: VoiceTaskBackend }>();
 function router() {
@@ -33,7 +34,7 @@ export function providerVoiceTaskBinding(taskId: string) {
   return task ? { task, topic: bindings.topic(task.topicId)! } : null;
 }
 export function reserveProviderVoiceTask(input: {
-  taskId: string; scope: VoiceTopicScope; connectorId: ProviderConnectorId; preset: ProviderPreset;
+  taskId: string; scope: VoiceTopicScope; connectorId: ProviderConnectorId; preset: ProviderPreset; transport?:string;
   workspace: VoiceTopicBinding['workspace']; request: VoiceDispatchRequest; reset?: boolean; continueTaskId?: string;
 }) {
   const previous = input.continueTaskId ? providerVoiceTaskBinding(input.continueTaskId) : null;
@@ -43,7 +44,8 @@ export function reserveProviderVoiceTask(input: {
   if(sameFactory && factoryTopic!.connectorId!==input.connectorId)throw Object.assign(new Error('Continue this child with its saved provider.'),{code:'voice_factory_provider_pinned'});
   // A new Voice card is a new request, not a new identity for the same child.
   // Reuse its canonical conversation and approvals even after reconnect/reset.
-  return router().bindings.reserve({ ...input,...(sameFactory?{reset:false}:{}), requestHash: voiceTaskRequestHash(input.request),
+  const pinned=previous?.topic || (sameFactory ? factoryTopic : null);
+  return router().bindings.reserve({ ...input,...(pinned ? {transport:pinned.transport,preset:pinned.preset} : {}),...(sameFactory?{reset:false}:{}), requestHash: voiceTaskRequestHash(input.request),
     ...(previous ? { continueTopicId: previous.topic.topicId, expectedGeneration: previous.topic.scope.generation } : {}) });
 }
 export async function dispatchProviderVoiceTask(taskId: string, request: VoiceDispatchRequest) {
@@ -84,7 +86,7 @@ export async function providerVoiceTaskProjection(taskId: string) {
   const resultText = receipt?.kind === 'turn' ? receipt.resultText || '' : '';
   return { task, topic, resultText, status: {
     status, phase: unknownExecution ? 'execution_unknown' : factoryFailed ? 'factory_draft_failed' : turn?.status || queue?.status || task.state, transport: 'task-chat', connector_id: topic.connectorId,
-    model: topic.resolvedModelId || topic.preset.modelId, chat_id: topic.chatId, turn_id: task.turnId,
+    model: topic.resolvedModelId || topic.preset.modelId, provider_transport:topic.transport ?? TASK_TRANSPORTS[topic.connectorId], chat_id: topic.chatId, turn_id: task.turnId,
     topic_id: topic.topicId, topic_generation: topic.scope.generation, task_revision: task.revision,
     task_chat_href: topic.chatId ? '/task-chat?group='+(detail?.threadGroup==='my_chats'?'my_chats':'voice_work')+'&chat=' + encodeURIComponent(topic.chatId) : null,
     updated_at: turn?.completedAt || turn?.startedAt || task.updatedAt, completed_at: turn?.completedAt || null,

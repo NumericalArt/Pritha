@@ -126,6 +126,7 @@ test('settings and thread HTTP routes use host project bindings, revision checks
   const gateway={runtimeStatus:async(_id,selection)=>({availability:'ready',connectorId:selection.connectorId,selected:{modelId:'task-exact'},models:[{id:'task-exact'}]}),
     contextConsentProject:async chat=>chat==='chat_unknown'?null:chat==='chat_other'?other.project:conversations.conversationWorkspace(h.root,h.root).project};
   const server=load('../settings/task-assignments-server',{
+    '../realtime/pritha-runtime':{nativeVoiceTaskTransportAvailable:async transport=>transport==='codex-cli'},
     '../../../../../scripts/lib/assistant-text-routes.mjs':textRoutes,'../../../../../scripts/lib/pritha-assistant.mjs':assistant,
     './assistant-connection-server':{assistantConnectionOptions:()=>({stateRoot:h.root,settingsKey:()=>'fixture-key',
       listModels:async()=>[{id:'help-first'},{id:'help-selected'}]})},
@@ -187,5 +188,15 @@ test('settings and thread HTTP routes use host project bindings, revision checks
   assert.deepEqual(after.helpPage,help);
   assert.deepEqual(after.summary,route);
   assert.deepEqual(after.taskChat,task);
+  assert.equal(after.voiceDelegate,null);
+  const voice={function:'voice.delegate',expectedRevision:h.rev(),route:{connectorId:'codex',transport:'codex-cli',modelId:'task-exact'}};
+  assert.equal((await call(null,null,'?models=voice.delegate&provider=codex&transport=codex-app')).status,400);
+  assert.equal((await call(null,{...voice,route:{...voice.route,modelId:'absent'}})).status,400);
+  assert.equal((await call(null,{...voice,route:{...voice.route,connectorId:'cursor',transport:'grok-build'}})).status,400);
+  assert.deepEqual((await call(null,voice)).data.voiceDelegate,voice.route);
+  assert.equal((await call(null,voice)).status,409);
+  const reset=await call(null,{...voice,expectedRevision:h.rev(),route:null});
+  assert.equal(reset.data.voiceDelegate,null);
+  for (const key of ['taskChat','textDirect','helpPage','summary']) assert.deepEqual(reset.data[key],after[key]);
   assert.equal(h.calls.length,0);
 });

@@ -3,7 +3,7 @@ import type { ProviderConnectorId, ProviderPreset } from './provider-profile.mjs
 export type VoiceTopicScope = { kind: 'agent' | 'pritha' | 'task' | 'control'; id: string; label?: string };
 export type VoiceTopicBinding = {
   topicId: string; scope: VoiceTopicScope & { generation: number }; connectorId: ProviderConnectorId;
-  preset: ProviderPreset; workspace: {mode:'read-only'|'isolated';baseRevision?:string;agentId?:string;factorySlug?:string}; resolvedModelId: string | null; stateIdentity: string; chatId: string | null; sessionId: string | null;
+  preset: ProviderPreset; transport?:string; workspace: {mode:'read-only'|'isolated';baseRevision?:string;agentId?:string;factorySlug?:string}; resolvedModelId: string | null; stateIdentity: string; chatId: string | null; sessionId: string | null;
   clientThreadId: string; revision: number; createdAt: string; updatedAt: string;
 };
 export type VoiceTaskBinding = {
@@ -22,7 +22,7 @@ export class VoiceTopicBindings {
   task(taskId: string): VoiceTaskBinding | null;
   tasksForTopic(topicId:string,limit?:number):VoiceTaskBinding[];
   reserve(input: { taskId: string; scope: VoiceTopicScope; connectorId: ProviderConnectorId; preset: ProviderPreset;
-    workspace?:VoiceTopicBinding['workspace'];requestHash: string; reset?: boolean; continueTopicId?: string; expectedGeneration?: number }):
+    transport?:string;workspace?:VoiceTopicBinding['workspace'];requestHash: string; reset?: boolean; continueTopicId?: string; expectedGeneration?: number }):
     { task: VoiceTaskBinding; topic: VoiceTopicBinding; replayed: boolean };
   bindChat(topicId: string, chatId: string, expectedRevision: number, resolvedModelId?: string, factoryPreset?:ProviderPreset): VoiceTopicBinding;
   pinSession(topicId: string, sessionId: string, expectedRevision: number): VoiceTopicBinding;

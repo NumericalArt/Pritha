@@ -3973,6 +3973,11 @@ async function codexAppAvailable() {
   }
 }
 
+export async function nativeVoiceTaskTransportAvailable(transport:string) {
+  if (transport==='codex-cli') return (await codexAvailable()).available;
+  return transport==='codex-app' && (await codexAppAvailable()).available;
+}
+
 function codexWorkspaceWriteAllowed() {
   const value = codexWriteFlagFromValues(env("PRITHA_REALTIME_CODEX_WRITE_ENABLED", ""), "");
   return codexWorkspaceWriteAllowedFromFlag(value);
@@ -6457,6 +6462,7 @@ async function prepareProviderVoiceTask(task: Record<string, unknown>, preset: P
   const reservation = reserveProviderVoiceTask({ taskId: String(task.id),
     scope: { kind: normalizeThreadScopeKind(scope?.kind) || 'task', id: scope?.id || String(task.id), label: scope?.label || 'Voice task' },
     connectorId: task.task_chat_connector as ProviderConnectorId, preset, workspace, request,
+    ...(typeof task.voice_task_transport==='string' ? {transport:task.voice_task_transport} : {}),
     reset: Boolean(task.thread_reset), ...(task.parent_task_id ? { continueTaskId: String(task.parent_task_id) } : {}) });
   task.task_chat_request = request;
   task.voice_topic_id = reservation.topic.topicId;
@@ -6505,37 +6511,22 @@ async function runCodexTask(args: CodexTaskArgs = {}, host: { reservedTaskId?: s
 
   const settings = getPrithaRuntimeSettings();
   const { getProviderSettings } = await import('../settings/provider-settings-server');
-  const { isProviderConnectorId } = await import('../settings/provider-profile');
+  const { isProviderConnectorId, newVoiceTaskSelection, voiceTaskTransports } = await import('../settings/provider-profile');
   const providerSettings = getProviderSettings();
+  const selection = host.taskSelection ?? newVoiceTaskSelection(providerSettings);
   const priorId = args.continue_task_id ? await resolveCodexTaskIdRef(args.continue_task_id) : null;
   const priorRequest = priorId ? await readJsonFile(path.join(privateRoot(), 'codex-tasks', priorId, 'request.json')) : null;
-  const connectorId = priorRequest ? priorRequest.task_chat_connector || 'codex' : host.taskSelection?.connectorId || providerSettings.activeConnectorId;
+  if (!priorRequest && !host.taskSelection && selection.transport && selection.connectorId!=='local' &&
+      (process.env.PRITHA_VOICE_OFFLINE==='1' || providerSettings.activeConnectorId==='local'))
+    return {ok:false,error:'voice_offline'};
+  const connectorId = priorRequest ? priorRequest.task_chat_connector || 'codex' : selection.connectorId;
   if (!isProviderConnectorId(connectorId)) return { ok: false, error: 'provider_profile_invalid' };
   const external = connectorId !== 'codex' || normalizeCodexTaskType(args.task_type)==='agent_creation' || Boolean(priorRequest?.task_chat_connector);
-  const requestedMode = codexMode();
-  const requestedTransport = settings.deepTaskPrimaryTransport;
-  const cli = external ? { available: false, detail: 'Provider Task Chat owns this task.' } : await codexAvailable();
-  const app = external || requestedMode === "queue" ? { available: false, detail: "Native transport is not selected." } : await codexAppAvailable();
-  const fallbackTransport = requestedTransport === "codex-app" ? "codex-cli" : "codex-app";
-  const effectiveTransport: DeepTaskPrimaryTransport | "queue" =
-    requestedMode === "queue"
-      ? "queue"
-      : requestedTransport === "codex-app" && app.available
-        ? "codex-app"
-        : requestedTransport === "codex-cli" && cli.available
-          ? "codex-cli"
-          : fallbackTransport === "codex-app" && app.available
-            ? "codex-app"
-            : fallbackTransport === "codex-cli" && cli.available
-              ? "codex-cli"
-              : "queue";
-  const effectiveMode = effectiveTransport === "queue" ? "queue" : "exec";
   const taskType = normalizeCodexTaskType(args.task_type);
   const task: Record<string, unknown> = {
     id: taskId,
     created_at: now.toISOString(),
     source: "pritha-control-center-realtime",
-    status: external || effectiveMode === "exec" ? "running" : "queued",
     task: taskText.slice(0, 8_000),
     task_type: taskType,
     write_mode: normalizeCodexWriteMode(args.write_mode),
@@ -6551,12 +6542,9 @@ async function runCodexTask(args: CodexTaskArgs = {}, host: { reservedTaskId?: s
     root: rootRelative(root, root),
     sibling_agent_parent: rootRelative(root, resolvePrithaAgentParent(root)),
     sibling_agent_parent_absolute: resolvePrithaAgentParent(root),
-    requested_transport: external ? connectorId : requestedTransport,
-    fallback_transport: external ? null : fallbackTransport,
-    effective_transport: external ? 'task-chat' : effectiveTransport,
     ...(external ? { task_chat_connector: connectorId } : {}),
     ...(host.taskSelection ? { voice_context_id: host.taskSelection.contextId } : {}),
-    ...(!external ? { native_task_preset: priorRequest?.native_task_preset || (host.taskSelection?.connectorId === 'codex' ? host.taskSelection.preset : providerSettings.providerPresets.codex),
+    ...(!external ? { native_task_preset: priorRequest?.native_task_preset || (selection.connectorId === 'codex' ? selection.preset : providerSettings.providerPresets.codex),
       native_service_tier: priorRequest?.native_service_tier || host.taskSelection?.serviceTier || settings.codexServiceTier } : {}),
     codex_app_thread_routing_mode: settings.codexAppThreadRoutingMode,
     ...(taskType === "agent_creation" ? { agent_creation_research_gate: agentCreationResearchGatePayload() } : {}),
@@ -6591,11 +6579,12 @@ async function runCodexTask(args: CodexTaskArgs = {}, host: { reservedTaskId?: s
   if (task.independent_execution) {
     task.thread_scope = {kind:"task",id:taskId,label:String(task.task).slice(0,80),source:"independent",generation:1};
   }
+  let parent = priorRequest;
   if (continuation.action === "selected") {
     applyContinuationToTask(task, continuation.selected, continuation.historyContext, args);
+    parent = priorId === continuation.selected.taskId ? priorRequest
+      : await readJsonFile(path.join(privateRoot(), 'codex-tasks', continuation.selected.taskId, 'request.json'));
     if (!external) {
-      const parent = priorId === continuation.selected.taskId ? priorRequest
-        : await readJsonFile(path.join(privateRoot(), 'codex-tasks', continuation.selected.taskId, 'request.json'));
       if (parent?.native_task_preset) {
         task.native_task_preset = normalizeProviderPreset('codex', parent.native_task_preset);
         task.native_service_tier = normalizeCodexServiceTier(parent.native_service_tier, settings.codexServiceTier);
@@ -6611,8 +6600,37 @@ async function runCodexTask(args: CodexTaskArgs = {}, host: { reservedTaskId?: s
     });
   }
 
+  const parentTransport = parent?.voice_task_transport ?? (!external ? parent?.effective_transport : undefined);
+  const pinnedTransport = parent ? (typeof parentTransport==='string' && voiceTaskTransports(connectorId).includes(parentTransport) ? parentTransport : undefined) : selection.transport;
+  if (external && connectorId==='codex' && pinnedTransport==='codex-cli')
+    return {ok:false,error:'voice_factory_transport_unavailable',connector_id:connectorId};
+  const requestedMode = codexMode();
+  const requestedTransport = pinnedTransport === 'codex-app' || pinnedTransport === 'codex-cli' ? pinnedTransport : settings.deepTaskPrimaryTransport;
+  const cli = external ? { available: false, detail: 'Provider Task Chat owns this task.' } : await codexAvailable();
+  const app = external || requestedMode === "queue" ? { available: false, detail: "Native transport is not selected." } : await codexAppAvailable();
+  const fallbackTransport = pinnedTransport ? null : requestedTransport === "codex-app" ? "codex-cli" : "codex-app";
+  const effectiveTransport: DeepTaskPrimaryTransport | "queue" =
+    requestedMode === "queue"
+      ? "queue"
+      : requestedTransport === "codex-app" && app.available
+        ? "codex-app"
+        : requestedTransport === "codex-cli" && cli.available
+          ? "codex-cli"
+          : fallbackTransport === "codex-app" && app.available
+            ? "codex-app"
+            : fallbackTransport === "codex-cli" && cli.available
+              ? "codex-cli"
+              : "queue";
+  const effectiveMode = effectiveTransport === "queue" ? "queue" : "exec";
+  if (!external && pinnedTransport && requestedMode!=='queue' && effectiveTransport==='queue')
+    return {ok:false,error:'voice_transport_unavailable',connector_id:connectorId,requested_transport:pinnedTransport};
+  task.status = external || effectiveMode === 'exec' ? 'running' : 'queued';
+  task.requested_transport = external ? pinnedTransport ?? connectorId : requestedTransport;
+  task.effective_transport = external ? 'task-chat' : effectiveTransport;
+  task.fallback_transport = external ? null : fallbackTransport;
+  if (pinnedTransport) task.voice_task_transport = pinnedTransport;
   if (external) {
-    try { await prepareProviderVoiceTask(task, host.taskSelection?.connectorId === connectorId ? host.taskSelection.preset : providerSettings.providerPresets[connectorId]); }
+    try { await prepareProviderVoiceTask(task, selection.connectorId === connectorId ? selection.preset : providerSettings.providerPresets[connectorId]); }
     catch (error) {
       const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
       return { ok: false, error: /^[a-z][a-z0-9_]{0,79}$/.test(code) ? code : 'voice_task_preparation_failed', connector_id: connectorId };
@@ -6704,7 +6722,7 @@ async function runCodexTask(args: CodexTaskArgs = {}, host: { reservedTaskId?: s
     status: (exec as {status?:string}|null)?.status || task.status,
     mode: task.status === "decision_required" ? "approval" : external ? "exec" : effectiveMode,
     requested_mode: requestedMode,
-    requested_transport: external ? connectorId : requestedTransport,
+    requested_transport: task.requested_transport,
     effective_transport: external ? 'task-chat' : effectiveTransport,
     connector_id: connectorId,
     fallback_transport: external ? null : fallbackTransport,

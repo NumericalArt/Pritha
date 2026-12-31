@@ -1,5 +1,35 @@
 import {test,expect} from '@playwright/test';
 
+test('new Voice Control tasks save their own validated transport and model across reload',async({page})=>{
+  const expected={connectorId:'deepseek',transport:'deepseek-harness',modelId:'voice-model'};
+  let saved:typeof expected|null=null, revision=3;
+  await page.route('**/api/task-runtime/assignments*',async route=>{
+    const request=route.request(),params=new URL(request.url()).searchParams;
+    if(params.get('models')==='voice.delegate'){
+      const models=params.get('transport')===expected.transport ? [{id:expected.modelId}] : [{id:'cli-only'}];
+      return route.fulfill({json:{ok:true,data:{models}}});
+    }
+    if(request.method()==='POST'){
+      const patch=request.postDataJSON();
+      expect(patch).toEqual({function:'voice.delegate',route:saved ? null : expected,expectedRevision:revision});
+      saved=patch.route;revision++;
+    }
+    await route.fulfill({json:{ok:true,data:{revision,voiceDelegate:saved,taskChat:null,summary:null,
+      helpPage:null,textDirect:null,projectVerified:true,rules:{global:'ask',project:'inherit'},effective:{mode:'ask',source:'global',version:0}}}});
+  });
+  await page.goto('/settings#providers');
+  const form=page.locator('section.function-assignments:visible').getByRole('group',{name:'Voice Control tasks · voice.delegate'});
+  const provider=form.getByLabel('Voice Control tasks provider'), transport=form.getByLabel('Voice Control tasks transport');
+  const model=form.getByLabel('Voice Control tasks model'),save=form.getByRole('button',{name:'Save Voice Control tasks assignment'});
+  await expect(provider).toHaveValue('');
+  await expect(provider.locator('option[value="cursor"],option[value="google"]')).toHaveCount(0);
+  await provider.selectOption(expected.connectorId);await model.selectOption('cli-only');
+  await transport.selectOption(expected.transport);await expect(model).toHaveValue('');await expect(save).toBeDisabled();
+  await model.selectOption(expected.modelId);await save.click();await expect(form.getByRole('button',{name:/Reverify/})).toBeEnabled();
+  await page.reload();await expect(provider).toHaveValue(expected.connectorId);await expect(transport).toHaveValue(expected.transport);await expect(model).toHaveValue(expected.modelId);
+  await provider.selectOption('');await save.click();await expect(save).toBeDisabled();expect(saved).toBeNull();
+});
+
 test('an unfinished Local setup cannot replace the common Task Chat and Voice default',async({page})=>{
   expect(process.env.PRITHA_E2E_ISOLATED_STATE).toBe('1');
   const get=async()=>(await(await page.request.get('/api/task-runtime/settings')).json()).settings;

@@ -41,6 +41,7 @@ function fixture(t){
     async handlePrithaRealtimeTool(name,args,host){calls.push(['tool',name,host]);return {ok:true,connector:host.taskSelection?.connectorId,model:host.taskSelection?.preset.modelId};},
     RealtimeProviderError:class extends Error{}};
   const api=load('interfaces/control-center/src/lib/voice/session-context.ts',{
+    '../settings/provider-profile':policy,
     '../../../../../scripts/lib/voice-session-contexts.mjs':contexts,'../codex-chat/native-turn-coordinator':{nativeExecutionCoordinator:()=>coordinator},
     '../pritha-paths':{resolvePrithaStateRoot:()=>root},'../settings/provider-settings-server':{getProviderSettings:()=>settings},
     '../realtime/pritha-runtime':provider,'../realtime/voice-engine-server':engine,'../realtime/voice-settings':{isVoiceModel:value=>['gpt-realtime-2','gpt-live-1'].includes(value)},
@@ -135,6 +136,11 @@ test('new tasks take the latest saved preset and never mutate the audio snapshot
   assert.equal(selected.connectorId,'claude');assert.equal(selected.preset.modelId,'claude-next');assert.equal(selected.preset.authMode,'local-cli-session');assert.equal(selected.serviceTier,'fast');
   selected.preset.modelId='caller-mutation';assert.equal(f.settings.providerPresets.claude.modelId,'claude-next');
   assert.equal(f.api.voiceTaskSelection(context).connectorId,'codex');assert.equal(context.voiceApi,'realtime');
+  f.settings.voiceDelegate={connectorId:'deepseek',transport:'deepseek-harness',modelId:'delegated'};
+  const delegated=f.api.voiceTaskSelection(context,true);
+  assert.equal(delegated.transport,'deepseek-harness');assert.equal(delegated.connectorId,'deepseek');
+  assert.equal(delegated.preset.modelId,'delegated');assert.equal(context.connectorId,'codex');
+  assert.equal(f.settings.providerPresets.deepseek.modelId,'deepseek-fixture');
 });
 
 test('selecting Local or hard offline blocks new cloud-voice task dispatch in an open session',async t=>{
