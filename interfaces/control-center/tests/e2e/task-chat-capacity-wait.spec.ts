@@ -30,8 +30,11 @@ for (const width of [1440, 390]) test(`a message sent while every slot is busy w
   });
   await page.goto("/task-chat?group=my_chats");
   await page.getByRole("button", { name: /New chat/ }).first().click();
-  await page.locator(".codex-composer textarea").fill("Write a story while slots are busy");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const composer = page.getByRole("group", { name: "Message composer", exact: true });
+  const draft = composer.getByRole("textbox", { name: "Message Pritha", exact: true });
+  await expect(draft).toHaveAttribute("data-draft-owner", /^draft_/);
+  await draft.fill("Write a story while slots are busy");
+  await composer.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(chat));
   await expect(page.getByText("Waiting for a free task slot · Write a story while slots are busy")).toBeVisible();
   await expect(page.getByText(/connection ended before the first message/)).toHaveCount(0);
