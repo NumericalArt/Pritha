@@ -16,21 +16,40 @@ function openAIChatModel(id) {
     !/-(?:audio|realtime|transcribe|tts|image|embedding|search|deep-research|codex|instruct|pro)(?:-|$)/.test(id);
 }
 
-export async function requestOpenAIText(model, messages, { apiKey, signal, fetchImpl }) {
+export async function requestOpenAIText(model, messages, { apiKey, signal, fetchImpl, transport = 'chat-completions' }) {
   if (!openAIChatModel(model)) throw new ProviderHttpError(400, 'provider_chat_model_invalid');
   if (!Array.isArray(messages) || !messages.length || messages.length > 100 || messages.some(message =>
     !message || !['user', 'assistant'].includes(message.role) || typeof message.content !== 'string' ||
     Object.keys(message).some(field => field !== 'role' && field !== 'content')
   )) throw new ProviderHttpError(400, 'provider_input_invalid');
 
-  const result = await providerJson(openaiBase + '/chat/completions', {
+  const responses = transport === 'responses';
+  if (!responses && transport !== 'chat-completions') throw new ProviderHttpError(400, 'provider_input_invalid');
+  const result = await providerJson(openaiBase + (responses ? '/responses' : '/chat/completions'), {
     method: 'POST', headers: authorization(apiKey), fetchImpl, signal, timeoutMs: 60_000,
-    jsonBody: { model, messages, max_completion_tokens: 4096, store: false },
+    jsonBody: responses ? { model, input: messages, max_output_tokens: 4096, store: false }
+      : { model, messages, max_completion_tokens: 4096, store: false },
   });
   // OpenAI can return the dated snapshot of the requested alias.
   const dated = typeof result.model === 'string' && result.model.startsWith(model + '-') &&
     /^\d{4}-\d{2}-\d{2}$/.test(result.model.slice(model.length + 1));
   if (result.model !== model && !dated) throw new ProviderHttpError(422, 'runtime_identity_mismatch');
+  if (responses) {
+    if (result.incomplete_details?.reason === 'max_output_tokens') throw new ProviderHttpError(422, 'provider_output_limit');
+    if (result.status !== 'completed' || !Array.isArray(result.output)) throw new ProviderHttpError(502, 'provider_response_invalid');
+    const content = [];
+    for (const item of result.output) {
+      if (item?.type === 'reasoning') continue;
+      if (item?.type !== 'message' || item.role !== 'assistant' || !Array.isArray(item.content)) throw new ProviderHttpError(502, 'provider_response_invalid');
+      for (const part of item.content) {
+        const text = part?.type === 'output_text' ? part.text : part?.type === 'refusal' ? part.refusal : null;
+        if (typeof text !== 'string') throw new ProviderHttpError(502, 'provider_response_invalid');
+        content.push({type: 'text', text});
+      }
+    }
+    if (!content.length) throw new ProviderHttpError(502, 'provider_response_invalid');
+    return {content};
+  }
   const choice = result.choices?.[0];
   if (choice?.finish_reason === 'length') throw new ProviderHttpError(422, 'provider_output_limit');
   if (choice?.finish_reason !== 'stop' || choice.message?.role !== 'assistant' ||
@@ -51,7 +70,7 @@ export async function desktopChatModels(provider, key, fetchImpl = globalThis.fe
     const account = normalizeOpenRouterAccount(await providerJson(OPENROUTER_BASE_URL + '/key', options));
     if (account.managementOnly) throw new ProviderHttpError(403, 'provider_pending_auth');
     const catalog = await providerJson(OPENROUTER_BASE_URL + '/models', { ...options, maxBytes: 8 * 1024 * 1024 });
-    rows = normalizeOpenRouterModels(catalog).filter(row => !row.id.startsWith('openrouter/'));
+    rows = normalizeOpenRouterModels(catalog).filter(row => row.chatCompletions && !row.id.startsWith('openrouter/'));
   } else if (provider === 'neuraldeep') {
     rows = normalizeNeuralDeepModels(await providerJson('https://api.neuraldeep.ru/v1/models', options)).filter(row => row.available !== false);
   } else {

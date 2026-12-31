@@ -4,6 +4,7 @@ import { useState } from "react";
 import { connections, screens, type AssistantProvider, type Screen } from "@/lib/assistant-guide";
 import { ContinueConversation } from "@/app/task-chat/direct/ContinueConversation";
 import { useAssistant } from "./AssistantProvider";
+import { HELP_TRANSPORT_LABELS } from "../../../../../scripts/lib/help-page-route.mjs";
 import styles from "@/app/task-chat/direct/direct.module.css";
 
 export function AssistantActivation({ provider, onProvider }: { provider: AssistantProvider; onProvider: (provider: AssistantProvider) => void }) {
@@ -44,7 +45,8 @@ export function AssistantConversation({ screen, manage = false }: { screen: Scre
   if (!connection) return null;
   const name = connections[connection.provider].name;
   return <form className={styles.form} aria-label="Pritha assistant conversation" onSubmit={event => { event.preventDefault(); void assistant.ask(screen); }}>
-    <div><h2>Pritha assistant</h2><small>{name} · {connection.model}</small></div>
+    <div><h2>Pritha assistant</h2><small>{name} · {connection.transport && HELP_TRANSPORT_LABELS[connection.transport] + " · "}{connection.model}</small></div>
+    {connection.source === "assignment" && <small>Sends this question, recent messages from this Help conversation and the built-in guide for this screen.</small>}
     <div className={styles.transcript} role="log" aria-label="Assistant replies">{assistant.messages.map((m, i) =>
       <article key={i}><strong>{m.role === "user" ? "You" : "Pritha"}</strong><p>{m.content}</p></article>)}</div>
     <label>Ask your assistant<textarea rows={2} maxLength={16000} value={assistant.draft} disabled={assistant.busy}

@@ -6,6 +6,8 @@ import path from 'node:path';
 import {RuntimeSettingsStore,providerSettingsSnapshot} from '../scripts/lib/runtime-settings-store.mjs';
 import {ContextSummaryTransport} from '../scripts/lib/context-summary-transport.mjs';
 import * as assignments from '../scripts/lib/task-assignments.mjs';
+import * as helpRoutes from '../scripts/lib/help-page-route.mjs';
+import * as assistant from '../scripts/lib/pritha-assistant.mjs';
 import * as profile from '../scripts/lib/provider-profile.mjs';
 import * as input from '../scripts/lib/provider-settings-api.mjs';
 import * as conversations from '../scripts/lib/task-conversations.mjs';
@@ -124,6 +126,9 @@ test('settings and thread HTTP routes use host project bindings, revision checks
   const gateway={runtimeStatus:async(_id,selection)=>({availability:'ready',connectorId:selection.connectorId,selected:{modelId:'task-exact'},models:[{id:'task-exact'}]}),
     contextConsentProject:async chat=>chat==='chat_unknown'?null:chat==='chat_other'?other.project:conversations.conversationWorkspace(h.root,h.root).project};
   const server=load('../settings/task-assignments-server',{
+    '../../../../../scripts/lib/help-page-route.mjs':helpRoutes,'../../../../../scripts/lib/pritha-assistant.mjs':assistant,
+    './assistant-connection-server':{assistantConnectionOptions:()=>({stateRoot:h.root,settingsKey:()=>'fixture-key',
+      listModels:async()=>[{id:'help-first'},{id:'help-selected'}]})},
     '../../../../../scripts/lib/task-assignments.mjs':assignments,'../../../../../scripts/lib/task-conversations.mjs':conversations,
     '../../../../../scripts/lib/context-summary-transport.mjs':{ContextSummaryTransport:class {constructor(){return h.svc;}}},
     '../../../../../scripts/lib/provider-settings-api.mjs':input,'../codex-chat/gateway':{getCodexChatGateway:()=>gateway},
@@ -132,8 +137,8 @@ test('settings and thread HTTP routes use host project bindings, revision checks
       providerSettingsErrorResponse:e=>Response.json({error:e.code},{status:/conflict/.test(e.code)?409:400})}});
   const dep={'@/lib/settings/task-assignments-server':server};
   const global=load('../../app/api/task-runtime/assignments/route',dep), thread=load('../../app/api/codex-chat/v1/threads/[chatId]/context-consent/route',dep);
-  const call=async(chat,patch)=>{
-    const req=new Request('http://fixture.invalid/request',{method:patch?'POST':'GET',...(patch?{headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)}:{})});
+  const call=async(chat,patch,query='')=>{
+    const req=new Request('http://fixture.invalid/request'+query,{method:patch?'POST':'GET',...(patch?{headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)}:{})});
     const response=await (chat?thread:global)[req.method](req,{params:Promise.resolve({chatId:chat})});
     return {status:response.status,...await response.json()};
   };
@@ -157,5 +162,17 @@ test('settings and thread HTTP routes use host project bindings, revision checks
   assert.equal((await call('chat_a',{expectedRevision:h.rev(),level:'thread',mode:'ask',projectId:other.project})).status,400);
   assert.equal((await call('chat_a',{expectedRevision:h.rev(),level:'global',mode:'automatic'})).status,400);
   assert.equal((await call('chat_a',{expectedRevision:h.rev(),function:'context.summary',route:null})).status,400);
+  const help={connectorId:'neuraldeep',transport:'chat-completions',modelId:'help-selected'};
+  assert.deepEqual((await call(null,null,'?models=help.page&provider=neuraldeep&transport=chat-completions')).data,{models:[{id:'help-first'},{id:'help-selected'}]});
+  assert.equal((await call(null,null,'?models=help.page&provider=neuraldeep&transport=codex-cli')).status,400);
+  const saveHelp={function:'help.page',route:help,expectedRevision:h.rev()};
+  assert.equal((await call('chat_a',saveHelp)).status,400);
+  const updated=await call(null,saveHelp);
+  assert.deepEqual(updated.data.helpPage,help);
+  assert.deepEqual(updated.data.taskChat,task);
+  assert.deepEqual(updated.data.summary,route);
+  assert.equal((await call(null,saveHelp)).status,409);
+  assert.equal((await call(null,{...saveHelp,expectedRevision:h.rev(),route:{...help,modelId:'gone'}})).status,400);
+  assert.deepEqual((await call()).data.helpPage,help);
   assert.equal(h.calls.length,0);
 });

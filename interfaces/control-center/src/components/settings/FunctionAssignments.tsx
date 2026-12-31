@@ -4,6 +4,8 @@ import {ThreadHandoffSummary} from './ThreadHandoffSummary';
 import {useCallback,useEffect,useId,useState} from 'react';
 import {DIRECT_AGENT_TRANSPORT,DIRECT_CHAT_TRANSPORT,supportsDirectChat,PROVIDER_CONNECTOR_IDS,PROVIDER_LABELS,TASK_TRANSPORTS,type ProviderConnectorId,type TaskRoute} from '@/lib/settings/provider-profile';
 import type {AssignmentPatch,AssignmentView,ConsentLevel,ConsentMode,ConsentPatch} from '../../../../../scripts/lib/task-assignments.mjs';
+import {HELP_PAGE_TRANSPORTS,HELP_TRANSPORT_LABELS,type HelpProvider,type HelpTransport} from '../../../../../scripts/lib/help-page-route.mjs';
+import {connections} from '@/lib/assistant-guide';
 
 const settingsUrl='/api/task-runtime/assignments';
 const labels:Record<ConsentMode|'inherit',string>={inherit:'Inherit',ask:'Ask every time',remember:'Remember first approval for this project',automatic:'Allow this exact destination automatically',deny:'Block transfer'};
@@ -140,10 +142,57 @@ function SummaryRouteForm({state}:{state:FormState}) {
         if(await state.save({function:'context.summary',route})){setConnection(null);setModel(null);setInput(null);setOutput(null);}}}>{saved && !changed?'Reverify summary assignment':'Save summary assignment'}</button>
   </fieldset>;
 }
+function HelpRouteForm({state}:{state:FormState}) {
+  const saved=state.view!.helpPage;
+  const [choice,setChoice]=useState<HelpProvider|''|null>(null);
+  const [protocol,setProtocol]=useState<HelpTransport|null>(null);
+  const [model,setModel]=useState<string|null>(null);
+  const [catalog,setCatalog]=useState<{url:string;models:string[];notice:string}|null>(null);
+  const provider=choice ?? saved?.connectorId ?? '';
+  const transport=protocol ?? (provider && (provider===saved?.connectorId ? saved.transport : HELP_PAGE_TRANSPORTS[provider][0]));
+  const sameConnection=provider===saved?.connectorId && transport===saved?.transport;
+  const selected=model ?? (sameConnection ? saved!.modelId : '');
+  const url=provider && transport ? settingsUrl+'?'+new URLSearchParams({models:'help.page',provider,transport}) : '';
+  useEffect(()=>{
+    if (!url) return;
+    const controller=new AbortController();
+    void (async()=>{
+      try {
+        const response=await fetch(url,{cache:'no-store',signal:controller.signal});
+        const result=await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.message || 'The Help model catalog is unavailable.');
+        const models=result.data.models.map((row:{id:string})=>row.id);
+        if (!controller.signal.aborted) setCatalog({url,models,notice:models.length?'':'This connection has no available text models.'});
+      } catch(error) {
+        if (!controller.signal.aborted) setCatalog({url,models:[],notice:error instanceof Error?error.message:'Could not load Help models.'});
+      }
+    })();
+    return ()=>controller.abort();
+  },[url]);
+  const current=catalog?.url===url ? catalog : null;
+  const changed=provider ? !sameConnection || selected!==saved?.modelId : Boolean(saved);
+  return <fieldset disabled={state.disabled}><legend>Page Help · help.page</legend>
+    <label>Provider <select aria-label="Page Help provider" value={provider} onChange={event=>{
+      setChoice(event.currentTarget.value as HelpProvider|'');setProtocol(null);setModel(null);setCatalog(null);
+    }}><option value="">Use shared assistant</option>{Object.entries(connections).map(([id,info])=><option key={id} value={id}>{info.name}</option>)}</select></label>
+    {provider && <><label>Transport <select aria-label="Page Help transport" value={transport} onChange={event=>{
+      setProtocol(event.currentTarget.value as HelpTransport);setModel('');setCatalog(null);
+    }}>{HELP_PAGE_TRANSPORTS[provider].map(id=><option key={id} value={id}>{HELP_TRANSPORT_LABELS[id]}</option>)}</select></label>
+      <label>Model <select aria-label="Page Help model" value={selected} onChange={event=>setModel(event.currentTarget.value)}>
+        <option value="">Choose a model</option>{selected && !current?.models.includes(selected) && <option value={selected}>{selected} · saved</option>}
+        {current?.models.map(id=><option key={id} value={id}>{id}</option>)}</select></label>
+      {(!current || current.notice) && <small role="status">{current?.notice || 'Loading Help models…'}</small>}
+    </>}
+    <p>{provider ? 'Page Help uses a separate conversation. The offline guide is always available.' : 'Help uses your Connect & chat assistant. Without a connection, it opens the offline guide.'}</p>
+    <button className="outline-button" type="button" disabled={provider ? !current?.models.includes(selected) : !changed}
+      onClick={async()=>{const route=provider && transport ? {connectorId:provider,transport,modelId:selected} : null;
+        if(await state.save({function:'help.page',route})){setChoice(null);setProtocol(null);setModel(null);}}}>{saved && !changed ? 'Reverify Page Help assignment' : 'Save Page Help assignment'}</button>
+  </fieldset>;
+}
 export function FunctionAssignments() {
   const state=useAssignments(settingsUrl);
   return <section className="settings-section function-assignments" aria-label="Function assignments"><h2>Function assignments</h2>
-    {state.view && <><TaskRouteForm state={state}/><SummaryRouteForm state={state}/><h3>Consent to share dialogue for a summary</h3>
+    {state.view && <><TaskRouteForm state={state}/><HelpRouteForm state={state}/><SummaryRouteForm state={state}/><h3>Consent to share dialogue for a summary</h3>
       <ConsentRule state={state} level="global"/><ConsentRule state={state} level="project"/><PolicyStatus view={state.view}/></>}
     <Notes state={state}/></section>;
 }

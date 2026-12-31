@@ -3,7 +3,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { prithaAssistantRequest } from "../scripts/lib/pritha-assistant.mjs";
+import { helpPageCatalog, prithaAssistantRequest } from "../scripts/lib/pritha-assistant.mjs";
+import { RuntimeSettingsStore } from "../scripts/lib/runtime-settings-store.mjs";
+import { saveAssignment } from "../scripts/lib/task-assignments.mjs";
 
 const origin = "http://127.0.0.1:3188";
 const key = "test-key-for-assistant-only";
@@ -27,6 +29,115 @@ function fixture(t) {
   };
   return { file, options, call, calls };
 }
+
+const pageHeader = { "x-pritha-function": "help.page" };
+const scope = { actor: "a".repeat(64), project: null };
+function helpFixture(t) {
+  const f = fixture(t);
+  const file = path.join(f.options.stateRoot, "runtime.json");
+  const store = new RuntimeSettingsStore(file);
+  f.options.store = store;
+  f.options.guide = (screen, pageOnly) => pageOnly ? "Built-in guide for " + screen : "Shared guide";
+  async function assign(route) {
+    const evidence = route && await helpPageCatalog(route.connectorId, route.transport, f.options);
+    return saveAssignment(store, scope, { expectedRevision: store.read().providerSettingsRevision ?? 0, function: "help.page", route }, evidence);
+  }
+  return { ...f, store, assign, reconnect: () => { f.options.store = new RuntimeSettingsStore(file); } };
+}
+
+for (const [provider, transport, model, url] of [
+  ["neuraldeep", "chat-completions", "gpt-oss-120b", "https://api.neuraldeep.ru/v1/chat/completions"],
+  ["openrouter", "chat-completions", "fixture/selected", "https://openrouter.ai/api/v1/chat/completions"],
+  ["claude", "anthropic-messages", "claude-sonnet-4-6", "https://api.anthropic.com/v1/messages"],
+  ["openai", "chat-completions", "gpt-4.1-mini", "https://api.openai.com/v1/chat/completions"],
+  ["openai", "responses", "gpt-4.1-mini", "https://api.openai.com/v1/responses"],
+]) test("reloaded Page Help dispatches the selected model over " + provider + " / " + transport, async t => {
+  const f = helpFixture(t), sent = [], route = { connectorId: provider, transport, modelId: model };
+  f.options.settingsKey = id => id === provider ? key : "";
+  f.options.listModels = async () => [{ id: "first" }, { id: model }];
+  delete f.options.chat; // Exercise the shipped transport and decoder.
+  const text = "Open Providers.", question = "Which setting changes Help?";
+  let upstreamModel = model;
+  t.mock.method(globalThis, "fetch", async (destination, init) => {
+    sent.push({ destination, body: JSON.parse(init.body) });
+    const content = [{type:"text",text}];
+    if (provider === "claude") return Response.json({id:"msg_fixture", model:upstreamModel, role:"assistant", content, stop_reason:"end_turn"});
+    if (transport === "responses") return Response.json({model:upstreamModel,status:"completed",output:[
+      {type:"reasoning"}, {type:"message",role:"assistant",content:[{type:"output_text",text}]}]});
+    return Response.json({model:upstreamModel,choices:[{message:{role:"assistant",content:text},finish_reason:"stop"}]});
+  });
+  assert.deepEqual((await f.assign(route)).helpPage, route);
+  f.reconnect();
+  assert.equal((await f.call()).data.connection,null);
+  const { connection } = (await f.call(null,pageHeader)).data;
+  assert.deepEqual({ ...connection, id: "" }, {id:"",source:"assignment",provider,transport,model});
+  const input={action:"ask",connectionId:connection.id,screen:"settings",messages:[{role:"user",content:question}]};
+  assert.deepEqual((await f.call(input,pageHeader)).data,{text});
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].destination,url);
+  const { body }=sent[0];
+  assert.deepEqual(body.input ?? body.messages,[{role:"user",content:"Built-in guide for settings\n\nUser question:\n"+question}]);
+  assert.equal(body.model,model);
+  const allowedFields=["input","messages","model","max_output_tokens","max_completion_tokens","max_tokens","store","provider","stream"];
+  assert.ok(Object.keys(body).every(field=>allowedFields.includes(field)));
+  if (provider==="openai") assert.equal(body.store,false);
+  if (provider==="openrouter") assert.deepEqual(body.provider,{allow_fallbacks:false});
+  assert.equal((await f.call({...input,tools:["read_file"]},pageHeader)).status,400);
+  assert.equal((await f.call({...input,messages:[{role:"user",content:[{type:"image",url:"private"}]}]},pageHeader)).status,400);
+  assert.equal(sent.length,1);
+  upstreamModel="another-model";
+  assert.equal((await f.call(input,pageHeader)).status,502);
+  assert.doesNotMatch(JSON.stringify(f.store.read())+JSON.stringify(sent),new RegExp(key));
+});
+
+test("Help binds an entered credential to its connection, rejects stale dispatch and preserves shared defaults", async t => {
+  const f=helpFixture(t);
+  const legacy=(await f.call(activation)).data.connection;
+  assert.equal((await f.call(null,pageHeader)).data.connection.id,legacy.id);
+  const route={connectorId:"openrouter",transport:"chat-completions",modelId:"example/paid"};
+  const saved=await f.assign(route);
+  assert.equal(saved.taskChat,null);
+  assert.equal(saved.summary,null);
+  const assigned=(await f.call(null,pageHeader)).data.connection;
+  assert.equal((await f.call(ask(legacy.id),pageHeader)).status,409);
+  assert.equal((await f.call(ask(assigned.id))).status,409);
+  assert.equal(f.calls.length,0);
+  await f.assign(route);
+  assert.equal((await f.call(null,pageHeader)).data.connection.id,assigned.id);
+  const denied=await f.call({action:"disconnect",connectionId:assigned.id},pageHeader);
+  assert.equal(denied.status,400);
+  await assert.rejects(f.assign({...route,transport:"claude-code"}),{code:"help_assignment_invalid"});
+  await assert.rejects(f.assign({...route,modelId:"example/missing"}),{code:"help_model_unavailable"});
+  assert.equal((await f.call(ask(assigned.id),pageHeader)).status,200);
+  assert.equal(f.calls[0].model,route.modelId);
+  assert.equal(f.calls[0].key,key);
+  const replacement=(await f.call({...activation,connectionId:legacy.id,key:"replacement-fixture"})).data.connection;
+  assert.equal((await f.call(ask(assigned.id),pageHeader)).status,400);
+  assert.equal(f.calls.length,1);
+  await f.assign(route);
+  assert.notEqual((await f.call(null,pageHeader)).data.connection.id,assigned.id);
+  await f.assign(null);
+  assert.deepEqual((await f.call(null,pageHeader)).data.connection,replacement);
+  assert.equal((await f.call(ask(assigned.id),pageHeader)).status,409);
+  assert.equal(f.calls.length,1);
+});
+
+test("reassigning Help discards an in-flight reply without retrying the question", async t => {
+  const f=helpFixture(t),route={connectorId:"neuraldeep",transport:"chat-completions",modelId:"first"};
+  f.options.settingsKey=()=>key;
+  f.options.listModels=async()=>[{id:"first"},{id:"second"}];
+  await f.assign(route);
+  const {connection}= (await f.call(null,pageHeader)).data;
+  const started=Promise.withResolvers(),reply=Promise.withResolvers(),sent=[];
+  f.options.chat=async(provider,model)=>{sent.push({provider,model});started.resolve();return reply.promise;};
+  const pending=f.call(ask(connection.id),pageHeader);
+  await started.promise;
+  await f.assign({...route,modelId:"second"});
+  reply.resolve("Old destination reply.");
+  assert.equal((await pending).status,409);
+  assert.equal((await f.call(ask(connection.id),pageHeader)).status,409);
+  assert.deepEqual(sent,[{provider:"neuraldeep",model:"first"}]);
+});
 
 test("a validated assistant survives a restart and works from another screen with only the saved connection", async t => {
   const first = fixture(t), other = fixture(t);

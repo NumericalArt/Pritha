@@ -1,5 +1,61 @@
 import { expect, test } from "@playwright/test";
 
+test("Page Help reloads its own route and sends only its own conversation", async ({ page }) => {
+  const shared = { id: "shared", provider: "openrouter", model: "fixture/shared", source: "entered" };
+  const assigned = { id: "help.page:fixture", provider: "openai", model: "gpt-4.1-mini", transport: "responses", source: "assignment" };
+  const routeChoice = { connectorId: assigned.provider, transport: assigned.transport, modelId: assigned.model };
+  let saved = false;
+  const questions: unknown[] = [];
+  await page.addInitScript(() => localStorage.setItem("pritha.assistant.conversation.v1", JSON.stringify({
+    id: "shared", messages: [{ role: "user", content: "private-direct-conversation" }],
+  })));
+  await page.route("**/api/task-runtime/assignments*", async route => {
+    const request = route.request(), params = new URL(request.url()).searchParams;
+    if (params.get("models") === "help.page") {
+      expect(params.get("provider")).toBe("openai");
+      return route.fulfill({ json: { ok: true, data: { models: [{ id: "gpt-4.1" }, { id: assigned.model }] } } });
+    }
+    if (request.method() === "POST") {
+      expect(request.postDataJSON()).toEqual({ expectedRevision: 0, function: "help.page", route: routeChoice });
+      saved = true;
+    }
+    return route.fulfill({ json: { ok: true, data: { revision: Number(saved), taskChat: null, summary: null, helpPage: saved ? routeChoice : null,
+      projectVerified: true, rules: { global: "ask", project: "inherit" }, effective: { mode: "ask", source: "global", version: 0 } } } });
+  });
+  await page.route("**/api/pritha-assistant", async route => {
+    const request = route.request(), fromPage = request.headers()["x-pritha-function"] === "help.page";
+    if (request.method() === "GET") return route.fulfill({ json: { connection: fromPage && saved ? assigned : shared } });
+    expect(fromPage).toBe(true);
+    questions.push(request.postDataJSON());
+    return route.fulfill({ json: { text: "Open Providers." } });
+  });
+  await page.goto("/settings#providers");
+  const form = page.locator("section.function-assignments:visible");
+  await form.getByLabel("Page Help provider").selectOption("openai");
+  await form.getByLabel("Page Help transport").selectOption("responses");
+  await form.getByLabel("Page Help model").selectOption(assigned.model);
+  await form.getByRole("button", { name: "Save Page Help assignment" }).click();
+  await expect(form.getByRole("button", { name: "Reverify Page Help assignment" })).toBeVisible();
+  await page.reload();
+  await expect(form.getByLabel("Page Help model")).toHaveValue(assigned.model);
+  await expect(form.getByLabel("Page Help transport")).toHaveValue("responses");
+  await page.getByRole("button", { name: "Help", exact: true }).click();
+  const dialog = page.getByRole("dialog"), log = dialog.getByRole("log", { name: "Assistant replies" });
+  await expect(dialog.getByText("OpenAI · Responses API · gpt-4.1-mini")).toBeVisible();
+  await expect(log.locator("article")).toHaveCount(0);
+  await dialog.getByLabel("Ask your assistant").fill("Where can I change Page Help?");
+  await dialog.getByRole("button", { name: "Ask assistant" }).click();
+  await expect(log).toContainText("Open Providers.");
+  expect(questions).toEqual([{ action: "ask", connectionId: assigned.id, screen: "settings", messages: [{ role: "user", content: "Where can I change Page Help?" }] }]);
+  await page.reload();
+  await page.getByRole("button", { name: "Help", exact: true }).click();
+  await expect(log.getByText("Open Providers.")).toHaveCount(1);
+  await page.goto("/task-chat/direct?connect=help");
+  await expect(page.getByRole("log", { name: "Assistant replies" })).toHaveText(/private-direct-conversation/);
+  await expect(page.getByRole("log", { name: "Assistant replies" })).not.toContainText("Open Providers.");
+  expect(questions).toHaveLength(1);
+});
+
 test("opening Pritha starts the offline guide and connects the provider chosen in Help", async ({ page, context }) => {
   const assistantPosts: string[] = [];
   page.on("request", r => {

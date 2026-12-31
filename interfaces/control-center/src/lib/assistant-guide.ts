@@ -29,7 +29,7 @@ export const screens = {
   },
   settings: {
     title: "Settings",
-    guide: "Open Providers to review model access, sign-in requirements and readiness for Task Chat. Under General, Pritha updates checks for new releases. Use Connect & chat to manage your Pritha assistant.",
+    guide: "Open Providers to review model access, sign-in requirements and readiness for Task Chat. Under Function assignments, choose the provider, transport and model for Page Help. Under General, Pritha updates checks for new releases. Use Connect & chat to manage your shared assistant.",
   },
   knowledge: {
     title: "Knowledge",
@@ -60,11 +60,11 @@ export function screenForPath(path: string): Screen {
   }
 }
 
-export function assistantGuide(screen: unknown) {
+export function assistantGuide(screen: unknown, currentPageOnly = false) {
   const page = typeof screen === "string" && Object.hasOwn(screens, screen) ? screens[screen as Screen] : screens.home;
   return [
     "You are the Pritha assistant. Answer in English unless the user asks for another language. Give short, concrete steps using the controls in this guide. If a screen, setting or live status is unknown, say so. You can explain the UI and suggest Continue in Task Chat for files or actions. Never request an API key in chat.",
     "Current screen: " + page.title,
-    ...Object.values(screens).map(entry => entry.title + ": " + entry.guide),
+    ...(currentPageOnly ? [page.guide] : Object.values(screens).map(entry => entry.title + ": " + entry.guide)),
   ].join("\n");
 }

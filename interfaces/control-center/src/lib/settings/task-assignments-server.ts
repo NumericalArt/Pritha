@@ -9,6 +9,9 @@ import {getCodexChatGateway} from '../codex-chat/gateway';
 import {resolvePrithaRoot,resolvePrithaStateRoot,resolvePrithaStatePath} from '../pritha-paths';
 import {getProviderSettingsDocument,providerSettingsStore,providerSettingsErrorResponse} from './provider-settings-server';
 import {ProviderConfigurationError,TASK_TRANSPORTS} from './provider-profile';
+import {helpPageCatalog} from '../../../../../scripts/lib/pritha-assistant.mjs';
+import {helpPageAssignment} from '../../../../../scripts/lib/help-page-route.mjs';
+import {assistantConnectionOptions} from './assistant-connection-server';
 
 function summaryTransport() {
   return new ContextSummaryTransport({root:resolvePrithaRoot(),stateRoot:resolvePrithaStateRoot(),privateRoot:resolvePrithaStatePath('private','task-chat')});
@@ -32,7 +35,12 @@ const reply=(data:unknown)=>Response.json({ok:true,data},{headers:{'Cache-Contro
 export async function assignmentRequest(request:Request,chat?:string) {
   try {
     const transport=summaryTransport();
-    if (!chat && request.method==='GET' && new URL(request.url).searchParams.get('models')==='summary')
+    const params=new URL(request.url).searchParams;
+    if (!chat && request.method==='GET' && params.get('models')==='help.page') {
+      const {models}=await helpPageCatalog(params.get('provider'),params.get('transport'),assistantConnectionOptions());
+      return reply({models});
+    }
+    if (!chat && request.method==='GET' && params.get('models')==='summary')
       return reply({models:await transport.models()});
     const scope=await scopeFor(chat),store=providerSettingsStore();
     const {document,settings}=getProviderSettingsDocument();
@@ -57,6 +65,11 @@ export async function assignmentRequest(request:Request,chat?:string) {
           throw new ProviderConfigurationError('task_assignment_unavailable','Choose the exact model of a ready Task Chat connection.');
       }
       return reply(saveAssignment(store,scope,patch));
+    }
+    if (patch.function==='help.page') {
+      const route=helpPageAssignment(patch.route);
+      const evidence=route ? await helpPageCatalog(route.connectorId,route.transport,assistantConnectionOptions()) : undefined;
+      return reply(saveAssignment(store,scope,patch,evidence));
     }
     const route=summaryAssignment(patch.route);
     return reply(saveAssignment(store,scope,patch,route ? await transport.evidence(route) : undefined));
