@@ -11,12 +11,18 @@ export function voiceTaskTransports(connectorId) {
   return connectorId === 'deepseek' ? [TASK_TRANSPORTS.deepseek, 'deepseek-harness'] : [TASK_TRANSPORTS[connectorId]];
 }
 
+export function supportsVoiceQuestionSandbox(connectorId, transport) {
+  return connectorId === 'codex' && transport === 'codex-cli';
+}
+
 export function newVoiceTaskSelection(settings) {
   const route = settings.voiceDelegate;
   const connectorId = route?.connectorId ?? settings.activeConnectorId;
   const preset = { ...settings.providerPresets[connectorId] };
-  if (route) preset.modelId = route.modelId;
-  return { connectorId, preset, ...(route ? { transport: route.transport } : {}) };
+  if (!route) return {connectorId, preset};
+  preset.modelId = route.modelId;
+  return {connectorId, preset, transport:route.transport,
+    ...(route.questionSandbox === 'read-only' ? {questionSandbox:'read-only'} : {})};
 }
 export const DIRECT_CHAT_TRANSPORT = 'chat-completions';
 export const DIRECT_AGENT_TRANSPORT = 'chat-completions-tools';

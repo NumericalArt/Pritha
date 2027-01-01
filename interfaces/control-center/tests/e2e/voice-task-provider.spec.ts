@@ -30,6 +30,39 @@ test('new Voice Control tasks save their own validated transport and model acros
   await provider.selectOption('');await save.click();await expect(save).toBeDisabled();expect(saved).toBeNull();
 });
 
+test('the Voice question sandbox is saved only for the native Codex CLI route',async({page})=>{
+  const native={connectorId:'codex',transport:'codex-cli',modelId:'gpt-6-astra'};
+  let saved:typeof native & {questionSandbox?:string}={...native},revision=3;
+  await page.route('**/api/task-runtime/assignments*',async route=>{
+    const request=route.request();
+    if(new URL(request.url()).searchParams.has('models')) {
+      return route.fulfill({json:{ok:true,data:{models:[{id:native.modelId}]}}});
+    }
+    if(request.method()==='POST') {
+      const patch=request.postDataJSON();
+      expect(patch.function).toBe('voice.delegate');expect(patch.expectedRevision).toBe(revision);
+      saved=patch.route;revision++;
+    }
+    return route.fulfill({json:{ok:true,data:{revision,voiceDelegate:saved,taskChat:null,summary:null,
+      rules:{global:'ask',project:'inherit'},effective:{mode:'ask',source:'global',version:0}}}});
+  });
+  await page.goto('/settings');
+  const form=page.locator('section.function-assignments:visible').getByRole('group',{name:'Voice Control tasks · voice.delegate'});
+  const sandbox=form.getByRole('combobox',{name:'Sandbox for new analysis questions'});
+  const transport=form.getByLabel('Voice Control tasks transport');
+  await expect(sandbox).toHaveValue('inherit');
+  await sandbox.selectOption('read-only');
+  await transport.selectOption('codex-app');await expect(sandbox).toHaveCount(0);
+  await transport.selectOption('codex-cli');await expect(sandbox).toHaveValue('inherit');
+  await form.getByLabel('Voice Control tasks model').selectOption(native.modelId);
+  await sandbox.selectOption('read-only');
+  const save=form.getByRole('button',{name:'Save Voice Control tasks assignment'});
+  await save.click();await expect.poll(()=>saved).toEqual({...native,questionSandbox:'read-only'});
+  await page.reload();await expect(sandbox).toHaveValue('read-only');
+  await sandbox.selectOption('inherit');await save.click();
+  await expect.poll(()=>saved).toEqual(native);
+});
+
 test('an unfinished Local setup cannot replace the common Task Chat and Voice default',async({page})=>{
   expect(process.env.PRITHA_E2E_ISOLATED_STATE).toBe('1');
   const get=async()=>(await(await page.request.get('/api/task-runtime/settings')).json()).settings;

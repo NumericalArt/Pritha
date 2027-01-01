@@ -195,6 +195,16 @@ test('settings and thread HTTP routes use host project bindings, revision checks
   assert.equal((await call(null,{...voice,route:{...voice.route,connectorId:'cursor',transport:'grok-build'}})).status,400);
   assert.deepEqual((await call(null,voice)).data.voiceDelegate,voice.route);
   assert.equal((await call(null,voice)).status,409);
+  const questions={...voice.route,questionSandbox:'read-only'};
+  for (const invalid of [{...questions,questionSandbox:'danger-full-access'}, {...questions,transport:'codex-app'},
+    {...questions,connectorId:'neuraldeep'}]) {
+    assert.equal((await call(null,{...voice,expectedRevision:h.rev(),route:invalid})).status,400);
+  }
+  assert.equal((await call(null,{function:'task.chat',expectedRevision:h.rev(),route:{...task,questionSandbox:'read-only'}})).status,400);
+  assert.deepEqual((await call(null,{...voice,expectedRevision:h.rev(),route:questions})).data.voiceDelegate,questions);
+  const reopened=(await call()).data;
+  assert.deepEqual(reopened.voiceDelegate,questions);
+  assert.deepEqual(reopened.taskChat,task);
   const reset=await call(null,{...voice,expectedRevision:h.rev(),route:null});
   assert.equal(reset.data.voiceDelegate,null);
   for (const key of ['taskChat','textDirect','helpPage','summary']) assert.deepEqual(reset.data[key],after[key]);

@@ -140,6 +140,9 @@ test('new tasks take the latest saved preset and never mutate the audio snapshot
   const delegated=f.api.voiceTaskSelection(context,true);
   assert.equal(delegated.transport,'deepseek-harness');assert.equal(delegated.connectorId,'deepseek');
   assert.equal(delegated.preset.modelId,'delegated');assert.equal(context.connectorId,'codex');
+  f.settings.voiceDelegate={connectorId:'codex',transport:'codex-cli',modelId:'gpt-6-astra',questionSandbox:'read-only'};
+  assert.equal(f.api.voiceTaskSelection(context,true).questionSandbox,'read-only');
+  assert.equal(f.api.voiceTaskSelection(context).questionSandbox,undefined);
   assert.equal(f.settings.providerPresets.deepseek.modelId,'deepseek-fixture');
 });
 

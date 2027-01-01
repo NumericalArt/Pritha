@@ -2,7 +2,7 @@
 
 import {ThreadHandoffSummary} from './ThreadHandoffSummary';
 import {useCallback,useEffect,useId,useState} from 'react';
-import {DIRECT_AGENT_TRANSPORT,DIRECT_CHAT_TRANSPORT,supportsDirectChat,voiceTaskTransports,PROVIDER_CONNECTOR_IDS,PROVIDER_LABELS,TASK_TRANSPORTS,type ProviderConnectorId,type TaskRoute} from '@/lib/settings/provider-profile';
+import {DIRECT_AGENT_TRANSPORT,DIRECT_CHAT_TRANSPORT,supportsDirectChat,supportsVoiceQuestionSandbox,voiceTaskTransports,PROVIDER_CONNECTOR_IDS,PROVIDER_LABELS,TASK_TRANSPORTS,type ProviderConnectorId,type TaskRoute} from '@/lib/settings/provider-profile';
 import type {AssignmentPatch,AssignmentView,ConsentLevel,ConsentMode,ConsentPatch} from '../../../../../scripts/lib/task-assignments.mjs';
 import {TEXT_FUNCTIONS,TEXT_TRANSPORTS,TEXT_TRANSPORT_LABELS,type TextFunction,type TextProvider,type TextTransport} from '../../../../../scripts/lib/assistant-text-routes.mjs';
 import {connections} from '@/lib/assistant-guide';
@@ -151,12 +151,16 @@ function CatalogRouteForm({state,functionId}:{state:FormState;functionId:TextFun
   const [choice,setChoice]=useState<TextProvider|ProviderConnectorId|''|null>(null);
   const [protocol,setProtocol]=useState<string|null>(null);
   const [model,setModel]=useState<string|null>(null);
+  const [readOnlyDraft,setReadOnlyDraft]=useState<boolean|null>(null);
   const [catalog,setCatalog]=useState<{url:string;models:string[];notice:string}|null>(null);
   const provider=choice ?? saved?.connectorId ?? '';
   const available=voice ? voiceTaskTransports(provider) : provider ? TEXT_TRANSPORTS[provider as TextProvider] : [];
   const transport=protocol ?? (provider && (provider===saved?.connectorId ? saved.transport : available[0]));
   const sameConnection=provider===saved?.connectorId && transport===saved?.transport;
   const selected=model ?? (sameConnection ? saved!.modelId : '');
+  const supportsReadOnly=voice && supportsVoiceQuestionSandbox(provider,transport);
+  const savedReadOnly=voice && state.view?.voiceDelegate?.questionSandbox==='read-only';
+  const readOnly=supportsReadOnly && (readOnlyDraft ?? (sameConnection && savedReadOnly));
   const url=provider && transport ? settingsUrl+'?'+new URLSearchParams({models:functionId,provider,transport}) : '';
   useEffect(()=>{
     if (!url) return;
@@ -175,27 +179,33 @@ function CatalogRouteForm({state,functionId}:{state:FormState;functionId:TextFun
     return ()=>controller.abort();
   },[url]);
   const current=catalog?.url===url ? catalog : null;
-  const changed=provider ? !sameConnection || selected!==saved?.modelId : Boolean(saved);
+  const changed=provider ? !sameConnection || selected!==saved?.modelId || readOnly!==savedReadOnly : Boolean(saved);
   return <fieldset disabled={state.disabled}><legend>{label} · {functionId}</legend>
     <label>Provider <select aria-label={label+' provider'} value={provider} onChange={event=>{
-      setChoice(event.currentTarget.value as typeof provider);setProtocol(null);setModel(null);setCatalog(null);
+      setChoice(event.currentTarget.value as typeof provider);setProtocol(null);setModel(null);setCatalog(null);setReadOnlyDraft(null);
     }}><option value="">{voice?'Follow provider profile':'Use shared assistant'}</option>{providers.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
     {provider && <><label>Transport <select aria-label={label+' transport'} value={transport} onChange={event=>{
-      setProtocol(event.currentTarget.value);setModel('');setCatalog(null);
+      setProtocol(event.currentTarget.value);setModel('');setCatalog(null);setReadOnlyDraft(null);
     }}>{available.map(id=><option key={id} value={id}>{TEXT_TRANSPORT_LABELS[id as TextTransport] ?? transports[id] ?? id}</option>)}</select></label>
       <label>Model <select aria-label={label+' model'} value={selected} onChange={event=>setModel(event.currentTarget.value)}>
         <option value="">Choose a model</option>{selected && !current?.models.includes(selected) && <option value={selected}>{selected} · saved</option>}
         {current?.models.map(id=><option key={id} value={id}>{id}</option>)}</select></label>
       {(!current || current.notice) && <small role="status">{current?.notice || 'Loading models…'}</small>}
     </>}
+    {supportsReadOnly && <label>Sandbox for new analysis questions
+      <select value={readOnly ? 'read-only' : 'inherit'} onChange={event=>setReadOnlyDraft(event.currentTarget.value==='read-only')}>
+        <option value="inherit">Use shared Codex sandbox</option>
+        <option value="read-only">Read-only</option>
+      </select>
+    </label>}
     <p>{voice ? 'New tasks use this route. Tasks already started keep their original executor.' : functionId==='text.direct'
       ? (provider ? 'The direct chat sends its own conversation to this model.' : 'Connect & Chat uses your shared assistant connection and conversation.')
       : (provider ? 'Page Help uses a separate conversation. The offline guide is always available.' : 'Help uses the shared assistant. Without a connection, it opens the offline guide.')}</p>
     <button className="outline-button" type="button" disabled={provider ? !current?.models.includes(selected) : !changed}
       onClick={async()=>{const route=provider && transport ? (voice
-        ? {connectorId:provider as ProviderConnectorId,transport,modelId:selected}
+        ? {connectorId:provider as ProviderConnectorId,transport,modelId:selected,...(readOnly ? {questionSandbox:'read-only' as const} : {})}
         : {connectorId:provider as TextProvider,transport:transport as TextTransport,modelId:selected}) : null;
-        if(await state.save({function:functionId,route})){setChoice(null);setProtocol(null);setModel(null);}}}>{saved && !changed ? 'Reverify' : 'Save'} {label} assignment</button>
+        if(await state.save({function:functionId,route})){setChoice(null);setProtocol(null);setModel(null);setReadOnlyDraft(null);}}}>{saved && !changed ? 'Reverify' : 'Save'} {label} assignment</button>
   </fieldset>;
 }
 export function FunctionAssignments() {

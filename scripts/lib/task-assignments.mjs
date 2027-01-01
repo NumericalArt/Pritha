@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {ProviderConfigurationError, isTaskChatTransport, voiceTaskTransports} from './provider-profile.mjs';
+import {ProviderConfigurationError, isTaskChatTransport, supportsVoiceQuestionSandbox, voiceTaskTransports} from './provider-profile.mjs';
 import {TEXT_FUNCTIONS, assistantTextRoute, isTextFunction} from './assistant-text-routes.mjs';
 
 export const CONSENT_MODES = Object.freeze(['ask', 'remember', 'automatic', 'deny']);
@@ -26,10 +26,14 @@ export function taskAssignment(value) {
 
 export function voiceDelegateAssignment(value) {
   if (value == null) return null;
-  if (!fields(value, ['connectorId','transport','modelId']) || !voiceTaskTransports(value.connectorId).includes(value.transport)
+  if (!fields(value, ['connectorId','transport','modelId','questionSandbox']) || !voiceTaskTransports(value.connectorId).includes(value.transport)
       || typeof value.modelId !== 'string' || !modelId.test(value.modelId))
     fail('voice_assignment_invalid', 'Choose a supported Voice Control task provider, transport and model.');
-  return {connectorId:value.connectorId, transport:value.transport, modelId:value.modelId};
+  const route = {connectorId:value.connectorId, transport:value.transport, modelId:value.modelId};
+  if (!Object.hasOwn(value, 'questionSandbox')) return route;
+  if (value.questionSandbox !== 'read-only' || !supportsVoiceQuestionSandbox(route.connectorId, route.transport))
+    fail('voice_assignment_invalid', 'Read-only questions require the native Codex CLI transport.');
+  return {...route, questionSandbox:'read-only'};
 }
 
 export function summaryAssignment(value) {

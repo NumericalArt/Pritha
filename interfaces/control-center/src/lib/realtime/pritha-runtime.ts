@@ -4626,13 +4626,19 @@ function applyContinuationToTask(
   task.history_context = historyContext;
 }
 
-function codexSandboxForTask(taskType: string, writeMode: string) {
+function usesReadOnlyQuestionSandbox(task: Record<string, unknown>) {
+  return task.voice_task_transport === "codex-cli" && task.native_question_sandbox === "read-only"
+    && task.task_type === "analysis" && task.write_mode === "read_only";
+}
+
+function codexSandboxForTask(task: Record<string, unknown>) {
+  if (usesReadOnlyQuestionSandbox(task)) return "read-only";
   const configured = getPrithaRuntimeSettings().codexSandbox;
   const override = configured === "auto" ? env("PRITHA_REALTIME_CODEX_SANDBOX", "").toLowerCase() : configured;
   if (["read-only", "workspace-write", "danger-full-access"].includes(override)) return override;
   if (!codexWorkspaceWriteAllowed()) return "read-only";
-  const normalizedTaskType = taskType.toLowerCase();
-  if (writeMode === "workspace_write" && ["implementation", "agent_creation", "system_change"].includes(normalizedTaskType)) return "workspace-write";
+  const normalizedTaskType = String(task.task_type || "analysis").toLowerCase();
+  if (task.write_mode === "workspace_write" && ["implementation", "agent_creation", "system_change"].includes(normalizedTaskType)) return "workspace-write";
   if (normalizedTaskType === "agent_creation") return "workspace-write";
   if (codexLegacyWriteEnabled() && ["implementation", "system_change"].includes(normalizedTaskType)) return "workspace-write";
   return "read-only";
@@ -4673,7 +4679,7 @@ function codexTaskApprovalReasons(task: Record<string, unknown>) {
     task.expected_result,
     task.operator_confirmation,
   ].map((value) => compactText(value, 8_000).toLowerCase()).join("\n");
-  const sandbox = connector === 'codex' ? codexSandboxForTask(taskType,writeMode)
+  const sandbox = connector === 'codex' ? codexSandboxForTask(task)
     : writeMode === 'workspace_write' ? 'workspace-write' : 'read-only';
   const reasons: string[] = [];
 
@@ -5769,7 +5775,7 @@ export function wakeVoiceAdmissions() {
 
 async function startAdmittedVoiceTask(transport:"codex-app"|"codex-cli",task:Record<string,unknown>,paths:CodexTaskRuntimePaths) {
   const source=resolvePrithaRoot();
-  const sandbox=codexSandboxForTask(String(task.task_type),String(task.write_mode));
+  const sandbox=codexSandboxForTask(task);
   try {
     const agentRoots=codexAdditionalWritableDirs(source,task,sandbox);
     for(const target of agentRoots) {
@@ -5826,8 +5832,7 @@ async function startCodexAppTask(
   paths: CodexTaskRuntimePaths,
 ) {
   const root = (task.execution_workspace as TaskWorkspace | undefined)?.cwd || resolvePrithaRoot();
-  const taskType = String(task.task_type || "analysis");
-  const sandbox = codexSandboxForTask(taskType, String(task.write_mode || "read_only"));
+  const sandbox = codexSandboxForTask(task);
   const additionalWritableDirs = [
     ...codexAdditionalWritableDirs(root, task, sandbox),
     ...codexFactoryStateWritableDirs(root,task,sandbox),
@@ -6202,8 +6207,7 @@ async function startCodexExec(
 ) {
   const root = (task.execution_workspace as TaskWorkspace | undefined)?.cwd || resolvePrithaRoot();
   const settings = runtimeSettingsForVoiceTask(task);
-  const taskType = String(task.task_type || "analysis");
-  const sandbox = codexSandboxForTask(taskType, String(task.write_mode || "read_only"));
+  const sandbox = codexSandboxForTask(task);
   const additionalWritableDirs = [
     ...codexAdditionalWritableDirs(root, task, sandbox),
     ...codexFactoryStateWritableDirs(root,task,sandbox),
@@ -6616,6 +6620,12 @@ async function runCodexTask(args: CodexTaskArgs = {}, host: { reservedTaskId?: s
 
   const parentTransport = parent?.voice_task_transport ?? (!external ? parent?.effective_transport : undefined);
   const pinnedTransport = parent ? (typeof parentTransport==='string' && voiceTaskTransports(connectorId).includes(parentTransport) ? parentTransport : undefined) : selection.transport;
+  if (pinnedTransport) task.voice_task_transport = pinnedTransport;
+  // A continuation keeps its original assignment, including older assignments without a question policy.
+  const questionSandbox = (parent || continuation.action === "selected") ? parent?.native_question_sandbox : selection.questionSandbox;
+  if (!external && pinnedTransport === "codex-cli" && questionSandbox === "read-only") {
+    task.native_question_sandbox = questionSandbox;
+  }
   if (external && connectorId==='codex' && pinnedTransport==='codex-cli')
     return {ok:false,error:'voice_factory_transport_unavailable',connector_id:connectorId};
   const requestedMode = codexMode();
@@ -6636,13 +6646,12 @@ async function runCodexTask(args: CodexTaskArgs = {}, host: { reservedTaskId?: s
               ? "codex-cli"
               : "queue";
   const effectiveMode = effectiveTransport === "queue" ? "queue" : "exec";
-  if (!external && pinnedTransport && requestedMode!=='queue' && effectiveTransport==='queue')
+  if (!external && pinnedTransport && effectiveTransport==='queue' && (requestedMode!=='queue' || usesReadOnlyQuestionSandbox(task)))
     return {ok:false,error:'voice_transport_unavailable',connector_id:connectorId,requested_transport:pinnedTransport};
   task.status = external || effectiveMode === 'exec' ? 'running' : 'queued';
   task.requested_transport = external ? pinnedTransport ?? connectorId : requestedTransport;
   task.effective_transport = external ? 'task-chat' : effectiveTransport;
   task.fallback_transport = external ? null : fallbackTransport;
-  if (pinnedTransport) task.voice_task_transport = pinnedTransport;
   if (external) {
     try { await prepareProviderVoiceTask(task, selection.connectorId === connectorId ? selection.preset : providerSettings.providerPresets[connectorId]); }
     catch (error) {

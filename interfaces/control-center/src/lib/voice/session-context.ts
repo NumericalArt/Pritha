@@ -9,7 +9,7 @@ import { requireVoiceEngine, VoiceEngineError } from '../realtime/voice-engine-s
 import { getPrithaRuntimeSettings } from '../realtime/pritha-runtime';
 import { isVoiceModel, type PrithaVoiceId } from '../realtime/voice-settings';
 
-export type VoiceTaskSelection = Pick<VoiceContext, 'connectorId' | 'preset' | 'serviceTier'> & { contextId: string; transport?:string };
+export type VoiceTaskSelection = ReturnType<typeof newVoiceTaskSelection> & { contextId: string; serviceTier: VoiceContext['serviceTier'] };
 const stores = new Map<string, VoiceSessionContexts>();
 const cookieName = 'pritha-voice-owner';
 function store() {

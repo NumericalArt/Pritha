@@ -1,19 +1,22 @@
 import type {RuntimeSettingsStore, RuntimeSettingsDocument} from './runtime-settings-store.mjs';
-import type {TaskRoute} from './provider-profile.mjs';
+import type {TaskRoute,VoiceTaskRoute} from './provider-profile.mjs';
 import type {TextFunction,TextRoute} from './assistant-text-routes.mjs';
 export type ConsentMode = 'ask'|'remember'|'automatic'|'deny';
 export type ConsentLevel = 'global'|'project'|'thread';
 export type SummaryRoute = {connectorId:'neuraldeep';transport:'chat-completions';modelId:string;maxInputBytes:number;maxOutputTokens:number};
 export type ConsentScope = {actor:string;project:string|null;chat?:string|null};
 export type ConsentPatch = {expectedRevision:number;level:ConsentLevel;mode:ConsentMode|'inherit'};
-export type AssignmentPatch = {expectedRevision:number;function:'task.chat'|'voice.delegate'|'context.summary'|TextFunction;route:TaskRoute|SummaryRoute|TextRoute|null};
+export type AssignmentPatch = {expectedRevision:number} & (
+  {function:'task.chat';route:TaskRoute|null} | {function:'voice.delegate';route:VoiceTaskRoute|null} |
+  {function:'context.summary';route:SummaryRoute|null} | {function:TextFunction;route:TextRoute|null}
+);
 export type SummaryEvidence = {identity:string};
-export type AssignmentView = {revision:number;taskChat:TaskRoute|null;voiceDelegate:TaskRoute|null;summary:SummaryRoute|null;helpPage:TextRoute|null;textDirect:TextRoute|null;projectVerified:boolean;threadVerified:boolean;
+export type AssignmentView = {revision:number;taskChat:TaskRoute|null;voiceDelegate:VoiceTaskRoute|null;summary:SummaryRoute|null;helpPage:TextRoute|null;textDirect:TextRoute|null;projectVerified:boolean;threadVerified:boolean;
   rules:Record<ConsentLevel,ConsentMode|'inherit'>;effective:{mode:ConsentMode;source:ConsentLevel;version:number};remembered:boolean;destinationApproved:boolean};
 export const CONSENT_MODES:readonly ConsentMode[];
 export const SUMMARY_TRANSPORT:'chat-completions';
 export function taskAssignment(value:unknown):TaskRoute|null;
-export function voiceDelegateAssignment(value:unknown):TaskRoute|null;
+export function voiceDelegateAssignment(value:unknown):VoiceTaskRoute|null;
 export function summaryAssignment(value:unknown):SummaryRoute|null;
 export function assignmentView(doc:RuntimeSettingsDocument,scope:ConsentScope):AssignmentView;
 export type TextCatalogEvidence = {credential:string;models:{id:string;label:string}[]};

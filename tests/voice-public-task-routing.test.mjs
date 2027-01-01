@@ -16,7 +16,7 @@ const file = ts.createSourceFile('runtime.ts', readFileSync('interfaces/control-
 const names = [
   'prepareProviderVoiceTask', 'startProviderVoiceTask', 'runCodexTask', 'voiceFactoryRouteClarification',
   'abortPrithaCodexTask', 'runtimeSettingsForVoiceTask', 'createPrithaVoiceIntakeCodexTask',
-  'codexSandboxForTask', 'existingCodexTaskApproval', 'normalizeCodexTaskApproval', 'codexTaskApprovalReasons', 'codexTaskApprovalFor',
+  'usesReadOnlyQuestionSandbox', 'codexSandboxForTask', 'existingCodexTaskApproval', 'normalizeCodexTaskApproval', 'codexTaskApprovalReasons', 'codexTaskApprovalFor',
 ];
 const source = file.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text)).map(node => node.getText(file)).join('\n') + '\nexport {runCodexTask,runtimeSettingsForVoiceTask};';
 const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
@@ -37,7 +37,7 @@ function fixture(t, options = {}) {
     safeOriginalFilename:value=>path.basename(value),safeStagedExtension:()=>'.txt',formatBytes:String,
     resolvePrithaRoot: () => root, resolvePrithaStateRoot: () => root, privateRoot: () => privateRoot, resolvePrithaAgentParent: () => root,
     rootRelative: (root, file) => path.relative(root, file),
-    getPrithaRuntimeSettings: () => runtimeSettings, codexMode: () => 'exec',
+    getPrithaRuntimeSettings: () => runtimeSettings, codexMode: () => options.mode || 'exec',
     normalizeProviderPreset:profile.normalizeProviderPreset,normalizeCodexReasoningEffort:value=>value,normalizeCodexServiceTier:(value,fallback)=>['standard','fast'].includes(value)?value:fallback,
     codexAvailable: async () => { calls.push('native-probe'); return { available: true }; }, codexAppAvailable: async () => { calls.push('native-app-probe'); return { available: false }; },
     normalizeCodexTaskType: value => value || 'analysis', normalizeCodexWriteMode: value => value || 'read_only',
@@ -123,6 +123,59 @@ for (const connector of ['codex', 'neuraldeep']) {
     assert.deepEqual(f.calls.filter(call => call.endsWith('-start')), [connector === 'codex' ? 'native-start' : 'provider-start']);
   });
 }
+test('assigned Codex CLI questions run read-only while publication and write requests still need a decision', async t => {
+  const f=fixture(t,{connector:'codex'});
+  f.runtimeSettings.codexSandbox='danger-full-access';
+  f.settings.voiceDelegate={connectorId:'codex',transport:'codex-cli',modelId:'gpt-6-astra',questionSandbox:'read-only'};
+  const question=await f.run({task:'release smoke check: 37 + 46'});
+  assert.equal(question.status,'running');
+  assert.equal(question.approval,null);
+  const saved=await f.json(path.join(f.privateRoot,'codex-tasks',question.task_id,'request.json'));
+  assert.equal(saved.native_question_sandbox,'read-only');
+  assert.equal(saved.native_task_preset.modelId,'gpt-6-astra');
+  for (const [args,reason] of [
+    [{task:'Опубликуй релиз'},'external_publish_or_deployment'],
+    [{task:'Update the fixture',task_type:'implementation',write_mode:'workspace_write'},'danger_full_access_sandbox'],
+    [{task:'Inspect the fixture',task_type:'analysis',write_mode:'workspace_write'},'danger_full_access_sandbox'],
+  ]) {
+    const result=await f.run(args);
+    assert.equal(result.status,'decision_required');
+    assert.deepEqual(result.approval.reasons,[reason]);
+  }
+  delete f.settings.voiceDelegate;
+  const legacy=await f.run({task:'How much is 37 + 46?',native_question_sandbox:'read-only'});
+  assert.deepEqual(legacy.approval.reasons,['danger_full_access_sandbox']);
+  assert.deepEqual(f.calls.filter(call=>call.endsWith('-start')),['native-start']);
+});
+
+test('continuations keep the saved question policy when the current Voice assignment changes', async t => {
+  const route={connectorId:'codex',transport:'codex-cli',modelId:'model-a'};
+  for (const parentReadOnly of [false,true]) {
+    const f=fixture(t,{connector:'codex',continuation:'parent'}),dir=path.join(f.privateRoot,'codex-tasks','parent');
+    f.runtimeSettings.codexSandbox='danger-full-access';
+    await mkdir(dir,{recursive:true});
+    await writeFile(path.join(dir,'request.json'),JSON.stringify({
+      effective_transport:'codex-cli',native_task_preset:{modelId:'original-model'},
+      ...(parentReadOnly ? {native_question_sandbox:'read-only'} : {}),
+    }));
+    f.settings.voiceDelegate=parentReadOnly ? route : {...route,questionSandbox:'read-only'};
+    const result=await f.run({task:'Continue this question'});
+    const saved=await f.json(path.join(f.privateRoot,'codex-tasks',result.task_id,'request.json'));
+    assert.equal(saved.native_task_preset.modelId,'original-model');
+    assert.equal(saved.native_question_sandbox,parentReadOnly ? 'read-only' : undefined);
+    assert.equal(result.status,parentReadOnly ? 'running' : 'decision_required');
+  }
+});
+
+test('a read-only question pinned to the CLI cannot be handed off to a queue', async t => {
+  const f=fixture(t,{connector:'codex',mode:'queue'});
+  f.settings.voiceDelegate={connectorId:'codex',transport:'codex-cli',modelId:'model-a',questionSandbox:'read-only'};
+  const result=await f.run({task:'What is the sum?'});
+  assert.equal(result.error,'voice_transport_unavailable');
+  assert.ok(!f.calls.includes('native-start'));
+  assert.equal(existsSync(path.join(f.privateRoot,'codex-tasks')),false);
+});
+
 test('release actions in any part of the Voice brief persist a pending decision before dispatch', async t => {
   const f = fixture(t);
   for (const change of [

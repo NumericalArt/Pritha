@@ -2,12 +2,14 @@ export type ProviderConnectorId = "codex" | "neuraldeep" | "claude" | "openroute
 export type VoiceEngine = "auto" | "openai" | "neuraldeep";
 export type ProviderPreset = { modelId: string; reasoningEffort: string; timeoutMs: number; thinkingBudget?: number; baseUrl?: string; authMode?: "api-key" | "local-cli-session" };
 export type ProviderPresetPatch = Omit<Partial<ProviderPreset>,"thinkingBudget"|"baseUrl"|"authMode"> & {thinkingBudget?:number|null;baseUrl?:string|null;authMode?:ProviderPreset['authMode']|null};
-export type ProviderSettings = { version: 1; taskChat?:TaskRoute|null; voiceDelegate?:TaskRoute|null; activeConnectorId: ProviderConnectorId; providerPresets: Record<ProviderConnectorId, ProviderPreset> };
+export type ProviderSettings = { version: 1; taskChat?:TaskRoute|null; voiceDelegate?:VoiceTaskRoute|null; activeConnectorId: ProviderConnectorId; providerPresets: Record<ProviderConnectorId, ProviderPreset> };
 export type ProviderBinding = { connectorId: ProviderConnectorId; modelId: string; sessionId: string };
 export type TaskRoute = {connectorId: ProviderConnectorId; transport: string; modelId: string};
+export type VoiceTaskRoute = TaskRoute & {questionSandbox?:'read-only'};
 export const TASK_TRANSPORTS: Readonly<Record<ProviderConnectorId,string>>;
 export function voiceTaskTransports(connectorId:unknown):string[];
-export function newVoiceTaskSelection(settings:ProviderSettings):{connectorId:ProviderConnectorId;preset:ProviderPreset;transport?:string};
+export function supportsVoiceQuestionSandbox(connectorId:unknown,transport:unknown):boolean;
+export function newVoiceTaskSelection(settings:ProviderSettings):{connectorId:ProviderConnectorId;preset:ProviderPreset;transport?:string;questionSandbox?:VoiceTaskRoute['questionSandbox']};
 export const DIRECT_CHAT_TRANSPORT: 'chat-completions';
 export const DIRECT_AGENT_TRANSPORT: 'chat-completions-tools';
 export type LightweightTransport=typeof DIRECT_CHAT_TRANSPORT | typeof DIRECT_AGENT_TRANSPORT;
