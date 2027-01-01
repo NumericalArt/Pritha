@@ -13,7 +13,11 @@ import {VoiceIntakeReceipts,voiceIntakeAttachmentIds} from '../scripts/lib/voice
 import {normalizeChatSubject} from '../scripts/lib/chat-subject.mjs';
 
 const file = ts.createSourceFile('runtime.ts', readFileSync('interfaces/control-center/src/lib/realtime/pritha-runtime.ts', 'utf8'), ts.ScriptTarget.Latest, true);
-const names = ['prepareProviderVoiceTask', 'startProviderVoiceTask', 'runCodexTask', 'voiceFactoryRouteClarification', 'abortPrithaCodexTask', 'runtimeSettingsForVoiceTask', 'createPrithaVoiceIntakeCodexTask'];
+const names = [
+  'prepareProviderVoiceTask', 'startProviderVoiceTask', 'runCodexTask', 'voiceFactoryRouteClarification',
+  'abortPrithaCodexTask', 'runtimeSettingsForVoiceTask', 'createPrithaVoiceIntakeCodexTask',
+  'codexSandboxForTask', 'existingCodexTaskApproval', 'normalizeCodexTaskApproval', 'codexTaskApprovalReasons', 'codexTaskApprovalFor',
+];
 const source = file.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text)).map(node => node.getText(file)).join('\n') + '\nexport {runCodexTask,runtimeSettingsForVoiceTask};';
 const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
 
@@ -45,7 +49,8 @@ function fixture(t, options = {}) {
     resolveContinuationForTask: async () => options.continuation ? ({action:'selected',selected:{taskId:options.continuation},historyContext:{}}) : ({ action: 'none' }), normalizeCodexTaskRef: value => String(value || ''),
     applyContinuationToTask: (task,selected) => { task.parent_task_id=selected.taskId; },
     resolveCodexTaskIdRef: async value => value && existsSync(path.join(privateRoot, 'codex-tasks', String(value), 'request.json')) ? String(value) : null,
-    ensureCodexTaskShortId: async () => 'ABC', codexTaskApprovalFor: () => options.approval ? { status: 'pending' } : null,
+    ensureCodexTaskShortId: async () => 'ABC', isProviderConnectorId: profile.isProviderConnectorId,
+    codexWorkspaceWriteAllowed: () => true, codexLegacyWriteEnabled: () => false,
     codexTaskProgressPath: dir => path.join(dir, 'progress.jsonl'), codexTaskPlanPath: dir => path.join(dir, 'plan.json'), codexTaskVoiceFeedbackPath: dir => path.join(dir, 'voice.jsonl'),
     appendCodexTaskProgress: async () => {}, logPrivateEvent: async () => {},
     buildCodexPrompt: task => 'Operator task: ' + task.task, codexOutboundTransports: () => [], applyCodexOutboundPromptBudget: async () => { calls.push('native-budget'); },
@@ -100,9 +105,64 @@ for (const connector of ['neuraldeep', 'claude', 'openrouter', 'local']) {
   });
 }
 test('a write task retains the existing UI approval gate and does not dispatch at capture time', async t => {
-  const f = fixture(t, { approval: true }), result = await f.run({ task: 'Implement a focused change.', write_mode: 'workspace_write', operator_confirmation: 'Confirmed brief' });
+  const f = fixture(t), result = await f.run({ task: 'Implement a focused change.', write_mode: 'workspace_write', operator_confirmation: 'Confirmed brief' });
   assert.equal(result.status, 'decision_required'); assert.equal(result.mode, 'approval'); assert.deepEqual(f.calls, []);
   assert.deepEqual(f.reservations[0].workspace, { mode: 'isolated' });
+});
+for (const connector of ['codex', 'neuraldeep']) {
+  test(`${connector}: a release smoke check dispatches one read-only arithmetic task`, async t => {
+    const f = fixture(t, { connector });
+    const result = await f.run({
+      task: 'This is the release smoke check. Calculate 37 + 46.',
+      expected_result: 'A number for the release check.',
+      operator_confirmation: 'The release smoke check is ready to run.',
+      task_type: 'analysis', write_mode: 'read_only', continuation_mode: 'force_new',
+    });
+    assert.equal(result.status, 'running');
+    assert.equal(result.approval, null);
+    assert.deepEqual(f.calls.filter(call => call.endsWith('-start')), [connector === 'codex' ? 'native-start' : 'provider-start']);
+  });
+}
+test('release actions in any part of the Voice brief persist a pending decision before dispatch', async t => {
+  const f = fixture(t);
+  for (const change of [
+    { task: 'Publish the release.' },
+    { task: 'Опубликуй релиз.' },
+    { task: 'Выпусти новую версию.' },
+    { task: 'Release the build.' },
+    { task: 'Please release test.' },
+    { task: 'Release test builds to production.' },
+    { task: 'Ship the release smoke test.' },
+    { task: 'Run npm run release-check.' },
+    { task: 'Run gh release create v1.2.' },
+    { task: 'Calculate 37 + 46 for the release smoke check, then release it.' },
+    { expected_result: 'Deploy this build.' },
+    { operator_confirmation: 'Calculate the total and git push.' },
+  ]) {
+    const result = await f.run({
+      task: 'For the release smoke check, calculate 37 + 46.',
+      task_type: 'analysis', write_mode: 'read_only', continuation_mode: 'force_new', ...change,
+    });
+    assert.equal(result.status, 'decision_required', JSON.stringify(change));
+    const saved = await f.json(path.join(f.privateRoot, 'codex-tasks', result.task_id, 'request.json'));
+    assert.equal(saved.approval.status, 'pending');
+    assert.deepEqual(saved.approval.reasons, ['external_publish_or_deployment']);
+  }
+  assert.deepEqual(f.calls, []);
+});
+test('descriptive release labels do not waive independent approval reasons', async t => {
+  const f = fixture(t);
+  for (const task of [
+    'Release smoke check: what is 19 + 23?',
+    'For this release, calculate 19 + 23.',
+    'Сколько будет 19 + 23? Ответь числом с меткой «release».',
+  ]) {
+    const allowed = await f.run({ task, write_mode: 'read_only' });
+    assert.equal(allowed.approval, null, task);
+    const write = await f.run({ task, write_mode: 'workspace_write' });
+    assert.deepEqual(write.approval.reasons, ['workspace_write_requested'], task);
+  }
+  assert.deepEqual(f.calls, Array(3).fill('provider-start'));
 });
 test('Voice pins original task search permission outside the assembled executor prompt',async t=>{
   for(const requires_internet of [true,false]){
@@ -156,7 +216,7 @@ test('an explicit native task keeps its original backend after changing the defa
 });
 test('stop shares the approval lock and only rejects a pending task after confirmed cancellation', async t => {
   for(const stopError of [null,'voice_task_context_changed']) {
-    const f=fixture(t,{approval:true,stopError}),created=await f.run({task:'Write fixture',write_mode:'workspace_write'});
+    const f=fixture(t,{stopError}),created=await f.run({task:'Write fixture',write_mode:'workspace_write'});
     const stopped=await f.abort(created.task_id);
     const saved=await f.json(path.join(f.privateRoot,'codex-tasks',created.task_id,'request.json'));
     assert.equal(stopped.ok,!stopError);assert.equal(saved.approval.status,stopError?'pending':'rejected');
@@ -186,8 +246,8 @@ test('an explicit unavailable native transport cannot send the task to the other
   assert.equal(result.error,'voice_transport_unavailable');assert.equal(f.calls.includes('native-start'),false);
 });
 test('native tasks persist session model settings across approval while retaining current security policy',async t=>{
-  const f=fixture(t,{approval:true}),selection={contextId:'fixture-context',connectorId:'codex',preset:{modelId:'native-pinned',reasoningEffort:'ultra',timeoutMs:30000},serviceTier:'fast'};
-  const result=await f.run({task:'Implement fixture',write_mode:'workspace_write'},{taskSelection:selection});
+  const f=fixture(t),selection={contextId:'fixture-context',connectorId:'codex',preset:{modelId:'native-pinned',reasoningEffort:'ultra',timeoutMs:30000},serviceTier:'fast'};
+  const result=await f.run({task:'Implement fixture',task_type:'implementation',write_mode:'workspace_write'},{taskSelection:selection});
   assert.equal(result.connector_id,'codex');assert.equal(result.status,'decision_required');
   const saved=await f.json(path.join(f.privateRoot,'codex-tasks',result.task_id,'request.json'));
   f.runtimeSettings.codexModel='changed-native';f.runtimeSettings.codexNetworkAccess=false;
@@ -195,10 +255,10 @@ test('native tasks persist session model settings across approval while retainin
   assert.equal(actual.codexExecutionMode,'inline_only');assert.equal(actual.codexNetworkAccess,false);
 });
 test('automatic native continuation inherits its original task preset rather than a new session default',async t=>{
-  const f=fixture(t,{connector:'codex',approval:true,continuation:'native-parent'}),dir=path.join(f.privateRoot,'codex-tasks','native-parent');
+  const f=fixture(t,{connector:'codex',continuation:'native-parent'}),dir=path.join(f.privateRoot,'codex-tasks','native-parent');
   await mkdir(dir,{recursive:true});
   await writeFile(path.join(dir,'request.json'),JSON.stringify({native_task_preset:{modelId:'original-model',reasoningEffort:'high',timeoutMs:180000},native_service_tier:'fast'}));
-  const result=await f.run({task:'Continue fixture',write_mode:'workspace_write'},{taskSelection:{connectorId:'codex',preset:{modelId:'new-session-model',reasoningEffort:'low',timeoutMs:30000},serviceTier:'standard'}});
+  const result=await f.run({task:'Continue fixture',task_type:'implementation',write_mode:'workspace_write'},{taskSelection:{connectorId:'codex',preset:{modelId:'new-session-model',reasoningEffort:'low',timeoutMs:30000},serviceTier:'standard'}});
   const saved=await f.json(path.join(f.privateRoot,'codex-tasks',result.task_id,'request.json'));
   assert.equal(saved.parent_task_id,'native-parent');assert.equal(saved.native_task_preset.modelId,'original-model');
   assert.equal(saved.native_task_preset.reasoningEffort,'high');assert.equal(saved.native_task_preset.timeoutMs,180000);assert.equal(saved.native_service_tier,'fast');

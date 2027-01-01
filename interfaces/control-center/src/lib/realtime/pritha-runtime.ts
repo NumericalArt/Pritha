@@ -4680,7 +4680,21 @@ function codexTaskApprovalReasons(task: Record<string, unknown>) {
   if (sandbox === "danger-full-access") reasons.push("danger_full_access_sandbox");
   if (sandbox === "workspace-write") reasons.push("workspace_write_requested");
   if (taskType === "system_change") reasons.push("system_change_task_type");
-  if (/(deploy|deployment|publish|release|push\s+to\s+github|gh\s+pr|git\s+push)/.test(taskText)) reasons.push("external_publish_or_deployment");
+  const publishCommand = /deploy|publish|push\s+to\s+github|gh\s+(?:pr|release)|git\s+push/;
+  const shipRelease = /\b(?:ship|push|roll out) (?:the |this |a )?release\b|\b(?:npm|pnpm|yarn) (?:run )?release\b/;
+  const publishInRussian = /(?<!\p{L})о?публик(?:овать|уй(?:те)?|уем)(?!\p{L})/u;
+  const releaseInRussian = /(?<!\p{L})(?:выпуст|выкат|вылож)и(?:те|ть|м)? (?:[\p{L}-]+ ){0,2}(?:релиз|верси)\p{L}*/u;
+  // A test name, topic heading or literal output label may mention a release.
+  // Discount only that reference. A second release instruction still counts.
+  const releaseText = taskText
+    .replace(/\b(?:a|the|this|our) release (?=(?:smoke )?(?:checks?|tests?)\b)/g, " ")
+    .replace(/(^|[.!?;] *)release[ -](?:smoke[ -])?(?:checks?|tests?)(?= *[:;,.!?—–]| *$)/gm, "$1")
+    .replace(/^(?:for (?:the |this |our )?|для )release(?= *[,:—–])/gm, " ")
+    .replace(/(?<!\p{L})(?:word|label|слово|словом|метк[ауи]|меткой) ["'«“`]?release\b/gu, " ");
+  if (publishCommand.test(taskText) || shipRelease.test(taskText) ||
+      publishInRussian.test(taskText) || releaseInRussian.test(taskText) || /release/.test(releaseText)) {
+    reasons.push("external_publish_or_deployment");
+  }
   if (/(delete|remove|destroy|wipe|drop|rm\s+-rf|erase)\b/.test(taskText)) reasons.push("destructive_change");
   if (/(secret|credential|token|api\s*key|password|\.env\.local|private\s+key)/.test(taskText)) reasons.push("credential_or_secret_change");
   if (/(control\s*center|control-center|pritha\s+ui|\/voice|\/agents|127\.0\.0\.1:\d+|localhost:\d+)/.test(taskText)) {
