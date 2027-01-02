@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { processGroupExited } from "./owned-process.mjs";
 
 function executionDatabase() {
   // Keep native loading at runtime: Turbopack rewrites createRequire(node:sqlite)
@@ -167,6 +168,7 @@ const DELETABLE_KINDS = new Set(["peer-task", "peer-root"]);
 
 /** Instance-local coordination, never a generated memory database. No RPC runs inside a transaction. */
 export class ExecutionCoordinator {
+  #voiceCliExitTimer;
   constructor({ stateRoot, directory = path.join(stateRoot, "execution") }) {
     const DatabaseSync = executionDatabase();
     this.file = privateDatabase(stateRoot, directory);
@@ -411,6 +413,74 @@ export class ExecutionCoordinator {
     return this.transaction(() => Number(this.db.prepare("DELETE FROM execution_claims WHERE owner=? AND generation=?").run(owner, generation).changes));
   }
 
+  /** A closed CLI leader can leave descendants in its group. Persist the close
+   * receipt immediately. Complete both intents and retire their exact leases
+   * together only when the OS confirms the group is gone. */
+  reconcileVoiceCliExit(taskId, round, receipt) {
+    return this.transaction(() => {
+      const cli = this.getIntent(`voice-cli:${taskId}:${round}`);
+      const workflow = this.getIntent(`voice-workflow:${taskId}`);
+      if (cli?.kind !== "voice-cli" || workflow?.kind !== "voice-workflow" ||
+          cli.taskId !== taskId || workflow.taskId !== taskId || cli.round !== round || workflow.round !== round) return "unconfirmed";
+      if (cli.owner !== cli.id || workflow.owner !== workflow.id || !cli.generation || !workflow.generation ||
+          (cli.workflowGeneration !== undefined && cli.workflowGeneration !== workflow.generation)) return "unconfirmed";
+      if (!cli.processGeneration || !cli.processBirth || !Number.isSafeInteger(cli.pid) || cli.pid <= 1 ||
+          cli.processGroup !== cli.pid || (receipt && receipt.processGeneration !== cli.processGeneration)) return "unconfirmed";
+      if (cli.state === "completed" && workflow.state === "completed") return "completed";
+      if (!["running", "unknown"].includes(workflow.state)) return "unconfirmed";
+      // Older versions also stored code and signal on the closed 'unknown' attempt.
+      // Unknown delivery without a leader exit receipt is never enough.
+      if (cli.state !== (receipt ? "running" : "unknown")) return "unconfirmed";
+      const {code, signal} = receipt ?? cli;
+      const exitedNormally = Number.isSafeInteger(code) && code >= 0 && signal === null;
+      const exitedBySignal = code === null && typeof signal === "string" && /^SIG[A-Z0-9]+$/.test(signal);
+      if (!exitedNormally && !exitedBySignal) return "unconfirmed";
+      const held = this.db.prepare("SELECT 1 FROM execution_claims WHERE owner=? AND generation=? AND kind=? LIMIT 1");
+      if (!held.get(cli.owner, cli.generation, "turn") || !held.get(workflow.owner, workflow.generation, "voice-workflow")) return "unconfirmed";
+
+      const gone = processGroupExited(cli.processGroup);
+      const state = gone ? "completed" : "unknown";
+      if (receipt || gone) writeIntent(this, cli.id, {state, code, signal}, cli.revision);
+      if (workflow.state !== state) writeIntent(this, workflow.id, {state}, workflow.revision);
+      if (!gone) return "pending";
+      const release = this.db.prepare("DELETE FROM execution_claims WHERE owner=? AND generation=?");
+      release.run(cli.owner, cli.generation);
+      release.run(workflow.owner, workflow.generation);
+      return "completed";
+    });
+  }
+
+  /** Observe only outstanding CLI slot owners. One unref'ed timer per database
+   * connection backs off while a group drains and stops when no exit is pending. */
+  watchVoiceCliExits() {
+    if (this.#voiceCliExitTimer) return;
+    let delay = 100;
+    const schedule = () => {
+      this.#voiceCliExitTimer = setTimeout(() => {
+        this.#voiceCliExitTimer = undefined;
+        let pending = false;
+        try {
+          for (const {kind, detail} of this.claims()) {
+            if (kind !== "turn" || typeof detail.intentKey !== "string" || !detail.intentKey.startsWith("voice-cli:")) continue;
+            const cli = this.getIntent(detail.intentKey);
+            if (cli?.kind === "voice-cli" && cli.state === "unknown" &&
+                this.reconcileVoiceCliExit(cli.taskId, cli.round) === "pending") pending = true;
+          }
+        } catch (error) {
+          if (error.errcode !== 5 && error.errcode !== 6) {
+            console.error("Could not reconcile Voice CLI exit receipts.", error.code ?? error.name);
+            return;
+          }
+          pending = true;
+        }
+        delay = Math.min(delay * 2, 5000);
+        if (pending) schedule();
+      }, delay);
+      this.#voiceCliExitTimer.unref();
+    };
+    schedule();
+  }
+
   /** HTTP work the host sends itself has no subprocess that can outlive its
    * server owner, so a proven owner-process exit ends it. Native/provider CLI
    * leases still require their separate process-tree proof, hence the `-http`
@@ -472,5 +542,5 @@ export class ExecutionCoordinator {
     finally { lease.release(); }
   }
 
-  close() { this.db.close(); }
+  close() { clearTimeout(this.#voiceCliExitTimer); this.db.close(); }
 }

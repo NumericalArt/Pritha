@@ -19,7 +19,7 @@ import { runAsyncProbe } from "../../../../../scripts/lib/async-probe.mjs";
 import { RuntimeSettingsStore, mergeLegacyRuntimeSettings } from "../../../../../scripts/lib/runtime-settings-store.mjs";
 import { registerExecutionChannel, callExecutionChannel, executionChannelView } from "../../../../../scripts/lib/execution-channel.mjs";
 import { prepareAgentWorkspaceTarget, scopedAgentWorkspace, inspectTaskWorkspace, prepareTaskWorkspace, verifyTaskWorkspace, type TaskWorkspace } from "../../../../../scripts/lib/task-workspace.mjs";
-import { ownChildProcess, signalOwnedProcess, ownedGroupExited, type OwnedProcess } from "../../../../../scripts/lib/owned-process.mjs";
+import { ownChildProcess, signalOwnedProcess, type OwnedProcess } from "../../../../../scripts/lib/owned-process.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -6286,9 +6286,9 @@ async function startCodexExec(
   // Subscribe before the first await so a fast CLI exit cannot disappear.
   const completion=new Promise<{code:number|null;signal:NodeJS.Signals|null}>(resolve=>{
     child.once("close",(code,signal)=>resolve({code,signal}));
-    child.once("error",()=>resolve({code:-1,signal:null}));
+    child.on("error",()=>{ /* Only close supplies the terminal process receipt. */ });
   });
-  let owned:OwnedProcess|undefined;
+  let owned:OwnedProcess;
   try {owned=ownChildProcess(child,root);activeCodexCliProcesses.set(taskId,owned);}
   catch {
     child.kill("SIGTERM");
@@ -6301,7 +6301,7 @@ async function startCodexExec(
     view:()=>activeCodexCliProcesses.get(taskId)===owned ? {taskId} : null,
     call:input=>abortPrithaCodexTask(taskId,input.reason,input.expectedRevision),
   });
-  coordinator.updateIntent(attemptKey,{state:"running",pid:owned.pid,processBirth:owned.birth,processGroup:owned.group,processGeneration:owned.generation});
+  coordinator.updateIntent(attemptKey,{state:"running",pid:owned.pid,processBirth:owned.birth,processGroup:owned.group,processGeneration:owned.generation,workflowGeneration:workflow.generation});
   child.stdin?.end(buildCodexPrompt(task));
   await writeFile(
     paths.statusPath,
@@ -6367,17 +6367,21 @@ async function startCodexExec(
   }, timeoutMs);
   timer.unref();
 
-  void completion.then(({code,signal}) => coordinator.withMutation(`voice-control:${taskId}`, async () => {
+  const recordedExit = completion.then(({code, signal}) => {
+    clearTimeout(timer);
+    clearInterval(heartbeat);
+    if (activeCodexCliProcesses.get(taskId) !== owned) return;
+    // The durable exit receipt does not depend on getting the task-card lock.
+    const settlement = coordinator.reconcileVoiceCliExit(taskId, workflow.round, {processGeneration:owned.generation, code, signal});
+    if (settlement === "pending") coordinator.watchVoiceCliExits();
+    return {code, signal, groupExited:settlement === "completed"};
+  });
+  void recordedExit.then(exit => exit && coordinator.withMutation(`voice-control:${taskId}`, async () => {
     const ownsCurrent=activeCodexCliProcesses.get(taskId)===owned;
     if (!ownsCurrent) return;
     activeCodexCliProcesses.delete(taskId);closeControl();
-    const groupExited=ownedGroupExited(owned);
-    coordinator.updateIntent(attemptKey,{state:groupExited ? "completed" : "unknown",code,signal});
-    if (groupExited) capacityLease.release();
-    finishVoiceWorkflow(String(task.id), groupExited ? "completed" : "unknown");
-    clearTimeout(timer);
-    clearInterval(heartbeat);
-    if (owned?.stopRequested) {
+    const {code, signal, groupExited} = exit;
+    if (owned.stopRequested) {
       const current=await readJsonFile(paths.statusPath);
       await writeFile(paths.statusPath,JSON.stringify({...current,status:groupExited?"aborted":"stopping",phase:groupExited?"aborted":"stop_unconfirmed",recovery_required:!groupExited,updated_at:new Date().toISOString()},null,2)+"\n").catch(()=>undefined);
       return;
@@ -7042,6 +7046,15 @@ async function repairStaleCodexTaskStatus(
       resultText: projection?.resultText || resultText, repaired: false };
   }
   const statusValue = String(status?.status || request?.status || "unknown");
+  if (statusValue === "stopping" && status?.transport === "codex-cli" && status.phase === "stop_unconfirmed") {
+    const workflow = voiceWorkflow(id);
+    const cli = workflow?.state === "completed" ? nativeExecutionCoordinator().getIntent(`voice-cli:${id}:${workflow.round}`) : null;
+    if (cli?.state === "completed" && cli.processGeneration && cli.processGeneration === status.process_generation) {
+      const settled = {...status, status:"aborted", phase:"aborted", recovery_required:false, completed_at:cli.updatedAt};
+      await atomicWritePrivateJson({stateRoot:resolvePrithaStateRoot(), filePath:paths.statusPath, value:settled});
+      return {status:settled, resultText, repaired:true};
+    }
+  }
   if (statusValue !== "running") return { status, resultText, repaired: false };
 
   const startedAt = String(status?.started_at || request?.created_at || "");

@@ -3,3 +3,4 @@ export type OwnedProcess={stopRequested?:boolean;child:ChildProcess;pid:number;g
 export function ownChildProcess(child:ChildProcess,cwd:string):OwnedProcess;
 export function signalOwnedProcess(owner:OwnedProcess|undefined,signal?:NodeJS.Signals):{attempted:boolean;signaled:boolean;reason:string};
 export function ownedGroupExited(owner:OwnedProcess|undefined):boolean;
+export function processGroupExited(group:number):boolean;

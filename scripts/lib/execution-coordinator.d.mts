@@ -24,6 +24,8 @@ export class ExecutionCoordinator {
   eventWindow(): {oldest:number;newest:number};
   claims(): Array<{resource: string; owner: string; generation: string; kind: string; mode: string; pid: number; process_stamp: string | null; detail: Record<string, any>}>;
   reconcileRelease(owner: string, generation: string): number;
+  reconcileVoiceCliExit(taskId: string, round: number, receipt?: {processGeneration: string; code: number | null; signal: NodeJS.Signals | null}): "completed" | "pending" | "unconfirmed";
+  watchVoiceCliExits(): void;
   reconcileHttpClaims(executionKind: `${string}-http`, recordOutcome: (detail: Record<string, any>, scope: ExecutionScope) => void): number;
   reconcileVoiceHttpRequests(recordOutcome: (detail: Record<string, any>, scope: ExecutionScope) => void): number;
   extend(owner: string, generation: string, resources: string[], options?: {mode?: "read" | "write"}): boolean;

@@ -23,5 +23,12 @@ export function signalOwnedProcess(owner,signal='SIGTERM') {
 }
 export function ownedGroupExited(owner) {
   if(!owner || (owner.child.exitCode===null && owner.child.signalCode===null))return false;
-  try {process.kill(-owner.group,0);return false;}catch(error){return error.code==='ESRCH';}
+  return processGroupExited(owner.group);
+}
+
+/** Only positive evidence that the whole detached group is gone permits release. */
+export function processGroupExited(group) {
+  if (!Number.isSafeInteger(group) || group <= 1) return false;
+  try { process.kill(-group, 0); return false; }
+  catch (error) { return error.code === 'ESRCH'; }
 }
