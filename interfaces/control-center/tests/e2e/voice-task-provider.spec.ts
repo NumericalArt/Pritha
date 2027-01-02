@@ -50,17 +50,32 @@ test('the Voice question sandbox is saved only for the native Codex CLI route',a
   const form=page.locator('section.function-assignments:visible').getByRole('group',{name:'Voice Control tasks · voice.delegate'});
   const sandbox=form.getByRole('combobox',{name:'Sandbox for new analysis questions'});
   const transport=form.getByLabel('Voice Control tasks transport');
+  const providerPanel=page.getByTestId('provider-settings').filter({visible:true});
+  const save=form.getByRole('button',{name:'Save Voice Control tasks assignment',exact:true});
+  async function saveAndReload(route:typeof saved) {
+    // The Codex panel above this form expands when its runtime settings arrive.
+    await expect(providerPanel.getByLabel('Deep task primary transport',{exact:true})).toBeVisible();
+    const expectedRevision=revision;
+    const [response]=await Promise.all([
+      page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/task-runtime/assignments'),
+      save.click(),
+    ]);
+    expect(response.ok()).toBe(true);
+    expect(response.request().postDataJSON()).toEqual({function:'voice.delegate',route,expectedRevision});
+    await expect(form.getByRole('button',{name:'Reverify Voice Control tasks assignment',exact:true})).toBeEnabled();
+    await page.reload();
+    await expect(sandbox).toHaveValue(route.questionSandbox ?? 'inherit');
+  }
   await expect(sandbox).toHaveValue('inherit');
   await sandbox.selectOption('read-only');
   await transport.selectOption('codex-app');await expect(sandbox).toHaveCount(0);
   await transport.selectOption('codex-cli');await expect(sandbox).toHaveValue('inherit');
   await form.getByLabel('Voice Control tasks model').selectOption(native.modelId);
   await sandbox.selectOption('read-only');
-  const save=form.getByRole('button',{name:'Save Voice Control tasks assignment'});
-  await save.click();await expect.poll(()=>saved).toEqual({...native,questionSandbox:'read-only'});
-  await page.reload();await expect(sandbox).toHaveValue('read-only');
-  await sandbox.selectOption('inherit');await save.click();
-  await expect.poll(()=>saved).toEqual(native);
+  await saveAndReload({...native,questionSandbox:'read-only'});
+  await sandbox.selectOption('inherit');
+  await saveAndReload(native);
+  expect(revision).toBe(5);
 });
 
 test('an unfinished Local setup cannot replace the common Task Chat and Voice default',async({page})=>{
