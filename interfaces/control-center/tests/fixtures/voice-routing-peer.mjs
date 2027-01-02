@@ -1,12 +1,25 @@
 #!/usr/bin/env node
 import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const args = process.argv.slice(2);
-if (args[0] === '--local-server') {
+const peer = fileURLToPath(import.meta.url);
+const assets = path.dirname(peer);
+
+async function waitForFinish() {
+  const release = path.join(assets, 'finish');
+  const deadline = Date.now() + 100000;
+  while (existsSync(assets) && !existsSync(release) && Date.now() < deadline) await delay(60);
+  if (!existsSync(release)) throw new Error('Fixture was not released');
+}
+
+if (args[0] === '--hold-group') {
+  await waitForFinish();
+} else if (args[0] === '--local-server') {
   const model = args[2];
   createServer(async (req, res) => {
     if (req.url === '/v1/models') {
@@ -33,20 +46,24 @@ if (args[0] === '--local-server') {
 } else if (args[0] === 'exec' && args.includes('--help')) {
   console.log('codex exec --ephemeral');
 } else if (args[0] === 'exec') {
-  const assets = path.dirname(fileURLToPath(import.meta.url));
   if (!args.includes('-o') || !args.includes('-m') || !existsSync(path.join(assets, 'routing-fixture'))) throw new Error('Missing fixture binding');
   const result = args[args.indexOf('-o') + 1];
   const model = args[args.indexOf('-m') + 1];
-  let prompt = '';
-  for await (const part of process.stdin) prompt += part;
-  if (!prompt.includes('Observe the routing sample')) throw new Error('Unexpected fixture task');
   const invocation = { task: path.basename(path.dirname(result)), model, pid: process.pid };
   appendFileSync(path.join(assets, 'invocations.jsonl'), JSON.stringify(invocation) + '\n');
-  const release = path.join(assets, 'finish');
-  const deadline = Date.now() + 100000;
-  while (!existsSync(release) && Date.now() < deadline) await delay(60);
-  if (!existsSync(release)) throw new Error('Fixture was not released');
-  writeFileSync(result, 'Routing sample finished by ' + model + '.\n', { mode: 0o600 });
+  let prompt = '';
+  for await (const part of process.stdin) prompt += part;
+  if (prompt.includes('release smoke check: 37 + 46')) {
+    // The leader exits with a result while this member keeps its process group alive.
+    const member = spawn(process.execPath, [peer, '--hold-group'], { stdio: 'ignore' });
+    member.unref();
+    writeFileSync(path.join(assets, 'group-member'), String(member.pid));
+    writeFileSync(result, String(37 + 46) + '\n', { mode: 0o600 });
+  } else {
+    if (!prompt.includes('Observe the routing sample')) throw new Error('Unexpected fixture task');
+    await waitForFinish();
+    writeFileSync(result, 'Routing sample finished by ' + model + '.\n', { mode: 0o600 });
+  }
 } else {
   process.exitCode = 2;
 }
